@@ -166,3 +166,59 @@ class TestHelpers:
         seen: list[dict] = []
         runner_mod._emit(seen.append, {"event": "x"})
         assert seen == [{"event": "x"}]
+
+
+class _FakeRequest:
+    def __init__(self, resource_type: str) -> None:
+        self.resource_type = resource_type
+
+
+class _FakePage:
+    def __init__(self) -> None:
+        self.handlers: dict[str, list] = {}
+
+    def on(self, event: str, handler) -> None:
+        self.handlers.setdefault(event, []).append(handler)
+
+    def fire(self, event: str, request: _FakeRequest) -> None:
+        for handler in self.handlers.get(event, []):
+            handler(request)
+
+
+class TestActionRequestTracker:
+    def _tracker(self) -> tuple[runner_mod._ActionRequestTracker, _FakePage]:
+        page = _FakePage()
+        tracker = runner_mod._ActionRequestTracker()
+        tracker.attach(page)
+        return tracker, page
+
+    def test_ignores_requests_started_before_the_window_opens(self) -> None:
+        tracker, page = self._tracker()
+        page.fire("request", _FakeRequest("fetch"))
+        tracker.open()
+        assert tracker.pending == 0
+
+    def test_counts_only_fetch_and_xhr(self) -> None:
+        tracker, page = self._tracker()
+        tracker.open()
+        for kind in ("fetch", "xhr", "document", "image", "script", "stylesheet"):
+            page.fire("request", _FakeRequest(kind))
+        assert tracker.pending == 2
+
+    def test_finished_and_failed_requests_leave_the_pending_set(self) -> None:
+        tracker, page = self._tracker()
+        tracker.open()
+        ok, bad = _FakeRequest("fetch"), _FakeRequest("xhr")
+        page.fire("request", ok)
+        page.fire("request", bad)
+        page.fire("requestfinished", ok)
+        page.fire("requestfailed", bad)
+        assert tracker.pending == 0
+
+    def test_close_stops_tracking(self) -> None:
+        tracker, page = self._tracker()
+        tracker.open()
+        page.fire("request", _FakeRequest("fetch"))
+        tracker.close()
+        page.fire("request", _FakeRequest("fetch"))
+        assert tracker.pending == 0

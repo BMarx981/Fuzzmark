@@ -10,6 +10,7 @@ land at `<out>/<viewport>/<step>.png` when viewports are configured, or flat
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -34,6 +35,11 @@ from .models import (
 
 
 _CONSOLE_LEVELS_TRACKED = {"error", "warning"}
+
+_ACTION_REQUEST_TYPES = {"fetch", "xhr"}
+_ACTION_REQUEST_TIMEOUT_MS = 10000
+_ACTION_QUIET_MS = 150
+_ACTION_POLL_MS = 50
 
 
 EventCallback = Callable[[dict], None]
@@ -87,6 +93,104 @@ def _settle(page, *, timeout_ms: int) -> None:
         page.wait_for_load_state("networkidle", timeout=min(2000, timeout_ms))
     except PlaywrightTimeoutError:
         pass
+
+
+class _ActionRequestTracker:
+    """Tracks the fetch/XHR requests a page starts while an action window is open.
+
+    Listeners stay attached for the page's lifetime, but only requests that
+    begin between `open()` and `close()` are counted, so analytics beacons,
+    chat widgets and long-polls already in flight before a click can never
+    hold up the wait that follows it.
+    """
+
+    def __init__(self) -> None:
+        self._open = False
+        self._pending: set = set()
+
+    def attach(self, page) -> None:
+        page.on("request", self._on_request)
+        page.on("requestfinished", self._on_done)
+        page.on("requestfailed", self._on_done)
+
+    def open(self) -> None:
+        self._pending.clear()
+        self._open = True
+
+    def close(self) -> None:
+        self._open = False
+        self._pending.clear()
+
+    @property
+    def pending(self) -> int:
+        return len(self._pending)
+
+    def _on_request(self, request) -> None:
+        if self._open and request.resource_type in _ACTION_REQUEST_TYPES:
+            self._pending.add(request)
+
+    def _on_done(self, request) -> None:
+        self._pending.discard(request)
+
+
+def _wait_for_action_requests(
+    page,
+    tracker: _ActionRequestTracker,
+    *,
+    timeout_ms: int,
+    cancel: Optional[threading.Event] = None,
+) -> None:
+    """Wait for the fetch/XHR requests the last action started to finish.
+
+    Returns once no tracked request has been in flight for `_ACTION_QUIET_MS`,
+    which also gives follow-up requests chained off a response time to start
+    and gives the page's response handler time to update the DOM. An action
+    that starts nothing costs one quiet window. Bounded by
+    `_ACTION_REQUEST_TIMEOUT_MS` (or `timeout_ms` if lower) and polled in short
+    chunks so `cancel` interrupts it promptly.
+    """
+    from playwright.sync_api import Error as PlaywrightError
+
+    budget_s = min(_ACTION_REQUEST_TIMEOUT_MS, timeout_ms) / 1000
+    deadline = time.monotonic() + budget_s
+    quiet_since = time.monotonic()
+    try:
+        while True:
+            _check_cancel(cancel)
+            now = time.monotonic()
+            if tracker.pending:
+                quiet_since = now
+            elif now - quiet_since >= _ACTION_QUIET_MS / 1000:
+                return
+            if now >= deadline:
+                return
+            try:
+                page.wait_for_timeout(_ACTION_POLL_MS)
+            except PlaywrightError:
+                return
+    finally:
+        tracker.close()
+
+
+def _perform_action(
+    page,
+    tracker: Optional[_ActionRequestTracker],
+    action: Callable[[], None],
+    *,
+    timeout_ms: int,
+    cancel: Optional[threading.Event],
+) -> None:
+    """Run `action`, then wait for the background requests it started."""
+    if tracker is None:
+        action()
+        return
+    tracker.open()
+    try:
+        action()
+    except BaseException:
+        tracker.close()
+        raise
+    _wait_for_action_requests(page, tracker, timeout_ms=timeout_ms, cancel=cancel)
 
 
 def run_flow(
@@ -270,6 +374,8 @@ def _run_one_viewport(
     page.on("pageerror", _on_pageerror)
     page.on("requestfailed", _on_requestfailed)
     page.on("response", _on_response)
+    tracker = _ActionRequestTracker()
+    tracker.attach(page)
 
     try:
         for idx, step in enumerate(test.flow):
@@ -294,6 +400,7 @@ def _run_one_viewport(
                 timeout_ms=timeout_ms,
                 on_event=on_event,
                 cancel=cancel,
+                tracker=tracker,
             )
             _emit(
                 on_event,
@@ -320,6 +427,7 @@ def _execute_step(
     timeout_ms: int,
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
+    tracker: Optional[_ActionRequestTracker] = None,
 ) -> None:
     if step.kind == VISIT:
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
@@ -334,21 +442,26 @@ def _execute_step(
 
     if step.kind == INTERACT:
         locator = page.locator(step.selector)
+        _scroll_into_view(locator, timeout_ms=timeout_ms)
         if step.action == CLICK:
-            _scroll_into_view(locator, timeout_ms=timeout_ms)
-            locator.click(timeout=timeout_ms)
+            action = lambda: locator.click(timeout=timeout_ms)
         elif step.action == SELECT_OPTION:
-            _scroll_into_view(locator, timeout_ms=timeout_ms)
-            locator.select_option(step.value, timeout=timeout_ms)
+            action = lambda: locator.select_option(step.value, timeout=timeout_ms)
         else:
-            _scroll_into_view(locator, timeout_ms=timeout_ms)
-            getattr(locator, step.action)(timeout=timeout_ms)
+            action = lambda: getattr(locator, step.action)(timeout=timeout_ms)
+        _perform_action(page, tracker, action, timeout_ms=timeout_ms, cancel=cancel)
         return
 
     if step.kind == SUBMIT:
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
-        locator.click(timeout=timeout_ms)
+        _perform_action(
+            page,
+            tracker,
+            lambda: locator.click(timeout=timeout_ms),
+            timeout_ms=timeout_ms,
+            cancel=cancel,
+        )
         _settle(page, timeout_ms=timeout_ms)
         return
 
