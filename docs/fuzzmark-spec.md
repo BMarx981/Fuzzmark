@@ -91,7 +91,7 @@ For each selected page, parse the rendered DOM and emit, per interactive control
 - `name` / `id` and the associated `<label>` text.
 - Validation metadata: `required`, `maxlength`, `minlength`, `min`, `max`, `step`, `pattern`, `accept`.
 - For `select`: the option set.
-- A stable selector for later driving, preferring accessibility-friendly anchors over brittle positional ones.
+- A stable selector for later driving, preferring accessibility-friendly anchors over brittle positional ones. Ids the CMS or framework generates per request (Drupal `--2` / `--<random>` suffixes, React `useId`, UUIDs) are not used as anchors; Drupal's `data-drupal-selector`, `name`, and `name` + `value` are tried first, scoped under a stable ancestor when they clash.
 
 Controls the driver cannot act on are skipped: invisible ones (empty box or `visibility:hidden`, including closed `<details>`), and spam-trap honeypots no human fills (CMS honeypot modules, off-screen, transparent, or 1px text inputs, "leave this blank" labels), since filling one gets the submission rejected as spam.
 

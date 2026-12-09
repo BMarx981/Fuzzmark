@@ -22,9 +22,10 @@ carries `[disabled]` or `aria-disabled="true"`.
 from __future__ import annotations
 
 from .models import CTA
+from .selectors import splice
 
 
-_EXTRACT_CTAS_JS = r"""
+_EXTRACT_CTAS_JS = splice(r"""
 () => {
   const cssEscape = (s) =>
     (window.CSS && CSS.escape) ? CSS.escape(s) : s.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
@@ -69,29 +70,7 @@ _EXTRACT_CTAS_JS = r"""
     return null;
   };
 
-  const localSelectorFor = (el, root) => {
-    if (el.id) return '#' + cssEscape(el.id);
-    const tag = el.tagName.toLowerCase();
-    if (el.name) return tag + '[name="' + el.name + '"]';
-    // Build a chain of :nth-child segments up to root or the closest ancestor
-    // with an id. :nth-child is position-among-siblings so it matches
-    // unambiguously, unlike :nth-of-type used with a document-order index.
-    const parts = [];
-    let cur = el;
-    while (cur && cur !== root) {
-      const parent = cur.parentNode;
-      if (!parent || !parent.children) break;
-      const idx = Array.prototype.indexOf.call(parent.children, cur) + 1;
-      parts.unshift(cur.tagName.toLowerCase() + ':nth-child(' + idx + ')');
-      if (parent === root) break;
-      if (parent.id) {
-        parts.unshift('#' + cssEscape(parent.id));
-        break;
-      }
-      cur = parent;
-    }
-    return parts.join(' > ');
-  };
+/*SELECTOR_HELPERS*/
 
   const isDisabled = (el) =>
     el.hasAttribute('disabled') || boolAria(el, 'aria-disabled');
@@ -176,7 +155,7 @@ _EXTRACT_CTAS_JS = r"""
   walk(document, '');
   return out;
 }
-"""
+""")
 
 
 def _to_cta(raw: dict) -> CTA:

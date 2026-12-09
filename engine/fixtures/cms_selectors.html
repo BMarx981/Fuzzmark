@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CMS Selector Fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 40px; }
+    label, input, textarea { display: block; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <!-- Drupal renders two forms with clashing element names; ids carrying
+       data-suffix get a fresh random suffix on every load, as Drupal does on
+       AJAX-rebuilt forms. -->
+  <form id="user-login-form" data-suffix data-drupal-selector="user-login-form">
+    <label for="edit-name" data-suffix-for>Username</label>
+    <input id="edit-name" data-suffix data-drupal-selector="edit-name" name="name" type="text">
+    <label for="edit-pass--2">Password</label>
+    <input id="edit-pass--2" data-drupal-selector="edit-pass" name="pass" type="password">
+    <input type="submit" id="edit-submit--2" data-drupal-selector="edit-submit" name="op" value="Log in">
+  </form>
+
+  <form id="contact-message-feedback-form" data-drupal-selector="contact-message-feedback-form">
+    <label for="edit-name--3">Your name</label>
+    <input id="edit-name--3" data-drupal-selector="edit-name" name="name" type="text">
+    <label for="edit-message" data-suffix-for>Message</label>
+    <textarea id="edit-message" data-suffix data-drupal-selector="edit-message-0-value" name="message[0][value]"></textarea>
+    <fieldset>
+      <legend>Colour</legend>
+      <label><input type="radio" name="color" value="red"> Red</label>
+      <label><input type="radio" name="color" value="blue"> Blue</label>
+    </fieldset>
+    <input type="submit" id="edit-submit--3" data-drupal-selector="edit-submit" name="op" value="Send message">
+    <input type="submit" id="edit-preview" data-suffix data-drupal-selector="edit-preview" name="op" value="Preview">
+  </form>
+
+  <div id="react-root">
+    <label for=":r1:">Search</label>
+    <input id=":r1:" type="search">
+  </div>
+  <div id="uuid-wrapper-3f2b9c1e-8d4a-4b6f-9e2d-1a7c5b3e9f00">
+    <input id="field-3f2b9c1e-8d4a-4b6f-9e2d-1a7c5b3e9f00" type="text" aria-label="Notes">
+  </div>
+  <input id="search--header" type="text" aria-label="Site search">
+
+  <script>
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const rand = () => Array.from({ length: 11 }, () =>
+      alphabet[Math.floor(Math.random() * alphabet.length)]).join('') + 'Q7';
+    document.querySelectorAll('[data-suffix]').forEach((el) => {
+      const base = el.id;
+      el.id = base + '--' + rand();
+      const lbl = document.querySelector('label[for="' + base + '"]');
+      if (lbl) lbl.setAttribute('for', el.id);
+    });
+  </script>
+</body>
+</html>
