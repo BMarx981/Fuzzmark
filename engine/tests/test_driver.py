@@ -18,6 +18,7 @@ from fuzzmark.driver import (
     INTERACT,
     SUBMIT,
     VISIT,
+    WAIT,
     FlowStep,
     Test,
     Viewport,
@@ -181,6 +182,39 @@ class TestStepValidation:
         }
         with pytest.raises(ValueError, match="url"):
             parse_test(raw)
+
+
+class TestWaitStep:
+    def _with_wait(self, step: dict) -> dict:
+        return {
+            "name": "x",
+            "flow": [
+                {"kind": "visit", "url": "about:blank"},
+                step,
+                {"kind": "capture", "name": "c"},
+            ],
+        }
+
+    def test_parses_seconds(self):
+        test = parse_test(self._with_wait({"kind": "wait", "seconds": 5}))
+        assert test.flow[1] == FlowStep(kind=WAIT, seconds=5.0)
+
+    def test_accepts_fractional_seconds(self):
+        test = parse_test(self._with_wait({"kind": "wait", "seconds": 0.5}))
+        assert test.flow[1].seconds == 0.5
+
+    def test_requires_seconds(self):
+        with pytest.raises(ValueError, match="seconds"):
+            parse_test(self._with_wait({"kind": "wait"}))
+
+    @pytest.mark.parametrize("bad", [0, -1, "5", True, None])
+    def test_rejects_non_positive_or_non_numeric(self, bad):
+        with pytest.raises(ValueError, match="seconds"):
+            parse_test(self._with_wait({"kind": "wait", "seconds": bad}))
+
+    def test_round_trip(self):
+        raw = self._with_wait({"kind": "wait", "seconds": 5})
+        assert parse_test(raw).to_dict()["flow"][1] == {"kind": "wait", "seconds": 5.0}
 
 
 class TestFlowStepSerialization:

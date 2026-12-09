@@ -20,6 +20,7 @@ from .models import (
     STEP_KINDS,
     SUBMIT,
     VISIT,
+    WAIT,
     FlowStep,
     Test,
     Viewport,
@@ -35,6 +36,7 @@ _REQUIRED_BY_KIND: dict[str, frozenset[str]] = {
     INTERACT: frozenset({"selector", "action"}),
     SUBMIT: frozenset({"selector"}),
     CAPTURE: frozenset({"name"}),
+    WAIT: frozenset({"seconds"}),
 }
 
 
@@ -134,6 +136,15 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
         if action == "select_option" and not raw.get("value"):
             raise ValueError(f"step {idx}: 'select_option' requires a 'value'")
 
+    seconds: float | None = None
+    if kind == WAIT:
+        secs_raw = raw["seconds"]
+        if isinstance(secs_raw, bool) or not isinstance(secs_raw, (int, float)):
+            raise ValueError(f"step {idx} (wait): 'seconds' must be a positive number")
+        seconds = float(secs_raw)
+        if seconds <= 0:
+            raise ValueError(f"step {idx} (wait): 'seconds' must be > 0")
+
     full_page = raw.get("full_page", True)
     if not isinstance(full_page, bool):
         raise ValueError(f"step {idx}: 'full_page' must be a bool")
@@ -147,6 +158,7 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
         value=raw.get("value"),
         action=raw.get("action"),
         name=raw.get("name"),
+        seconds=seconds,
         full_page=full_page,
         mask_selectors=mask_selectors,
         mask_regions=mask_regions,

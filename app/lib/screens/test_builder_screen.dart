@@ -138,6 +138,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         {'kind': 'visit', 'url': page.url},
         for (final entry in filled.entries)
           {'kind': 'fill', 'selector': entry.key, 'value': entry.value},
+        if (draft.waitSeconds != null)
+          {'kind': 'wait', 'seconds': draft.waitSeconds},
         for (final cta in _ctas)
           if (_selectedCtas.contains(cta.selector))
             {'kind': 'interact', 'selector': cta.selector, 'action': 'click'},
@@ -694,11 +696,13 @@ class _SaveTestDraft {
     required this.name,
     required this.filename,
     required this.captureName,
+    required this.waitSeconds,
   });
 
   final String name;
   final String filename;
   final String captureName;
+  final num? waitSeconds;
 }
 
 class _SaveTestDialog extends StatefulWidget {
@@ -716,6 +720,7 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
   late final TextEditingController _capture =
       TextEditingController(text: 'after-fill');
   final TextEditingController _filename = TextEditingController();
+  final TextEditingController _wait = TextEditingController();
   final _form = GlobalKey<FormState>();
 
   @override
@@ -723,7 +728,14 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
     _name.dispose();
     _filename.dispose();
     _capture.dispose();
+    _wait.dispose();
     super.dispose();
+  }
+
+  num? _parseWait(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    return num.tryParse(text);
   }
 
   @override
@@ -752,6 +764,22 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
               ),
               const SizedBox(height: 12),
               TextFormField(
+                controller: _wait,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Wait after filling, in seconds (optional)',
+                  helperText:
+                      'For forms with time-based spam checks, e.g. Drupal Honeypot (5 s)',
+                ),
+                validator: (v) {
+                  if ((v ?? '').trim().isEmpty) return null;
+                  final n = _parseWait(v!);
+                  return (n == null || n <= 0) ? 'Enter a number above 0' : null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
                 controller: _filename,
                 decoration: const InputDecoration(
                   labelText: 'Filename (optional)',
@@ -774,6 +802,7 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
               name: _name.text.trim(),
               filename: _filename.text.trim(),
               captureName: _capture.text.trim(),
+              waitSeconds: _parseWait(_wait.text),
             ));
           },
           child: const Text('Save'),

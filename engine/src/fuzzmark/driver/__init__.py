@@ -1,4 +1,4 @@
-"""Drive a real browser through a flow: visit, fill, interact, submit, capture."""
+"""Drive a real browser through a flow: visit, fill, interact, submit, wait, capture."""
 
 from .flow import load_test, parse_test
 from .models import (
@@ -11,6 +11,7 @@ from .models import (
     STEP_KINDS,
     SUBMIT,
     VISIT,
+    WAIT,
     CaptureArtifact,
     FlowStep,
     RunResult,
@@ -35,6 +36,7 @@ __all__ = [
     "INTERACT",
     "SUBMIT",
     "CAPTURE",
+    "WAIT",
     "CLICK",
     "SELECT_OPTION",
 ]

@@ -106,6 +106,22 @@ matched submit button.
 { "kind": "submit", "selector": "button[type='submit']" }
 ```
 
+### `wait`
+
+Pause the flow for a fixed time. Use it before a submit or click on forms
+with time-based spam protection, which reject anything sent too soon after
+the page loaded (Drupal's Honeypot module defaults to 5 seconds). Prefer the
+driver's own auto-waiting for page loads; this step is for deliberate delays.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `kind` | `"wait"` | yes | |
+| `seconds` | number | yes | Must be greater than 0. Fractions allowed. |
+
+```json
+{ "kind": "wait", "seconds": 5 }
+```
+
 ### `capture`
 
 Take a screenshot and produce one entry in the run result. Capture names key

@@ -132,6 +132,7 @@ A **test** is a named flow. A **flow** is an ordered list of steps. Step kinds:
 - **Fill** a field with a chosen value (or explicit empty).
 - **Interact** (click a button, toggle, select an option).
 - **Submit** a form.
+- **Wait** a fixed number of seconds (for time-based spam protection on forms).
 - **Capture** the current screen.
 
 The same flow with different field values is a different test. This is the core of how the user expresses "each test has these fields filled or left empty." Tests are saved per project and re-runnable.

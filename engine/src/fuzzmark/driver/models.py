@@ -18,8 +18,9 @@ FILL = "fill"
 INTERACT = "interact"
 SUBMIT = "submit"
 CAPTURE = "capture"
+WAIT = "wait"
 
-STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, CAPTURE)
+STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, CAPTURE, WAIT)
 
 CLICK = "click"
 CHECK = "check"
@@ -51,13 +52,14 @@ class FlowStep:
     value: Optional[str] = None
     action: Optional[str] = None
     name: Optional[str] = None
+    seconds: Optional[float] = None
     full_page: bool = True
     mask_selectors: tuple[str, ...] = ()
     mask_regions: tuple[MaskRegion, ...] = ()
 
     def to_dict(self) -> dict:
         out: dict = {"kind": self.kind}
-        for attr in ("url", "selector", "value", "action", "name"):
+        for attr in ("url", "selector", "value", "action", "name", "seconds"):
             v = getattr(self, attr)
             if v is not None:
                 out[attr] = v

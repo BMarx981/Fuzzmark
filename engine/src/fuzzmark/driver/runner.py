@@ -24,6 +24,7 @@ from .models import (
     SELECT_OPTION,
     SUBMIT,
     VISIT,
+    WAIT,
     CaptureArtifact,
     FlowStep,
     RunResult,
@@ -292,6 +293,7 @@ def _run_one_viewport(
                 wait_until=wait_until,
                 timeout_ms=timeout_ms,
                 on_event=on_event,
+                cancel=cancel,
             )
             _emit(
                 on_event,
@@ -317,6 +319,7 @@ def _execute_step(
     wait_until: str,
     timeout_ms: int,
     on_event: Optional[EventCallback] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> None:
     if step.kind == VISIT:
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
@@ -375,6 +378,15 @@ def _execute_step(
                 "viewport": viewport_tag,
             },
         )
+        return
+
+    if step.kind == WAIT:
+        remaining_ms = int(round((step.seconds or 0) * 1000))
+        while remaining_ms > 0:
+            chunk = min(250, remaining_ms)
+            page.wait_for_timeout(chunk)
+            remaining_ms -= chunk
+            _check_cancel(cancel)
         return
 
     raise AssertionError(f"unreachable: unknown step kind {step.kind!r}")

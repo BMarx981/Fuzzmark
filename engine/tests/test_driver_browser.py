@@ -6,6 +6,7 @@ Skipped unless `pytest --run-browser` is passed.
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from fuzzmark.driver import (
     INTERACT,
     SUBMIT,
     VISIT,
+    WAIT,
     FlowStep,
     Test,
     Viewport,
@@ -234,3 +236,44 @@ def test_run_cancel_between_steps_raises_jobcancelled(
     assert "step_started" in kinds
     assert kinds.count("step_started") == 1
     assert all(e["event"] != "capture" for e in events)
+
+
+def test_wait_step_pauses_the_flow(tmp_path: Path, fixture_form_url: str) -> None:
+    flow = Test(
+        name="wait",
+        flow=[
+            FlowStep(kind=VISIT, url=fixture_form_url),
+            FlowStep(kind=WAIT, seconds=1.2),
+            FlowStep(kind=CAPTURE, name="after-wait"),
+        ],
+    )
+    events: list[tuple[float, dict]] = []
+    run_flow(
+        flow,
+        tmp_path / "captures",
+        on_event=lambda e: events.append((time.monotonic(), e)),
+    )
+    started = next(t for t, e in events if e["event"] == "step_started" and e["index"] == 1)
+    finished = next(t for t, e in events if e["event"] == "step_finished" and e["index"] == 1)
+    assert 1.15 <= finished - started < 2.0
+
+
+def test_cancel_interrupts_a_long_wait(tmp_path: Path, fixture_form_url: str) -> None:
+    flow = Test(
+        name="abort-wait",
+        flow=[
+            FlowStep(kind=VISIT, url=fixture_form_url),
+            FlowStep(kind=WAIT, seconds=30),
+            FlowStep(kind=CAPTURE, name="should-not-run"),
+        ],
+    )
+    cancel = threading.Event()
+
+    def _on_event(evt: dict) -> None:
+        if evt.get("event") == "step_started" and evt.get("index") == 1:
+            threading.Timer(0.3, cancel.set).start()
+
+    began = time.monotonic()
+    with pytest.raises(JobCancelled):
+        run_flow(flow, tmp_path / "captures", on_event=_on_event, cancel=cancel)
+    assert time.monotonic() - began < 10
