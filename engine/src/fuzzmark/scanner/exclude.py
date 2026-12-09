@@ -3,6 +3,12 @@
 Spec section 5.1: skip session-destroying links (logout), destructive admin
 actions, faceted-filter query params, and pagination beyond a small N. The
 goal is non-destructive defaults — the user can disable any rule.
+
+Rules match on the path, on the presence of query keys, or on the value of a
+query key. CMS sites put the action in the query string rather than the path
+(WordPress `wp-login.php?action=logout`, `post.php?action=trash`), and protect
+state-changing GET links with a per-request token (`_wpnonce`, Drupal's
+`token`), so a path-only matcher lets them through.
 """
 
 from __future__ import annotations
@@ -21,7 +27,9 @@ class ExcludeRule:
     description: str
     path_pattern: Pattern[str] | None = None
     query_keys: frozenset[str] = frozenset()
+    query_values: tuple[tuple[str, Pattern[str]], ...] = ()
     pagination_param: str | None = None
+    pagination_path_pattern: Pattern[str] | None = None
     pagination_limit: int = 3
 
     def matches(self, url: str) -> bool:
@@ -29,19 +37,37 @@ class ExcludeRule:
         path = parts.path or "/"
         if self.path_pattern is not None and self.path_pattern.search(path):
             return True
-        if self.query_keys or self.pagination_param:
-            qs = dict(parse_qsl(parts.query, keep_blank_values=True))
-            for key in self.query_keys:
-                if key in qs:
+        if self.pagination_path_pattern is not None:
+            m = self.pagination_path_pattern.search(path)
+            if m is not None and int(m.group(1)) > self.pagination_limit:
+                return True
+        if self.query_keys or self.query_values or self.pagination_param:
+            pairs = parse_qsl(parts.query, keep_blank_values=True)
+            keys = {k for k, _ in pairs}
+            if not self.query_keys.isdisjoint(keys):
+                return True
+            for key, pattern in self.query_values:
+                if any(k == key and pattern.search(v) for k, v in pairs):
                     return True
-            if self.pagination_param and self.pagination_param in qs:
-                try:
-                    if int(qs[self.pagination_param]) > self.pagination_limit:
-                        return True
-                except ValueError:
-                    return False
+            if self.pagination_param:
+                for k, v in pairs:
+                    if k != self.pagination_param:
+                        continue
+                    try:
+                        if int(v) > self.pagination_limit:
+                            return True
+                    except ValueError:
+                        continue
         return False
 
+
+_LOGOUT_WORDS = r"(logout|log[-_]out|signout|sign[-_]out)"
+
+_DESTRUCTIVE_QUERY_ACTION = re.compile(
+    r"(?i)^(trash|untrash|delete|delete[-_]\w+|remove|destroy|"
+    r"activate|deactivate|activate-selected|deactivate-selected|"
+    r"spam|unspam|\w+comment)$"
+)
 
 # Conservative starter set. Patterns are case-insensitive on path.
 DEFAULT_EXCLUDE_RULES: tuple[ExcludeRule, ...] = (
@@ -49,13 +75,24 @@ DEFAULT_EXCLUDE_RULES: tuple[ExcludeRule, ...] = (
         name="logout",
         description="Session-destroying links",
         path_pattern=re.compile(r"(?i)(/logout\b|/signout\b|/log[-_]out\b)"),
+        query_values=(("action", re.compile(rf"(?i)^{_LOGOUT_WORDS}$")),),
     ),
     ExcludeRule(
         name="admin-destructive",
         description="Destructive admin actions (delete/edit/clone/remove)",
         path_pattern=re.compile(
-            r"(?i)(/admin/.*?/(delete|remove|clone|edit)\b|/(delete|remove|destroy)/)"
+            r"(?i)(/admin/.*?/(delete|remove|clone|edit)\b"
+            r"|/(delete|remove|destroy)(/|$))"
         ),
+        query_values=(
+            ("action", _DESTRUCTIVE_QUERY_ACTION),
+            ("action2", _DESTRUCTIVE_QUERY_ACTION),
+        ),
+    ),
+    ExcludeRule(
+        name="token-links",
+        description="GET links carrying a CSRF token, which act on visit (WordPress _wpnonce, Drupal token)",
+        query_keys=frozenset({"_wpnonce", "token"}),
     ),
     ExcludeRule(
         name="faceted-filters",
@@ -68,6 +105,7 @@ DEFAULT_EXCLUDE_RULES: tuple[ExcludeRule, ...] = (
         name="pagination",
         description="Pagination beyond a small N",
         pagination_param="page",
+        pagination_path_pattern=re.compile(r"(?i)/page/(\d+)/?$"),
         pagination_limit=3,
     ),
 )

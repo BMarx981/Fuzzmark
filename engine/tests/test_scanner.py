@@ -74,6 +74,74 @@ class TestExclude:
         assert is_excluded("http://x/about") is None
 
 
+class TestExcludeCms:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://x/wp-login.php?action=logout&_wpnonce=abc123",
+            "http://x/wp-login.php?action=logout",
+            "http://x/user/logout",
+            "http://x/user/logout?token=abc",
+        ],
+    )
+    def test_logout_links(self, url):
+        assert is_excluded(url) == "logout"
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://x/wp-admin/post.php?post=5&action=trash",
+            "http://x/wp-admin/plugins.php?action=deactivate&plugin=akismet",
+            "http://x/wp-admin/plugins.php?action=activate&plugin=akismet",
+            "http://x/wp-admin/edit.php?action=-1&action2=delete",
+            "http://x/wp-admin/comment.php?action=spamcomment&c=3",
+            "http://x/wp-admin/users.php?action=delete&user=4",
+            "http://x/node/1/delete",
+            "http://x/taxonomy/term/3/delete",
+            "http://x/admin/content/node/1/delete",
+        ],
+    )
+    def test_destructive_actions(self, url):
+        assert is_excluded(url) == "admin-destructive"
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://x/wp-admin/admin.php?page=foo&_wpnonce=abc",
+            "http://x/admin/reports/status/run-cron?token=abc",
+            "http://x/admin/flush?token=abc",
+        ],
+    )
+    def test_token_links(self, url):
+        assert is_excluded(url) == "token-links"
+
+    def test_path_pagination_within_limit_allowed(self):
+        assert is_excluded("http://x/blog/page/2/") is None
+        assert is_excluded("http://x/category/news/page/3") is None
+
+    def test_path_pagination_beyond_limit_excluded(self):
+        assert is_excluded("http://x/blog/page/9/") == "pagination"
+        assert is_excluded("http://x/page/4") == "pagination"
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://x/node/1",
+            "http://x/node/1/edit",
+            "http://x/user/login",
+            "http://x/wp-login.php",
+            "http://x/?p=12",
+            "http://x/2026/06/how-to-delete-a-post/",
+            "http://x/page/contact",
+            "http://x/?s=removal",
+            "http://x/wp-admin/edit.php?post_type=page",
+            "http://x/list?page=abc",
+        ],
+    )
+    def test_ordinary_cms_pages_allowed(self, url):
+        assert is_excluded(url) is None
+
+
 class TestRobots:
     def _parser(self, body: str) -> RobotFileParser:
         rp = RobotFileParser()
