@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CMS Form Fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 40px; }
+    label { display: block; margin-top: 12px; }
+    .custom-check input { opacity: 0; position: absolute; }
+    .select2-hidden-accessible { border: 0; clip: rect(0 0 0 0); height: 1px;
+      margin: -1px; overflow: hidden; padding: 0; position: absolute; width: 1px; }
+    .hp-offscreen { position: absolute; left: -9999px; top: 0; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <form id="contact-message-feedback-form">
+    <input type="hidden" name="form_build_id" value="form-abc">
+    <input type="hidden" name="form_token" value="tok">
+
+    <label for="edit-name">Your name</label>
+    <input id="edit-name" name="name" type="text" required>
+
+    <label for="edit-mail">Your email</label>
+    <input id="edit-mail" name="mail" type="email" required>
+
+    <label class="custom-check"><input name="subscribe" type="checkbox"> Subscribe</label>
+
+    <label for="topic">Topic</label>
+    <select id="topic" name="topic" class="select2-hidden-accessible">
+      <option value="a">A</option><option value="b">B</option>
+    </select>
+
+    <div class="hidden"><label for="conditional">Shown when Topic is B</label>
+      <input id="conditional" name="conditional" type="text"></div>
+    <input id="vis-hidden" name="vis_hidden" type="text" style="visibility: hidden">
+    <details><summary>More</summary><input id="in-details" name="in_details" type="text"></details>
+
+    <!-- Drupal Honeypot module -->
+    <div class="url-textfield js-form-wrapper form-wrapper" style="display: none !important;">
+      <label for="edit-url">Leave this field blank</label>
+      <input id="edit-url" name="url" type="text">
+    </div>
+
+    <!-- Akismet, made visible to exercise the marker check rather than display:none -->
+    <p class="akismet-fields-container">
+      <label>&#916;<textarea name="ak_hp_textarea" cols="45" rows="8" maxlength="100"></textarea></label>
+    </p>
+
+    <!-- Gravity Forms validation container -->
+    <div class="gform_validation_container">
+      <label for="input_1_4">Comments</label>
+      <input id="input_1_4" name="input_4" type="text">
+    </div>
+
+    <!-- Generic tricks with no markers -->
+    <div class="hp-offscreen"><input name="website" type="text" tabindex="-1"></div>
+    <input name="company" type="text" style="opacity: 0; position: absolute;">
+    <input name="fax" type="text" style="width: 1px; height: 1px; border: 0; padding: 0;">
+    <label for="nick">If you are human, leave this empty</label>
+    <input id="nick" name="nick" type="text">
+
+    <label for="edit-message">Message</label>
+    <textarea id="edit-message" name="message"></textarea>
+
+    <iframe style="display: none" srcdoc="<input name='in_hidden_iframe'>"></iframe>
+
+    <input type="submit" id="edit-submit--2" value="Send message">
+  </form>
+</body>
+</html>

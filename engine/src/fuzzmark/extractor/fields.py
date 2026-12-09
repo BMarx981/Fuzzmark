@@ -8,6 +8,12 @@ same (kind, type) taxonomy as natives so the suggestion engine works
 without changes. Selectors emitted across shadow or iframe boundaries are
 joined with ` >>> ` so the driver can later resolve them per hop.
 
+Only fields the driver can act on are returned: invisible ones (by
+Playwright's rule: empty bounding box or `visibility:hidden`) are skipped,
+as are spam-trap honeypot fields that a human never fills (CMS honeypot
+modules, off-screen, transparent, or 1px text inputs, "leave this blank"
+labels). Fields hidden behind a disclosure surface through `reveal`.
+
 Passing `reveal=N` runs an active discovery pass after the passive walk:
 up to `N` clicks of reveal-triggers in document order, re-extracting and
 merging any newly-mounted fields. Trigger predicates, in priority order:
@@ -200,6 +206,53 @@ _EXTRACT_JS = r"""
     return null;
   };
 
+  const styleOf = (el) => {
+    const view = el.ownerDocument && el.ownerDocument.defaultView;
+    return view ? view.getComputedStyle(el) : null;
+  };
+
+  // Playwright's actionability rule: a non-empty bounding box and not
+  // visibility:hidden. display:none (self or ancestor) and closed <details>
+  // collapse the box to zero; opacity:0 and clipped "visually hidden"
+  // controls still count, so custom-styled checkboxes and Select2 stay in.
+  const isVisible = (el) => {
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const s = styleOf(el);
+    return !s || s.visibility !== 'hidden';
+  };
+
+  const HONEYPOT_TOKEN_RE = /honeypot|(^|[\s_-])(hp|hpot)([\s_-]|$)|akismet-fields|ak_hp_|gform_validation_container|wpforms-field-hp|nf-field-hp|frm_verify|url-textfield/i;
+  const HONEYPOT_LABEL_RE = /leave (this|it)?\s*(field)?\s*(blank|empty)|(should|must) be left (blank|empty|unchanged)|do not (fill|enter|change)|don'?t (fill|enter|change)|if you are (a )?human/i;
+  const TEXTLIKE_TYPES = new Set(['text', 'email', 'url', 'tel', 'search', 'number', 'password']);
+
+  // Spam traps are fields no human is meant to fill: Drupal Honeypot,
+  // Akismet, Contact Form 7, Gravity Forms, WPForms, Ninja Forms, and the
+  // generic off-screen / transparent / 1px text-input tricks. Filling one
+  // makes the site reject the submission as spam.
+  const isHoneypot = (el, label, info) => {
+    const textlike = info.kind === 'textarea' ||
+      (info.kind === 'input' && TEXTLIKE_TYPES.has(info.type || 'text'));
+    if (label && HONEYPOT_LABEL_RE.test(label)) return true;
+    let depth = 0;
+    for (let cur = el; cur && cur.nodeType === 1 && cur.tagName !== 'FORM' && depth < 4; cur = cur.parentNode, depth++) {
+      const tokens = [cur.getAttribute('name'), cur.id, cur.getAttribute('class')]
+        .filter(Boolean).join(' ');
+      if (HONEYPOT_TOKEN_RE.test(tokens)) return true;
+    }
+    if (!textlike) return false;
+    const view = el.ownerDocument.defaultView;
+    const r = el.getBoundingClientRect();
+    if (view && (r.right + view.scrollX <= 0 || r.bottom + view.scrollY <= 0)) return true;
+    if (r.width <= 1 || r.height <= 1) return true;
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentNode) {
+      const s = styleOf(cur);
+      if (s && parseFloat(s.opacity) === 0) return true;
+    }
+    return false;
+  };
+
   const fromContentEditable = (el) => {
     if (!el.hasAttribute('contenteditable')) return null;
     const raw = (el.getAttribute('contenteditable') || '').toLowerCase();
@@ -221,23 +274,26 @@ _EXTRACT_JS = r"""
       let info = fromNative(el);
       if (!info) info = fromRole(el, root);
       if (!info) info = fromContentEditable(el);
-      if (info) {
-        out.push({
-          selector: pathPrefix + localSelectorFor(el, root),
-          kind: info.kind,
-          type: info.type,
-          name: el.getAttribute('name'),
-          id: el.id || null,
-          label: labelFor(el, root),
-          validation: info.validation,
-          options: info.options,
-        });
+      if (info && isVisible(el)) {
+        const label = labelFor(el, root);
+        if (!isHoneypot(el, label, info)) {
+          out.push({
+            selector: pathPrefix + localSelectorFor(el, root),
+            kind: info.kind,
+            type: info.type,
+            name: el.getAttribute('name'),
+            id: el.id || null,
+            label: label,
+            validation: info.validation,
+            options: info.options,
+          });
+        }
       }
       if (el.shadowRoot) {
         const hostSel = pathPrefix + localSelectorFor(el, root);
         walk(el.shadowRoot, hostSel + ' >>> ');
       }
-      if (el.tagName === 'IFRAME') {
+      if (el.tagName === 'IFRAME' && isVisible(el)) {
         let doc = null;
         try { doc = el.contentDocument; } catch (_) { doc = null; }
         if (doc) {

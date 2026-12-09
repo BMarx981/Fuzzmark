@@ -93,6 +93,8 @@ For each selected page, parse the rendered DOM and emit, per interactive control
 - For `select`: the option set.
 - A stable selector for later driving, preferring accessibility-friendly anchors over brittle positional ones.
 
+Controls the driver cannot act on are skipped: invisible ones (empty box or `visibility:hidden`, including closed `<details>`), and spam-trap honeypots no human fills (CMS honeypot modules, off-screen, transparent, or 1px text inputs, "leave this blank" labels), since filling one gets the submission rejected as spam.
+
 The extractor output is the input to the suggestion engine and the raw material the user composes tests from.
 
 ### 5.3 Suggestion engine (differentiator)
