@@ -105,6 +105,7 @@ def render_report(
         environment=run_result.get("environment"),
         assertions=list(run_result.get("assertions", [])),
         outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
+        novalidate=bool(run_result.get("novalidate")),
         output_dir=str(out_dir),
     )
 
@@ -463,9 +464,14 @@ def _render_outcomes(report: Report, base: Path) -> str:
 
 
 def _render_environment(report: Report) -> str:
+    bypass = (
+        '<p class="environment">browser validation <b>bypassed</b> (novalidate)</p>'
+        if report.novalidate
+        else ""
+    )
     env = report.environment
     if not env or not env.get("environment"):
-        return ""
+        return bypass
     allowed = [
         label
         for key, label in (("allow_submit", "submits"), ("allow_security", "security payloads"))
@@ -476,7 +482,7 @@ def _render_environment(report: Report) -> str:
         f'<p class="environment">environment <b>{html.escape(str(env["environment"]))}</b>'
         f' &middot; {html.escape(str(env.get("host") or ""))}'
         f' ({html.escape(str(env.get("source") or ""))}){allowed_text}</p>'
-    )
+    ) + bypass
 
 
 def _render_spam_checks(report: Report) -> str:

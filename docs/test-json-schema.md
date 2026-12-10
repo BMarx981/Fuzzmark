@@ -31,6 +31,7 @@ A test is a JSON object. The required top-level keys are `name` and `flow`; the 
 | `name` | string | yes | Non-empty after trimming. Used in run results and reports. |
 | `flow` | array | yes | Non-empty list of step objects. |
 | `session` | string | no | Path to a Playwright `storage_state` JSON (produced by `fuzzmark session …`). Replayed into the browser context so the flow runs authenticated. Overrides the CLI `--session` flag when set. |
+| `novalidate` | boolean | no | Default `false`. When `true`, the browser's own form validation is bypassed so values reach the server: every form gets `noValidate` before each submit or interaction, and each field loses its `maxlength` before it is filled. Outcomes then judge the server's validation. Site scripts that validate are left alone, and a native number, date, or colour input still refuses a value it can't hold. |
 
 ## Flow rules
 
@@ -96,7 +97,7 @@ rejection. The signal tables are in
 
 Each result lands in the run's `outcomes` with a verdict: `pass`,
 `accepted-invalid`, `rejected-valid`, `error`, or `undetermined` (with a
-`reason`). `fuzzmark check` fails on the first three.
+`reason`). `fuzzmark check` fails on the first three. To test the server's validation as well as the browser's, set `novalidate` on the test.
 
 ### `interact`
 

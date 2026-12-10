@@ -126,6 +126,29 @@ def _native_form() -> bytes:
     )
 
 
+def _strict_form(mail: str, code: str, invalid: set[str], messages: str) -> bytes:
+    """A Drupal-style form that leaves the browser's validation on.
+
+    The email field is required and typed, the code field has `maxlength`,
+    and the server checks both again. After a send it shows the same, empty
+    form with a status message, as many contact pages do.
+    """
+
+    def attrs(field: str) -> str:
+        return ' class="error" aria-invalid="true"' if field in invalid else ""
+
+    return _page(
+        f"""{messages}
+<form id="strict-form" method="post" action="/outcome/strict">
+  <div class="form-item"><label for="mail">Email</label>
+    <input id="mail" name="mail" type="email" required value="{html.escape(mail)}"{attrs("mail")}></div>
+  <div class="form-item"><label for="code">Code</label>
+    <input id="code" name="code" maxlength="5" value="{html.escape(code)}"{attrs("code")}></div>
+  <input type="submit" id="go" value="Send">
+</form>"""
+    )
+
+
 def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
     """Answer a GET under `/outcome/`, or None when the path is not one of ours."""
     q = f"?{query}" if query else ""
@@ -143,6 +166,9 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
         return 200, "text/html; charset=utf-8", _plain_form("/outcome/captcha", captcha), {}
     if path == "/outcome/native":
         return 200, "text/html; charset=utf-8", _native_form(), {}
+    if path == "/outcome/strict":
+        sent = _drupal_messages("status", ["Your message has been sent."]) if query == "sent=1" else ""
+        return 200, "text/html; charset=utf-8", _strict_form("", "", set(), sent), {}
     return None
 
 
@@ -189,6 +215,20 @@ def handle_post(path: str, query: str, body: bytes) -> tuple[int, str, bytes, di
             '<div role="alert">Please verify that you are not a robot.</div>'
         )
         return 200, "text/html; charset=utf-8", _plain_form("/outcome/captcha", captcha), {}
+    if path == "/outcome/strict":
+        mail, code = form.get("mail", ""), form.get("code", "")
+        errors = []
+        invalid = set()
+        if "@" not in mail or mail.startswith("@") or mail.endswith("@"):
+            errors.append(f"The email address {mail} is not valid.")
+            invalid.add("mail")
+        if len(code) > 5:
+            errors.append(f"Code cannot be longer than 5 characters but is currently {len(code)} characters long.")
+            invalid.add("code")
+        if errors:
+            page = _strict_form(mail, code, invalid, _drupal_messages("error", errors))
+            return 200, "text/html; charset=utf-8", page, {}
+        return 303, "text/plain", b"", {"Location": "/outcome/strict?sent=1"}
     if path == "/outcome/sink":
         return 303, "text/plain", b"", {"Location": "/outcome/front"}
     return None

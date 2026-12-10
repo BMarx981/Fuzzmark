@@ -98,8 +98,13 @@ def parse_test(raw: dict) -> Test:
 
     viewports = _parse_viewports(raw.get("viewports"))
     session = _parse_session(raw.get("session"))
+    novalidate = raw.get("novalidate", False)
+    if not isinstance(novalidate, bool):
+        raise ValueError("'novalidate' must be true or false")
 
-    return Test(name=name, flow=steps, viewports=viewports, session=session)
+    return Test(
+        name=name, flow=steps, viewports=viewports, session=session, novalidate=novalidate
+    )
 
 
 def check_expectations(steps: list[FlowStep]) -> None:

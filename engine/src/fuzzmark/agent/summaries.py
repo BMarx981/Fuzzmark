@@ -96,6 +96,8 @@ def report_summary(body: dict) -> dict:
         "verdict_counts": counts,
         "needs_review": needs_review,
     }
+    if report.get("novalidate"):
+        out["novalidate"] = True
     if counts.get(NO_BASELINE):
         out["note"] = (
             "no-baseline captures have nothing to compare against yet; once the user "

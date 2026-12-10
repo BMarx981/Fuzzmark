@@ -150,7 +150,12 @@ class FlowStep:
 
 @dataclass(frozen=True)
 class Test:
-    """A named flow. Serializes back to the same shape `load_test` accepts."""
+    """A named flow. Serializes back to the same shape `load_test` accepts.
+
+    `novalidate` bypasses the browser's own form validation, so fuzzed values
+    reach the server: every form gets `noValidate` before each submit or
+    interaction, and each filled field loses its `maxlength` before the fill.
+    """
 
     __test__ = False
 
@@ -158,6 +163,7 @@ class Test:
     flow: list[FlowStep]
     viewports: tuple[Viewport, ...] = ()
     session: Optional[str] = None
+    novalidate: bool = False
 
     def to_dict(self) -> dict:
         out: dict = {"name": self.name, "flow": [s.to_dict() for s in self.flow]}
@@ -165,6 +171,8 @@ class Test:
             out["viewports"] = [v.to_dict() for v in self.viewports]
         if self.session is not None:
             out["session"] = self.session
+        if self.novalidate:
+            out["novalidate"] = True
         return out
 
 
@@ -277,6 +285,7 @@ class RunResult:
     environment, host, and how it was decided, plus the allowances in force.
     `assertions` holds one result per `expect` step and viewport, and
     `outcomes` one result per `fill` step with an expectation and viewport.
+    `novalidate` is True when the browser's form validation was bypassed.
     """
 
     test_name: str
@@ -288,6 +297,7 @@ class RunResult:
     environment: Optional[dict] = None
     assertions: list[AssertionResult] = field(default_factory=list)
     outcomes: list[OutcomeResult] = field(default_factory=list)
+    novalidate: bool = False
 
     @property
     def failed_assertions(self) -> list[AssertionResult]:

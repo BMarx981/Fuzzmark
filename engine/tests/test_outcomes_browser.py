@@ -264,3 +264,63 @@ class TestOtherPages:
             {"kind": "capture", "name": "after"},
         )
         assert result.outcomes == []
+
+
+_STRICT_SUBMIT = {"kind": "submit", "selector": "#go"}
+
+
+class TestNovalidate:
+    """The strict page leaves the browser's validation on and checks again on the server."""
+
+    def test_without_it_the_browser_rejects(self, tmp_path: Path, fixture_http_url: str) -> None:
+        result = _run(
+            tmp_path, f"{fixture_http_url}/outcome/strict",
+            _fill("#mail", "not-an-email", REJECTED), _STRICT_SUBMIT,
+        )
+        assert (_only(result).rule, result.novalidate) == ("native-invalid", False)
+
+    def test_with_it_the_server_rejects(self, tmp_path: Path, fixture_http_url: str) -> None:
+        result = _run(
+            tmp_path, f"{fixture_http_url}/outcome/strict",
+            _fill("#mail", "not-an-email", REJECTED), _STRICT_SUBMIT, novalidate=True,
+        )
+        o = _only(result)
+        assert (o.outcome, o.rule, o.verdict, result.novalidate) == (REJECTED, "aria-invalid", VERDICT_PASS, True)
+
+    def test_an_interact_click_is_covered(self, tmp_path: Path, fixture_http_url: str) -> None:
+        o = _only(_run(
+            tmp_path, f"{fixture_http_url}/outcome/strict",
+            _fill("#mail", "not-an-email", REJECTED),
+            {"kind": "interact", "selector": "#go", "action": "click"}, novalidate=True,
+        ))
+        assert (o.rule, o.verdict) == ("aria-invalid", VERDICT_PASS)
+
+    def test_maxlength_is_dropped_so_the_server_sees_the_whole_value(
+        self, tmp_path: Path, fixture_http_url: str
+    ) -> None:
+        o = _only(_run(
+            tmp_path, f"{fixture_http_url}/outcome/strict",
+            _fill("#mail", "user@example.com"), _fill("#code", "abcdefg", REJECTED), _STRICT_SUBMIT,
+            novalidate=True,
+        ))
+        assert (o.browser_value, o.reason) == (None, None)
+        assert (o.rule, o.verdict) == ("aria-invalid", VERDICT_PASS)
+
+    def test_a_server_that_takes_invalid_input_is_a_finding(
+        self, tmp_path: Path, fixture_http_url: str
+    ) -> None:
+        o = _only(_run(
+            tmp_path, f"{fixture_http_url}/outcome/native",
+            _fill("#email", "not-an-email", REJECTED), {"kind": "submit", "selector": "#go"},
+            novalidate=True,
+        ))
+        assert (o.outcome, o.rule, o.verdict) == (ACCEPTED, "url-changed", VERDICT_ACCEPTED_INVALID)
+
+    def test_a_form_shown_again_empty_after_success_is_not_a_rejection(
+        self, tmp_path: Path, fixture_http_url: str
+    ) -> None:
+        o = _only(_run(
+            tmp_path, f"{fixture_http_url}/outcome/strict",
+            _fill("#mail", "user+tag@example.com", ACCEPTED), _STRICT_SUBMIT,
+        ))
+        assert (o.outcome, o.rule, o.verdict) == (ACCEPTED, "url-changed", VERDICT_PASS)

@@ -431,6 +431,7 @@ class _ViewportState:
         watch_clicks: bool = False,
         outcomes: Optional[list[OutcomeResult]] = None,
         outcome_config: Optional[OutcomeConfig] = None,
+        novalidate: bool = False,
     ) -> None:
         self.console_errors = console_errors
         self.page_errors = page_errors
@@ -438,6 +439,7 @@ class _ViewportState:
         self.watch_clicks = watch_clicks
         self.outcomes = outcomes if outcomes is not None else []
         self.outcome_config = outcome_config or OutcomeConfig()
+        self.novalidate = novalidate
         self.pending: list[_Pending] = []
         self.console_mark = len(console_errors)
         self.page_error_mark = len(page_errors)
@@ -507,6 +509,11 @@ def run_flow(
     ordered outcome rule in `outcomes.py`; `outcome_config` supplies the
     project's success selector and text. Each judgement is recorded in
     `RunResult.outcomes` and, like assertions, never stops the run.
+
+    A test with `novalidate` turns off the browser's form validation: every
+    form on the page gets `noValidate` before each submit and interaction, and
+    each field loses its `maxlength` before it is filled, so the server's
+    validation is what the outcome judges.
     """
     from playwright.sync_api import sync_playwright
 
@@ -583,6 +590,7 @@ def run_flow(
         environment=guard.describe(test),
         assertions=assertions,
         outcomes=outcomes,
+        novalidate=test.novalidate,
     )
 
 
@@ -691,6 +699,7 @@ def _run_one_viewport(
         ),
         outcomes=outcomes,
         outcome_config=outcome_config,
+        novalidate=test.novalidate,
     )
     state.responses.attach(page)
 
@@ -768,6 +777,8 @@ def _execute_step(
             guard.check_fill(page.url, step.value, step_index=idx, selector=step.selector)
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
+        if state.novalidate:
+            locator.evaluate(_DROP_MAXLENGTH_JS, timeout=timeout_ms)
         locator.fill(step.value or "", timeout=timeout_ms)
         if step.expect is not None:
             state.pending.append(_pending_fill(locator, step, idx, timeout_ms=timeout_ms))
@@ -776,6 +787,8 @@ def _execute_step(
     def _click_again(settle: bool = False) -> None:
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
+        if state.novalidate:
+            _bypass_validation(page)
         _perform_action(
             page,
             tracker,
@@ -811,6 +824,8 @@ def _execute_step(
             action = lambda: locator.select_option(step.value, timeout=timeout_ms)
         else:
             action = lambda: getattr(locator, step.action)(timeout=timeout_ms)
+        if state.novalidate:
+            _bypass_validation(page)
         before = _snapshot_before(page, state) if submits else None
         spam = None
         if submits:
@@ -913,6 +928,20 @@ def _execute_step(
         return
 
     raise AssertionError(f"unreachable: unknown step kind {step.kind!r}")
+
+
+_DROP_MAXLENGTH_JS = r"""(el) => el.removeAttribute('maxlength')"""
+
+_NOVALIDATE_JS = r"""() => document.querySelectorAll('form').forEach((f) => { f.noValidate = true; })"""
+
+
+def _bypass_validation(page) -> None:
+    """Turn off the browser's constraint validation on every form on the page.
+
+    Applied just before each submit or interaction, so forms that a page load
+    or an AJAX response put on the page are covered too.
+    """
+    page.evaluate(_NOVALIDATE_JS)
 
 
 def _pending_fill(locator, step: FlowStep, idx: int, *, timeout_ms: int) -> _Pending:

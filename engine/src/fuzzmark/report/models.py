@@ -96,6 +96,7 @@ class Report:
     environment: Optional[dict] = None
     assertions: list[dict] = field(default_factory=list)
     outcomes: list[dict] = field(default_factory=list)
+    novalidate: bool = False
     output_dir: str = ""
     index_path: str = ""
 
@@ -147,6 +148,7 @@ class Report:
             "assertion_counts": self.assertion_counts,
             "outcomes": list(self.outcomes),
             "outcome_counts": self.outcome_counts,
+            "novalidate": self.novalidate,
             "verdict_counts": self.verdict_counts,
             "output_dir": self.output_dir,
             "index_path": self.index_path,

@@ -170,6 +170,17 @@ class TestOrderedRule:
         j = judge(_snap(), _snap(field=after_field))
         assert (j.outcome, j.rule, j.attributed) == (REJECTED, rule, True)
 
+    def test_invalid_on_a_new_page_is_not_a_rejection(self) -> None:
+        after = _snap(marked=False, url="https://site.test/contact?sent=1", field={"invalid": True})
+        j = judge(_snap(), after)
+        assert (j.outcome, j.rule) == (ACCEPTED, "url-changed")
+        same_url = _snap(marked=False, field={"invalid": True})
+        assert judge(_snap(), same_url).outcome == OUTCOME_UNDETERMINED
+
+    def test_server_signals_on_a_new_page_still_reject(self) -> None:
+        j = judge(_snap(), _snap(marked=False, field={"ariaInvalid": True, "invalid": True}))
+        assert (j.outcome, j.rule) == (REJECTED, "aria-invalid")
+
     def test_field_signals_already_present_do_not_count(self) -> None:
         field = {"ariaInvalid": True, "invalid": True, "described": ["Old"], "wrapperLines": ["Email", "Old"]}
         assert judge(_snap(field=field), _snap(field=field)).outcome == OUTCOME_UNDETERMINED
@@ -260,6 +271,12 @@ class TestCompare:
         assert other_field_rejected(before, _snap(others=[["name", quiet]])) is None
         after = _snap(others=[["name", {**quiet, "ariaInvalid": True}]])
         assert other_field_rejected(before, after) == "name"
+
+    def test_other_fields_invalid_on_a_new_page_do_not_count(self) -> None:
+        quiet = {"ariaInvalid": False, "invalid": False, "invalidEvent": False, "described": [],
+                 "wrapper": None, "wrapperLines": []}
+        after = _snap(marked=False, others=[["name", {**quiet, "invalid": True}]])
+        assert other_field_rejected(_snap(others=[["name", quiet]]), after) is None
 
 
 def test_rule_names_are_unique() -> None:

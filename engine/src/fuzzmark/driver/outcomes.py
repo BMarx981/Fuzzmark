@@ -361,8 +361,15 @@ def _new_lines(before: list[str], after: list[str]) -> list[str]:
     return [line for line in after if line not in seen]
 
 
-def _field_signal(before: Optional[dict], after: Optional[dict]) -> Optional[tuple[str, str]]:
-    """The first invalid signal on a field that appeared after the submit."""
+def _field_signal(
+    before: Optional[dict], after: Optional[dict], *, same_document: bool
+) -> Optional[tuple[str, str]]:
+    """The first invalid signal on a field that appeared after the submit.
+
+    `:invalid` counts only on the page the submit started from: after a page
+    load it reflects the fresh field's constraints (an empty required field
+    on a form shown again after success), not anything the site said.
+    """
     if after is None:
         return None
     before = before or {}
@@ -370,7 +377,7 @@ def _field_signal(before: Optional[dict], after: Optional[dict]) -> Optional[tup
         return RULE_NATIVE_INVALID, "the browser blocked the submit on this field"
     if after.get("ariaInvalid") and not before.get("ariaInvalid"):
         return RULE_ARIA_INVALID, 'aria-invalid="true"'
-    if after.get("invalid") and not before.get("invalid"):
+    if same_document and after.get("invalid") and not before.get("invalid"):
         return RULE_SCRIPTED_INVALID, ":invalid"
     described = _new_lines(before.get("described") or [], after.get("described") or [])
     if described:
@@ -384,8 +391,9 @@ def _field_signal(before: Optional[dict], after: Optional[dict]) -> Optional[tup
 def other_field_rejected(before: dict, after: dict) -> Optional[str]:
     """The key of another field in the form that shows a new invalid signal, if any."""
     prior = {key: state for key, state in before.get("others") or []}
+    same = bool(after.get("marked"))
     for key, state in after.get("others") or []:
-        if _field_signal(prior.get(key), state) is not None:
+        if _field_signal(prior.get(key), state, same_document=same) is not None:
             return key
     return None
 
@@ -413,7 +421,9 @@ def judge(
     if success:
         return Judgement(ACCEPTED, success[0][0], _clip(str(success[0][1])))
 
-    signal = _field_signal(before.get("field"), after.get("field"))
+    signal = _field_signal(
+        before.get("field"), after.get("field"), same_document=bool(after.get("marked"))
+    )
     if signal is not None:
         return Judgement(REJECTED, signal[0], _clip(signal[1]), attributed=True)
 
