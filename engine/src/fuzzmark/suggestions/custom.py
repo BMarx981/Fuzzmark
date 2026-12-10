@@ -26,6 +26,10 @@ File format::
       }
     }
 
+A row may also carry `"expect"`: `"accepted"` or `"rejected"` overrides the
+category's default expectation, and `null` gives the row none. Without the
+key, the row takes its category's default.
+
 `extend` appends rows after the built-in table for that type. `replace` drops
 the built-in table entirely and uses only the user rows. A type with no
 built-in (e.g. ``postcode`` above) takes ``extend`` rows as its full table.
@@ -37,7 +41,7 @@ import json
 from pathlib import Path
 from typing import Mapping
 
-from .models import CATEGORIES, Suggestion
+from .models import CATEGORIES, EXPECTATIONS, NO_EXPECT, Suggestion
 from .tables import TYPE_TABLES
 
 
@@ -111,7 +115,18 @@ def _parse_row(row: object, type_key: str, mode: str, idx: int, known: set[str])
         raise CustomTablesError(
             f"'{type_key}.{mode}[{idx}]' value and label must be strings"
         )
-    return Suggestion(category, value, label)
+    expect = None
+    if "expect" in row:
+        raw = row["expect"]
+        if raw is None:
+            expect = NO_EXPECT
+        elif raw in EXPECTATIONS:
+            expect = raw
+        else:
+            raise CustomTablesError(
+                f"'{type_key}.{mode}[{idx}]' expect must be one of {list(EXPECTATIONS)} or null"
+            )
+    return Suggestion(category, value, label, expect=expect)
 
 
 def merge_tables(

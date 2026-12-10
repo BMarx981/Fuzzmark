@@ -12,7 +12,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .compare import DEFAULT_THRESHOLD, MaskRegion, PASS
-from .driver import Guard, RunResult, Test, run_flow as _real_run_flow
+from .driver import (
+    FINDING_VERDICTS,
+    VERDICT_UNDETERMINED,
+    Guard,
+    OutcomeConfig,
+    RunResult,
+    Test,
+    run_flow as _real_run_flow,
+)
 from .report import Report, render_report
 
 
@@ -27,10 +35,12 @@ class CheckResult:
     report: Report
     failing: tuple[str, ...]
     failed_assertions: tuple[str, ...] = ()
+    findings: tuple[str, ...] = ()
+    undetermined: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
-        return not self.failing and not self.failed_assertions
+        return not self.failing and not self.failed_assertions and not self.findings
 
 
 def check_test(
@@ -46,6 +56,7 @@ def check_test(
     slow_mo_ms: int = 0,
     session: str | None = None,
     guard: Guard | None = None,
+    outcome_config: OutcomeConfig | None = None,
 ) -> CheckResult:
     """Run `test`, render the HTML report, return the gate result.
 
@@ -64,12 +75,17 @@ def check_test(
         session: Playwright storage_state path; `test.session` still wins.
         guard: Passed to `run_flow`; it raises `GuardRefused` before any
             capture when the run may not submit or fuzz on the target.
+        outcome_config: Passed to `run_flow`: the project's success signals.
 
     Returns:
-        A `CheckResult`. `passed` is True iff every report entry is `pass`
-        and no `expect` step failed. `failing` lists the names of non-pass
-        captures in report order; `failed_assertions` describes each failed
-        check as `step <index> <check>`, tagged `@<viewport>` when set.
+        A `CheckResult`. `passed` is True iff every report entry is `pass`,
+        no `expect` step failed, and no expected outcome is a finding
+        (`accepted-invalid`, `rejected-valid`, or `error`). `failing` lists
+        the names of non-pass captures in report order; `failed_assertions`
+        describes each failed check as `step <index> <check>`; `findings`
+        describes each finding as `step <index> <verdict>` and `undetermined`
+        each undetermined outcome as `step <index> undetermined (<reason>)`,
+        which does not fail the gate. Labels are tagged `@<viewport>` when set.
     """
     run = _run_flow(
         test,
@@ -79,6 +95,7 @@ def check_test(
         slow_mo_ms=slow_mo_ms,
         session=session,
         guard=guard,
+        outcome_config=outcome_config,
     )
     report = render_report(
         run.to_dict(),
@@ -89,11 +106,29 @@ def check_test(
     )
     failing = tuple(e.name for e in report.entries if e.verdict != PASS)
     failed_assertions = tuple(_assertion_label(a) for a in report.failed_assertions)
+    findings = tuple(
+        _tag(f"step {o.get('step_index')} {o.get('verdict')}", o)
+        for o in report.outcomes
+        if o.get("verdict") in FINDING_VERDICTS
+    )
+    undetermined = tuple(
+        _tag(f"step {o.get('step_index')} undetermined ({o.get('reason')})", o)
+        for o in report.outcomes
+        if o.get("verdict") == VERDICT_UNDETERMINED
+    )
     return CheckResult(
-        run=run, report=report, failing=failing, failed_assertions=failed_assertions
+        run=run,
+        report=report,
+        failing=failing,
+        failed_assertions=failed_assertions,
+        findings=findings,
+        undetermined=undetermined,
     )
 
 
 def _assertion_label(a: dict) -> str:
-    label = f"step {a.get('step_index')} {a.get('check')}"
-    return f"{label}@{a['viewport']}" if a.get("viewport") else label
+    return _tag(f"step {a.get('step_index')} {a.get('check')}", a)
+
+
+def _tag(label: str, item: dict) -> str:
+    return f"{label}@{item['viewport']}" if item.get("viewport") else label

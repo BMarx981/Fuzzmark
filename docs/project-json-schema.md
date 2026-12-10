@@ -28,6 +28,7 @@ folder, the project still works.
   "tables": "tables.json",
   "scan": "scan.json",
   "baselines": "baselines",
+  "success_selector": ".contact-thanks",
   "tests": [
     "tests/happy.json",
     "tests/negative.json"
@@ -46,6 +47,8 @@ folder, the project still works.
 | `scan` | string | no | Path to a cached site map produced by `fuzzmark scan`. |
 | `baselines` | string | no | Directory of approved baseline PNGs keyed by capture name. |
 | `tests` | array | no | List of paths to Test JSON files belonging to the project; entries must be unique. |
+| `success_selector` | string | no | CSS selector of an element that appears only after a successful submit. Decides expected outcomes as `accepted`. |
+| `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |
 
 All path fields may be relative (resolved against the project file's
 directory) or absolute. Unknown top-level fields are ignored.
@@ -61,7 +64,7 @@ uses it as a defaults provider. Explicit flags still win.
 | `extract` | `url` ← `base_url`; `--scan` ← `scan`; `--session` ← `session` |
 | `suggest` | `url` ← `base_url`; `--scan` ← `scan`; `--tables` ← `tables`; `--session` ← `session` |
 | `capture` | `--width`/`--height` ← first viewport; `--session` ← `session` |
-| `run` | `--width`/`--height` ← first viewport; `--session` ← `session` (Test JSON `session` still wins); `environment` for the guard |
+| `run` | `--width`/`--height` ← first viewport; `--session` ← `session` (Test JSON `session` still wins); `environment` for the guard; `success_selector`/`success_text` for expected outcomes |
 | `check` | as `run`, plus `--baselines` ← `baselines` |
 | `report` | `--baselines` ← `baselines` |
 | `approve` | `--baselines` ← `baselines` |

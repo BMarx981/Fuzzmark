@@ -27,7 +27,18 @@ from ..compare import (
     MaskRegion,
     compare_images,
 )
-from .models import ASSERTION_FAILED, NO_BASELINE, Report, ReportEntry
+from .models import (
+    ACCEPTED_INVALID,
+    ASSERTION_FAILED,
+    FINDING_VERDICTS,
+    NO_BASELINE,
+    OUTCOME_ERROR,
+    OUTCOME_PASS,
+    OUTCOME_UNDETERMINED,
+    REJECTED_VALID,
+    Report,
+    ReportEntry,
+)
 
 
 _VERDICT_ORDER = {
@@ -93,6 +104,7 @@ def render_report(
         spam_checks=list(run_result.get("spam_checks", [])),
         environment=run_result.get("environment"),
         assertions=list(run_result.get("assertions", [])),
+        outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
         output_dir=str(out_dir),
     )
 
@@ -100,6 +112,17 @@ def render_report(
     index_path.write_text(_render_html(report), encoding="utf-8")
     report.index_path = str(index_path)
     return report
+
+
+def _copy_outcome(outcome: dict, images_dir: Path) -> dict:
+    """Copy an outcome's screenshot into the report and point the entry at the copy."""
+    src = outcome.get("screenshot_path")
+    if not src or not Path(src).exists():
+        return dict(outcome)
+    key = _image_key(f"outcome-step-{outcome.get('step_index')}", outcome.get("viewport"))
+    dst = images_dir / f"{key}.png"
+    shutil.copyfile(src, dst)
+    return {**outcome, "screenshot_path": str(dst)}
 
 
 def _masks_for(
@@ -227,12 +250,15 @@ def _render_html(report: Report) -> str:
         sections = "\n".join(_render_entry(e, base) for e in _ordered(entries))
 
     errors_html = (
-        _render_assertions(report) + _render_errors(report) + _render_spam_checks(report)
+        _render_outcomes(report, base)
+        + _render_assertions(report)
+        + _render_errors(report)
+        + _render_spam_checks(report)
     )
 
     return _PAGE.format(
         title=title,
-        summary=overall_chips + _assertion_chips(report),
+        summary=overall_chips + _assertion_chips(report) + _outcome_chips(report),
         environment=_render_environment(report),
         sections=sections or '<p class="empty">No captures in this run.</p>',
         errors=errors_html,
@@ -366,6 +392,76 @@ def _render_assertions(report: Report) -> str:
     )
 
 
+_OUTCOME_VERDICT_TEXT = {
+    OUTCOME_PASS: "as expected",
+    ACCEPTED_INVALID: "accepted invalid input",
+    REJECTED_VALID: "rejected valid input",
+    OUTCOME_UNDETERMINED: "undetermined",
+    OUTCOME_ERROR: "error",
+}
+
+
+def _outcome_chips(report: Report) -> str:
+    counts = report.outcome_counts
+    if not counts:
+        return ""
+    chips = ""
+    for verdict in (OUTCOME_PASS, ACCEPTED_INVALID, REJECTED_VALID, OUTCOME_ERROR, OUTCOME_UNDETERMINED):
+        n = counts.get(verdict, 0)
+        if n or verdict == OUTCOME_PASS:
+            chips += (
+                f'<span class="chip chip-outcome-{verdict}">'
+                f"{html.escape(_OUTCOME_VERDICT_TEXT[verdict])} <b>{n}</b></span>"
+            )
+    return chips
+
+
+def _render_outcomes(report: Report, base: Path) -> str:
+    if not report.outcomes:
+        return ""
+    rows = []
+    for o in report.outcomes:
+        verdict = str(o.get("verdict") or "")
+        detail = o.get("evidence") or ""
+        if o.get("reason"):
+            detail = f"{o['reason']}: {detail}" if detail else str(o["reason"])
+        if o.get("rule"):
+            detail = f"[{o['rule']}] {detail}"
+        shot = o.get("screenshot_path")
+        link = (
+            f'<a href="{html.escape(_rel(shot, base))}">screenshot</a>' if shot else ""
+        )
+        cls = "finding" if verdict in FINDING_VERDICTS else verdict
+        rows.append(
+            '<tr class="{cls}"><td>{i}</td><td>{v}</td><td>{sel}</td><td>{val}</td>'
+            "<td>{exp}</td><td>{out}</td><td>{verdict}</td><td>{detail}</td><td>{link}</td></tr>".format(
+                cls=html.escape(cls),
+                i=html.escape(str(o.get("step_index", ""))),
+                v=html.escape(o.get("viewport") or ""),
+                sel=html.escape(str(o.get("selector") or "")),
+                val=html.escape(repr(o.get("value") or "")),
+                exp=html.escape(str(o.get("expected") or "")),
+                out=html.escape(str(o.get("outcome") or "")),
+                verdict=html.escape(_OUTCOME_VERDICT_TEXT.get(verdict, verdict)),
+                detail=html.escape(detail),
+                link=link,
+            )
+        )
+    prompt = ""
+    if any(o.get("reason") == "no-signal" for o in report.outcomes):
+        prompt = (
+            '<p class="hint">Some outcomes are undetermined because the page showed no '
+            "signal Fuzzmark recognizes. Set the project&#39;s success selector or success "
+            "text so a successful submit can be told apart.</p>"
+        )
+    return (
+        '<section class="errors outcomes"><h2>Expected outcomes</h2>'
+        "<table><thead><tr><th>step</th><th>viewport</th><th>field</th><th>value</th>"
+        "<th>expected</th><th>outcome</th><th>verdict</th><th>signal</th><th></th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>{prompt}</section>"
+    )
+
+
 def _render_environment(report: Report) -> str:
     env = report.environment
     if not env or not env.get("environment"):
@@ -415,7 +511,7 @@ _PAGE = """<!doctype html>
     --bg: #fbfbfb; --fg: #1a1a1a; --muted: #6b7280; --line: #e5e7eb;
     --pass: #16a34a; --layout-break: #991b1b; --content-change: #dc2626;
     --size-shift: #d97706; --no-baseline: #6b7280; --error: #b45309;
-    --assertion-failed: #7c3aed;
+    --assertion-failed: #7c3aed; --finding: #be123c;
   }}
   * {{ box-sizing: border-box; }}
   body {{ margin: 0; font: 14px/1.5 -apple-system, system-ui, sans-serif;
@@ -434,6 +530,13 @@ _PAGE = """<!doctype html>
   .chip-check-pass {{ background: var(--pass); }}
   .chip-assertion-failed {{ background: var(--assertion-failed); }}
   .assertions tr.failed td {{ color: var(--assertion-failed); }}
+  .chip-outcome-pass {{ background: var(--pass); }}
+  .chip-outcome-accepted-invalid, .chip-outcome-rejected-valid {{ background: var(--finding); }}
+  .chip-outcome-error {{ background: var(--error); }}
+  .chip-outcome-undetermined {{ background: var(--no-baseline); }}
+  .outcomes tr.finding td {{ color: var(--finding); }}
+  .outcomes tr.undetermined td {{ color: var(--muted); }}
+  .hint {{ color: var(--muted); margin: 8px 0 0; }}
   .viewport-group {{ margin-bottom: 24px; }}
   .viewport-head {{ display: flex; justify-content: space-between; align-items: center;
                     padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 12px; }}

@@ -2,7 +2,8 @@
 
 A project bundles the bits that the CLI otherwise threads through as loose
 flags: base URL, viewports, paths to the session/custom tables/scan map,
-the baselines directory, and the list of tests that belong to it. All path
+the baselines directory, the list of tests that belong to it, and the
+success selector and text that tell an accepted submit apart. All path
 fields are stored as the user wrote them (potentially relative); the
 `*_resolved` properties resolve them against the directory containing the
 project file so the bundle is portable across machines.
@@ -46,6 +47,8 @@ class Project:
     baselines: Optional[str] = None
     tests: tuple[str, ...] = ()
     environment: Optional[str] = None
+    success_selector: Optional[str] = None
+    success_text: Optional[str] = None
 
     @property
     def environment_resolved(self) -> HostEnvironment:
@@ -101,4 +104,8 @@ class Project:
             out["baselines"] = self.baselines
         if self.tests:
             out["tests"] = list(self.tests)
+        if self.success_selector is not None:
+            out["success_selector"] = self.success_selector
+        if self.success_text is not None:
+            out["success_text"] = self.success_text
         return out

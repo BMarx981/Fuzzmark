@@ -20,6 +20,7 @@ from ..driver import (
     CAPTURE,
     Guard,
     GuardRefused,
+    OutcomeConfig,
     RunResult,
     load_test,
     parse_test,
@@ -467,6 +468,7 @@ def _jobs_run_start(payload: dict) -> dict:
         slow_mo_ms=slow_mo_ms,
         session=str(session) if session is not None else None,
         guard=guard,
+        outcome_config=OutcomeConfig.for_project(project),
     )
     return _job_handle(job)
 
@@ -483,6 +485,7 @@ def _run_worker(
     slow_mo_ms: int,
     session: Optional[str],
     guard: Guard,
+    outcome_config: Optional[OutcomeConfig] = None,
 ) -> dict:
     try:
         result = _run_flow(
@@ -495,6 +498,7 @@ def _run_worker(
             on_event=on_event,
             cancel=cancel,
             guard=guard,
+            outcome_config=outcome_config,
         )
     except Exception:
         # Re-raise as-is so JobCancelled stays JobCancelled.

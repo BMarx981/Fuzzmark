@@ -54,6 +54,32 @@ DEFAULT_EXPECT_TIMEOUT_S = 5.0
 ASSERTION_PASS = "pass"
 ASSERTION_FAILED = "assertion-failed"
 
+ACCEPTED = "accepted"
+REJECTED = "rejected"
+
+EXPECTATIONS = (ACCEPTED, REJECTED)
+
+OUTCOME_UNDETERMINED = "undetermined"
+OUTCOME_ERROR = "error"
+
+OUTCOMES = (ACCEPTED, REJECTED, OUTCOME_UNDETERMINED, OUTCOME_ERROR)
+
+VERDICT_PASS = "pass"
+VERDICT_ACCEPTED_INVALID = "accepted-invalid"
+VERDICT_REJECTED_VALID = "rejected-valid"
+VERDICT_UNDETERMINED = "undetermined"
+VERDICT_ERROR = "error"
+
+OUTCOME_VERDICTS = (
+    VERDICT_PASS,
+    VERDICT_ACCEPTED_INVALID,
+    VERDICT_REJECTED_VALID,
+    VERDICT_UNDETERMINED,
+    VERDICT_ERROR,
+)
+
+FINDING_VERDICTS = (VERDICT_ACCEPTED_INVALID, VERDICT_REJECTED_VALID, VERDICT_ERROR)
+
 CLICK = "click"
 CHECK = "check"
 UNCHECK = "uncheck"
@@ -99,12 +125,13 @@ class FlowStep:
     text: Optional[str] = None
     status: Optional[str] = None
     timeout_s: Optional[float] = None
+    expect: Optional[str] = None
 
     def to_dict(self) -> dict:
         out: dict = {"kind": self.kind}
         if self.check is not None:
             out["check"] = self.check
-        for attr in ("url", "selector", "value", "action", "name", "seconds", "text"):
+        for attr in ("url", "selector", "value", "action", "name", "seconds", "text", "expect"):
             v = getattr(self, attr)
             if v is not None:
                 out[attr] = v
@@ -183,6 +210,44 @@ class AssertionResult:
 
 
 @dataclass(frozen=True)
+class OutcomeResult:
+    """What a form did with one fuzzed value, judged after the submit that sent it.
+
+    `step_index` is the `fill` step that set the expectation and
+    `submit_index` the step that submitted it (None when no submit ran).
+    `outcome` is what happened: `accepted`, `rejected`, `undetermined`, or
+    `error`. `rule` names the signal that decided it and `evidence` quotes
+    it. `attributed` is True when the rejection showed on the fuzzed field
+    itself. `verdict` compares the outcome with `expected`: `pass`,
+    `accepted-invalid`, `rejected-valid`, `undetermined`, or `error`.
+    `reason` says why a verdict is `undetermined`. `browser_value` is set when
+    the browser held a different value than the step filled.
+    """
+
+    step_index: int
+    selector: str
+    value: str
+    expected: str
+    outcome: str
+    verdict: str
+    submit_index: Optional[int] = None
+    rule: Optional[str] = None
+    evidence: Optional[str] = None
+    attributed: bool = False
+    reason: Optional[str] = None
+    browser_value: Optional[str] = None
+    screenshot_path: Optional[str] = None
+    viewport: Optional[str] = None
+
+    @property
+    def is_finding(self) -> bool:
+        return self.verdict in FINDING_VERDICTS
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class CaptureArtifact:
     """A screenshot produced by a `capture` step."""
 
@@ -210,7 +275,8 @@ class RunResult:
 
     `environment` is the guard's view of the run: the first page's
     environment, host, and how it was decided, plus the allowances in force.
-    `assertions` holds one result per `expect` step and viewport.
+    `assertions` holds one result per `expect` step and viewport, and
+    `outcomes` one result per `fill` step with an expectation and viewport.
     """
 
     test_name: str
@@ -221,10 +287,15 @@ class RunResult:
     spam_checks: list[SpamCheck] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[AssertionResult] = field(default_factory=list)
+    outcomes: list[OutcomeResult] = field(default_factory=list)
 
     @property
     def failed_assertions(self) -> list[AssertionResult]:
         return [a for a in self.assertions if not a.passed]
+
+    @property
+    def findings(self) -> list[OutcomeResult]:
+        return [o for o in self.outcomes if o.is_finding]
 
     @property
     def has_errors(self) -> bool:

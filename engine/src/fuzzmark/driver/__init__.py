@@ -1,8 +1,23 @@
 """Drive a real browser through a flow: visit, fill, interact, submit, wait, capture, expect."""
 
-from .flow import load_test, parse_test
+from .flow import check_expectations, load_test, parse_test
 from .guard import ALLOW_SECURITY_FLAG, ALLOW_SUBMIT_FLAG, Guard, GuardRefused
+from .outcomes import OutcomeConfig
 from .models import (
+    ACCEPTED,
+    EXPECTATIONS,
+    FINDING_VERDICTS,
+    OUTCOME_ERROR,
+    OUTCOME_UNDETERMINED,
+    OUTCOME_VERDICTS,
+    OUTCOMES,
+    REJECTED,
+    VERDICT_ACCEPTED_INVALID,
+    VERDICT_ERROR,
+    VERDICT_PASS,
+    VERDICT_REJECTED_VALID,
+    VERDICT_UNDETERMINED,
+    OutcomeResult,
     ASSERTION_FAILED,
     ASSERTION_PASS,
     CAPTURE,
@@ -40,6 +55,22 @@ from .runner import run_flow
 
 __all__ = [
     "run_flow",
+    "check_expectations",
+    "OutcomeConfig",
+    "OutcomeResult",
+    "ACCEPTED",
+    "REJECTED",
+    "EXPECTATIONS",
+    "OUTCOMES",
+    "OUTCOME_UNDETERMINED",
+    "OUTCOME_ERROR",
+    "OUTCOME_VERDICTS",
+    "FINDING_VERDICTS",
+    "VERDICT_PASS",
+    "VERDICT_ACCEPTED_INVALID",
+    "VERDICT_REJECTED_VALID",
+    "VERDICT_UNDETERMINED",
+    "VERDICT_ERROR",
     "Guard",
     "GuardRefused",
     "ALLOW_SUBMIT_FLAG",

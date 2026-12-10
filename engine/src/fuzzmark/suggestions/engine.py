@@ -6,15 +6,71 @@ from typing import Mapping, Optional
 
 from ..extractor import Field
 from .models import (
+    ACCEPTED,
     BOUNDARY,
     EMPTY,
     FORMAT_INVALID,
     FORMAT_VALID,
     LAYOUT,
+    NO_EXPECT,
+    REJECTED,
     SECURITY,
     Suggestion,
 )
 from .tables import TEXTAREA_TABLE, TYPE_TABLES
+
+
+_TYPED_INPUTS = frozenset(
+    {
+        "email",
+        "url",
+        "tel",
+        "number",
+        "range",
+        "date",
+        "time",
+        "datetime-local",
+        "month",
+        "week",
+        "color",
+    }
+)
+
+
+def _is_typed(field: Field) -> bool:
+    """True when the field's type defines what a valid value looks like.
+
+    Free-text fields (text, search, textarea, password) do not: a plain text
+    input may hold a name or a ZIP code, so no value is certain to be valid.
+    """
+    if field.kind == "select":
+        return True
+    return field.kind != "textarea" and field.type in _TYPED_INPUTS
+
+
+def _category_default(s: Suggestion, field: Field) -> str | None:
+    if s.category == EMPTY:
+        return REJECTED if field.validation.required else None
+    if s.category == FORMAT_INVALID:
+        return REJECTED
+    if s.category == FORMAT_VALID:
+        return ACCEPTED if _is_typed(field) else None
+    return None
+
+
+def _resolve_expect(s: Suggestion, field: Field) -> Suggestion:
+    """Set the suggestion's final expectation for this field.
+
+    A row's own `expect` wins over its category default; `NO_EXPECT` clears
+    it. A field with a `pattern` gets no `accepted` expectations, since no
+    table value is written against the site's pattern.
+    """
+    if s.expect == NO_EXPECT:
+        return s.with_expect(None)
+    expect = s.expect if s.expect is not None else _category_default(s, field)
+    if expect == ACCEPTED and field.validation.pattern:
+        expect = None
+    return s.with_expect(expect)
 
 
 def _empty_required(field: Field) -> list[Suggestion]:
@@ -27,21 +83,35 @@ def _empty_required(field: Field) -> list[Suggestion]:
 
 
 def _length_boundaries(field: Field) -> list[Suggestion]:
-    """Boundary suggestions driven by minlength/maxlength."""
+    """Boundary suggestions driven by minlength/maxlength.
+
+    Values outside the limits are expected rejected. A run of `a` at a limit
+    is expected accepted only on a free-text field; on a typed field it is
+    not a valid value at any length. An empty value is outside `minlength`
+    only when the field is required, since `minlength` skips empty values.
+    """
     v = field.validation
+    at_limit = NO_EXPECT if _is_typed(field) else ACCEPTED
     out: list[Suggestion] = []
     if v.minlength is not None and v.minlength > 0:
-        out.append(Suggestion(BOUNDARY, "a" * (v.minlength - 1), f"one under minlength ({v.minlength - 1})"))
-        out.append(Suggestion(BOUNDARY, "a" * v.minlength, f"exactly minlength ({v.minlength})"))
+        under = "a" * (v.minlength - 1)
+        under_expect = REJECTED if under or v.required else NO_EXPECT
+        out.append(Suggestion(BOUNDARY, under, f"one under minlength ({v.minlength - 1})", expect=under_expect))
+        out.append(Suggestion(BOUNDARY, "a" * v.minlength, f"exactly minlength ({v.minlength})", expect=at_limit))
     if v.maxlength is not None and v.maxlength > 0:
-        out.append(Suggestion(BOUNDARY, "a" * v.maxlength, f"exactly maxlength ({v.maxlength})"))
-        out.append(Suggestion(BOUNDARY, "a" * (v.maxlength + 1), f"one over maxlength ({v.maxlength + 1})"))
+        out.append(Suggestion(BOUNDARY, "a" * v.maxlength, f"exactly maxlength ({v.maxlength})", expect=at_limit))
+        out.append(Suggestion(BOUNDARY, "a" * (v.maxlength + 1), f"one over maxlength ({v.maxlength + 1})", expect=REJECTED))
     return out
 
 
 def _numeric_boundaries(field: Field) -> list[Suggestion]:
-    """Boundary suggestions driven by min/max on a numeric field."""
+    """Boundary suggestions driven by min/max on a numeric field.
+
+    A range input clamps values outside its limits, so only `number` fields
+    expect the out-of-range rows to be rejected.
+    """
     v = field.validation
+    outside = NO_EXPECT if field.type == "range" else REJECTED
     out: list[Suggestion] = []
 
     def _as_number(raw: str | None) -> int | float | None:
@@ -57,11 +127,11 @@ def _numeric_boundaries(field: Field) -> list[Suggestion]:
     lo = _as_number(v.min)
     hi = _as_number(v.max)
     if lo is not None:
-        out.append(Suggestion(BOUNDARY, str(lo - 1), f"one under min ({lo - 1})"))
-        out.append(Suggestion(BOUNDARY, str(lo), f"exactly min ({lo})"))
+        out.append(Suggestion(BOUNDARY, str(lo - 1), f"one under min ({lo - 1})", expect=outside))
+        out.append(Suggestion(BOUNDARY, str(lo), f"exactly min ({lo})", expect=ACCEPTED))
     if hi is not None:
-        out.append(Suggestion(BOUNDARY, str(hi), f"exactly max ({hi})"))
-        out.append(Suggestion(BOUNDARY, str(hi + 1), f"one over max ({hi + 1})"))
+        out.append(Suggestion(BOUNDARY, str(hi), f"exactly max ({hi})", expect=ACCEPTED))
+        out.append(Suggestion(BOUNDARY, str(hi + 1), f"one over max ({hi + 1})", expect=outside))
     return out
 
 
@@ -84,7 +154,9 @@ def _select_suggestions(field: Field) -> list[Suggestion]:
             out.append(Suggestion(EMPTY, "", f"placeholder option ({opt.label!r})"))
         else:
             out.append(Suggestion(FORMAT_VALID, opt.value, f"option {opt.label!r}"))
-    out.append(Suggestion(FORMAT_INVALID, "__not_a_real_option__", "value not in options"))
+    out.append(
+        Suggestion(FORMAT_INVALID, "__not_a_real_option__", "value not in options", expect=NO_EXPECT)
+    )
     return out
 
 
@@ -93,6 +165,9 @@ def suggest(
     tables: Optional[Mapping[str, tuple[Suggestion, ...]]] = None,
 ) -> list[Suggestion]:
     """Return ordered, deduplicated suggestions for a single field.
+
+    Each suggestion's `expect` is resolved for this field: the row's own
+    expectation, else its category's default (see `_resolve_expect`).
 
     The function is pure: same field in, same suggestions out, no I/O. Pass
     `tables` to override the built-in `TYPE_TABLES` map (e.g. with the result
@@ -123,7 +198,7 @@ def suggest(
         if dedup_key in seen or not _fits_maxlength(s, field):
             continue
         seen.add(dedup_key)
-        deduped.append(s.with_field(field.selector))
+        deduped.append(_resolve_expect(s, field).with_field(field.selector))
     return deduped
 
 

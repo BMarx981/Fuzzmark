@@ -10,6 +10,8 @@ LIST_LIMIT = 10
 PASS = "pass"
 NO_BASELINE = "no-baseline"
 ASSERTION_FAILED = "assertion-failed"
+UNDETERMINED = "undetermined"
+FINDING_VERDICTS = ("accepted-invalid", "rejected-valid", "error")
 
 
 def run_progress(events: Iterable[dict]) -> dict:
@@ -22,6 +24,7 @@ def run_progress(events: Iterable[dict]) -> dict:
     counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0}
     spam: list[dict] = []
     assertions_failed = 0
+    findings = 0
     for e in events:
         kind = e.get("event")
         if kind == "started":
@@ -42,6 +45,8 @@ def run_progress(events: Iterable[dict]) -> dict:
             counts["failed_requests"] += 1
         elif kind == "assertion" and e.get("verdict") == ASSERTION_FAILED:
             assertions_failed += 1
+        elif kind == "outcome" and e.get("verdict") in FINDING_VERDICTS:
+            findings += 1
         elif kind == "spam_check" and e.get("outcome") != "retrying":
             spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
     out: dict[str, Any] = {"steps_done": done, "total_steps": total}
@@ -53,6 +58,8 @@ def run_progress(events: Iterable[dict]) -> dict:
     out.update({k: v for k, v in counts.items() if v})
     if assertions_failed:
         out["assertions_failed"] = assertions_failed
+    if findings:
+        out["findings"] = findings
     if spam:
         out["spam_checks"] = spam
     return out
@@ -114,6 +121,20 @@ def report_summary(body: dict) -> dict:
             out["failed_assertions"] = failed[:LIST_LIMIT]
             if len(failed) > LIST_LIMIT:
                 out["failed_assertions_total"] = len(failed)
+    outcomes = report.get("outcomes") or []
+    if outcomes:
+        out["outcome_counts"] = report.get("outcome_counts") or {}
+        for key, verdicts in (("findings", FINDING_VERDICTS), ("undetermined", (UNDETERMINED,))):
+            items = [_outcome_item(o) for o in outcomes if o.get("verdict") in verdicts]
+            if items:
+                out[key] = items[:LIST_LIMIT]
+                if len(items) > LIST_LIMIT:
+                    out[f"{key}_total"] = len(items)
+        if any(o.get("reason") == "no-signal" for o in outcomes):
+            out["outcome_note"] = (
+                "undetermined outcomes with reason no-signal need a success selector or "
+                "success text on the project; the user sets it"
+            )
     for key in ("console_errors", "page_errors", "failed_requests", "spam_checks"):
         items = report.get(key) or []
         if items:
@@ -124,6 +145,24 @@ def report_summary(body: dict) -> dict:
     if body.get("baselines_dir"):
         out["baselines_dir"] = body["baselines_dir"]
     return _prune(out, keep=("needs_review", "verdict_counts"))
+
+
+def _outcome_item(o: dict) -> dict:
+    return _prune(
+        {
+            "step": o.get("step_index"),
+            "viewport": o.get("viewport"),
+            "selector": o.get("selector"),
+            "value": o.get("value"),
+            "expected": o.get("expected"),
+            "outcome": o.get("outcome"),
+            "verdict": o.get("verdict"),
+            "rule": o.get("rule"),
+            "evidence": o.get("evidence"),
+            "reason": o.get("reason"),
+            "screenshot_path": o.get("screenshot_path"),
+        }
+    )
 
 
 def _environment(env: Any) -> Any:

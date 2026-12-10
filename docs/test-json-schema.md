@@ -37,7 +37,12 @@ A test is a JSON object. The required top-level keys are `name` and `flow`; the 
 The loader enforces these whole-flow invariants:
 
 - The **first step must be a `visit`**.
-- The flow must contain **at least one `capture` step**.
+- The flow must contain **at least one `capture` step, `expect` step, or
+  `fill` with `expect`**.
+- A **`fill` with `expect` must be followed by a `submit` or an `interact`
+  click before the next `visit`**, and **only one `fill` with `expect` may
+  come before each submit**: fuzz one field at a time, with known-good values
+  in the others.
 - **Capture step `name`s must be unique** within a flow — they key screenshots,
   baselines, and report entries.
 
@@ -71,10 +76,27 @@ Type a literal string into an input, textarea, or contenteditable element.
 | `kind` | `"fill"` | yes | |
 | `selector` | string | yes | A CSS selector. The driver waits for it before filling. |
 | `value` | string | yes | Empty string is allowed and means "leave it blank deliberately." |
+| `expect` | string | no | `"accepted"` or `"rejected"`: what a correct form does with this value. Judged after the next submit; see below. |
 
 ```json
 { "kind": "fill", "selector": "#email", "value": "ada@example.com" }
+{ "kind": "fill", "selector": "#email", "value": "not-an-email", "expect": "rejected" }
 ```
+
+Suggestions carry an `expect` where the field's type or validation makes the
+answer certain; copy it onto the step. After the submit settles, the runner
+judges the outcome by the first rule that matches: a 5xx or CMS error screen
+is `error`; the project's success selector or text (or Contact Form 7's sent
+state) is `accepted`; a new invalid signal on the field is `rejected`; a new
+form-level error region is `rejected`; a URL change or a form that is gone is
+`accepted`; anything else is `undetermined`. Only signals that appear after
+the submit count, and spam protection or a CAPTCHA never counts as a
+rejection. The signal tables are in
+[`engine/src/fuzzmark/driver/outcomes.py`](../engine/src/fuzzmark/driver/outcomes.py).
+
+Each result lands in the run's `outcomes` with a verdict: `pass`,
+`accepted-invalid`, `rejected-valid`, `error`, or `undetermined` (with a
+`reason`). `fuzzmark check` fails on the first three.
 
 ### `interact`
 

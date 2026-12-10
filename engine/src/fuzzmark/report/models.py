@@ -11,6 +11,14 @@ from ..compare import CompareResult
 NO_BASELINE = "no-baseline"
 ASSERTION_FAILED = "assertion-failed"
 
+OUTCOME_PASS = "pass"
+ACCEPTED_INVALID = "accepted-invalid"
+REJECTED_VALID = "rejected-valid"
+OUTCOME_UNDETERMINED = "undetermined"
+OUTCOME_ERROR = "error"
+
+FINDING_VERDICTS = (ACCEPTED_INVALID, REJECTED_VALID, OUTCOME_ERROR)
+
 
 @dataclass(frozen=True)
 class ReportEntry:
@@ -75,7 +83,8 @@ class Report:
 
     `assertions` are the run's `expect` results, kept apart from the capture
     entries: their verdicts (`pass`, `assertion-failed`) are counted in
-    `assertion_counts`, never in `verdict_counts`.
+    `assertion_counts`, never in `verdict_counts`. `outcomes` are the run's
+    expected-outcome results, counted by verdict in `outcome_counts`.
     """
 
     test_name: str
@@ -86,6 +95,7 @@ class Report:
     spam_checks: list[dict] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[dict] = field(default_factory=list)
+    outcomes: list[dict] = field(default_factory=list)
     output_dir: str = ""
     index_path: str = ""
 
@@ -109,6 +119,18 @@ class Report:
         return [a for a in self.assertions if a.get("verdict") == ASSERTION_FAILED]
 
     @property
+    def outcome_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for o in self.outcomes:
+            verdict = str(o.get("verdict"))
+            counts[verdict] = counts.get(verdict, 0) + 1
+        return counts
+
+    @property
+    def findings(self) -> list[dict]:
+        return [o for o in self.outcomes if o.get("verdict") in FINDING_VERDICTS]
+
+    @property
     def has_errors(self) -> bool:
         return bool(self.console_errors or self.page_errors or self.failed_requests)
 
@@ -123,6 +145,8 @@ class Report:
             "environment": self.environment,
             "assertions": list(self.assertions),
             "assertion_counts": self.assertion_counts,
+            "outcomes": list(self.outcomes),
+            "outcome_counts": self.outcome_counts,
             "verdict_counts": self.verdict_counts,
             "output_dir": self.output_dir,
             "index_path": self.index_path,

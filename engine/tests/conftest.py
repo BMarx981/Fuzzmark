@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 
+from . import outcome_pages
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
@@ -191,7 +193,8 @@ def _status_form(code: str, fetch: bool) -> bytes:
 
 
 class _FixtureHandler(BaseHTTPRequestHandler):
-    """Serves the AJAX form, a status-code form, and a Drupal Honeypot-style time-limited form.
+    """Serves the AJAX form, a status-code form, a Drupal Honeypot-style time-limited
+    form, and the expected-outcome pages in `outcome_pages.py` under `/outcome/`.
 
     The status-code form posts to `/status-submit?code=N`, which answers with
     status N; with `mode=fetch` the form posts by fetch and stays on the page.
@@ -204,6 +207,11 @@ class _FixtureHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/outcome/"):
+            length = int(self.headers.get("Content-Length") or 0)
+            answer = outcome_pages.handle_post(parsed.path, parsed.query, self.rfile.read(length))
+            self._answer(answer)
+            return
         if parsed.path == "/status-submit":
             code = int(parse_qs(parsed.query).get("code", ["200"])[0])
             length = int(self.headers.get("Content-Length") or 0)
@@ -239,6 +247,9 @@ class _FixtureHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/outcome/"):
+            self._answer(outcome_pages.handle_get(parsed.path, parsed.query))
+            return
         if parsed.path == "/honeypot-form.html":
             token = secrets.token_hex(8)
             with _HONEYPOT_LOCK:
@@ -264,9 +275,18 @@ class _FixtureHandler(BaseHTTPRequestHandler):
             return
         self._send(404, "text/plain", b"not found")
 
-    def _send(self, status: int, content_type: str, body: bytes) -> None:
+    def _answer(self, answer) -> None:
+        if answer is None:
+            self._send(404, "text/plain", b"not found")
+            return
+        status, content_type, body, headers = answer
+        self._send(status, content_type, body, headers)
+
+    def _send(self, status: int, content_type: str, body: bytes, headers: dict | None = None) -> None:
         try:
             self.send_response(status)
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")

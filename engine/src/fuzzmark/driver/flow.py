@@ -14,6 +14,8 @@ from pathlib import Path
 from ..compare import MaskRegion
 from .models import (
     CAPTURE,
+    CLICK,
+    EXPECTATIONS,
     CHECK_ELEMENT_HIDDEN,
     CHECK_ELEMENT_VISIBLE,
     CHECK_FIELD_INVALID,
@@ -82,10 +84,13 @@ def parse_test(raw: dict) -> Test:
         raise ValueError("test must have a non-empty 'flow' list")
 
     steps = [_parse_step(s, i) for i, s in enumerate(flow_raw)]
-    if not any(s.kind in (CAPTURE, EXPECT) for s in steps):
-        raise ValueError("flow must contain at least one 'capture' or 'expect' step")
+    if not any(s.kind in (CAPTURE, EXPECT) or s.expect is not None for s in steps):
+        raise ValueError(
+            "flow must contain at least one 'capture' or 'expect' step, or a 'fill' with 'expect'"
+        )
     if steps[0].kind != VISIT:
         raise ValueError("flow must begin with a 'visit' step")
+    check_expectations(steps)
 
     names = [s.name for s in steps if s.kind == CAPTURE]
     if len(names) != len(set(names)):
@@ -95,6 +100,37 @@ def parse_test(raw: dict) -> Test:
     session = _parse_session(raw.get("session"))
 
     return Test(name=name, flow=steps, viewports=viewports, session=session)
+
+
+def check_expectations(steps: list[FlowStep]) -> None:
+    """Raise `ValueError` unless each expectation can be judged on its own.
+
+    A `fill` with `expect` must be followed by a `submit` step or an
+    `interact` click before the next `visit` or the end of the flow, and no
+    other `fill` with `expect` may come before that submit, so a rejection is
+    never blamed on the wrong field. Pure: runs on any resolved flow.
+    """
+    for i, step in enumerate(steps):
+        if step.kind != FILL or step.expect is None:
+            continue
+        for j in range(i + 1, len(steps)):
+            later = steps[j]
+            if later.kind == SUBMIT or (later.kind == INTERACT and later.action == CLICK):
+                break
+            if later.kind == VISIT:
+                raise ValueError(
+                    f"step {i} (fill) sets 'expect' but no submit or click follows it "
+                    f"before the visit at step {j}"
+                )
+            if later.kind == FILL and later.expect is not None:
+                raise ValueError(
+                    f"steps {i} and {j} both set 'expect' before the same submit; "
+                    "fuzz one field at a time"
+                )
+        else:
+            raise ValueError(
+                f"step {i} (fill) sets 'expect' but no submit or click follows it"
+            )
 
 
 def _parse_session(raw: object) -> str | None:
@@ -175,6 +211,15 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
 
     mask_selectors, mask_regions = _parse_masks(raw, idx, kind)
 
+    expect = raw.get("expect")
+    if expect is not None:
+        if kind != FILL:
+            raise ValueError(f"step {idx} ({kind}): 'expect' is only valid on fill steps")
+        if expect not in EXPECTATIONS:
+            raise ValueError(
+                f"step {idx} (fill): 'expect' must be one of {list(EXPECTATIONS)}"
+            )
+
     if kind == EXPECT:
         return _parse_expect(raw, idx)
 
@@ -189,6 +234,7 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
         full_page=full_page,
         mask_selectors=mask_selectors,
         mask_regions=mask_regions,
+        expect=expect,
     )
 
 

@@ -18,7 +18,14 @@ class ProjectError(ValueError):
     """Raised when a project file is missing, unreadable, or malformed."""
 
 
-_OPTIONAL_STR_FIELDS = ("session", "tables", "scan", "baselines")
+_OPTIONAL_STR_FIELDS = (
+    "session",
+    "tables",
+    "scan",
+    "baselines",
+    "success_selector",
+    "success_text",
+)
 
 
 def load_project(path: str | Path) -> Project:

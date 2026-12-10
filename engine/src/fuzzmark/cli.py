@@ -23,6 +23,7 @@ from .driver import (
     ALLOW_SUBMIT_FLAG,
     Guard,
     GuardRefused,
+    OutcomeConfig,
     load_test,
     run_flow,
 )
@@ -169,6 +170,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
             headless=not args.headed,
             session=session,
             guard=_guard_from_args(args, project),
+            outcome_config=_outcome_config(project),
         )
     except GuardRefused as exc:
         _exit_refused(exc)
@@ -195,6 +197,7 @@ def _cmd_check(args: argparse.Namespace) -> None:
             headless=not args.headed,
             session=session,
             guard=_guard_from_args(args, project),
+            outcome_config=_outcome_config(project),
         )
     except GuardRefused as exc:
         _exit_refused(exc)
@@ -215,6 +218,11 @@ def _guard_from_args(args: argparse.Namespace, project: Project | None) -> Guard
             allow_security=allow_security,
         )
     return Guard(allow_submit=allow_submit, allow_security=allow_security)
+
+
+def _outcome_config(project: Project | None) -> OutcomeConfig:
+    """The project's success selector and text, for judging expected outcomes."""
+    return OutcomeConfig.for_project(project) if project is not None else OutcomeConfig()
 
 
 def _exit_refused(exc: GuardRefused) -> NoReturn:

@@ -723,6 +723,7 @@ class TestTestsRunRoute:
             on_event=None,
             cancel=None,
             guard=None,
+            outcome_config=None,
         ):
             captured["test_name"] = test.name
             captured["viewport"] = viewport

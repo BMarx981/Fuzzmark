@@ -11,13 +11,28 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 from ..capture import ConsoleMessage, FailedRequest
 from ..compare import MaskRegion
 from ..jobs import JobCancelled
 from .guard import Guard
+from .outcomes import (
+    DOM_QUIET_JS,
+    REASON_NO_SUBMIT,
+    REASON_SEVERAL,
+    REASON_UNREADABLE,
+    SNAPSHOT_JS,
+    Judgement,
+    OutcomeConfig,
+    compare,
+    judge,
+    other_field_rejected,
+    snapshot_arg,
+)
 from .models import (
     ASSERTION_FAILED,
     ASSERTION_PASS,
@@ -35,6 +50,7 @@ from .models import (
     FILL,
     HONEYPOT,
     INTERACT,
+    OUTCOME_UNDETERMINED,
     SELECT_OPTION,
     SPAM_OVER_CAP,
     SPAM_PASSED_ON_RETRY,
@@ -45,7 +61,10 @@ from .models import (
     AssertionResult,
     CaptureArtifact,
     FlowStep,
+    OutcomeResult,
     RunResult,
+    VERDICT_PASS,
+    VERDICT_UNDETERMINED,
     SpamCheck,
     Test,
     Viewport,
@@ -64,6 +83,13 @@ _SPAM_RETRY_MAX_S = 60
 _EXPECT_POLL_MS = 100
 _EXPECT_MAX_PROBED = 20
 _EXPECT_ACTUAL_MAX = 160
+
+_OUTCOME_QUIET_MS = 300
+_OUTCOME_QUIET_CAP_MS = 3000
+_OUTCOME_VALUE_MAX = 80
+_OUTCOMES_SUBDIR = "outcomes"
+
+_FIELD_VALUE_JS = r"""(el) => ('value' in el ? String(el.value) : (el.textContent || ''))"""
 
 _HONEYPOT_WAIT_JS = r"""() => {
   const text = document.body ? document.body.innerText : '';
@@ -269,7 +295,7 @@ def _honor_spam_wait(
     spam_checks: Optional[list[SpamCheck]],
     on_event: Optional[EventCallback],
     cancel: Optional[threading.Event],
-) -> None:
+) -> Optional[str]:
     """Retry a click once after the delay a spam time-limit rejection asks for.
 
     Drupal Honeypot raises its limit with each failed submission from the same
@@ -277,11 +303,12 @@ def _honor_spam_wait(
     once sufficed starts failing. Honoring the stated delay (plus one second
     for its whole-second clock) and clicking again gets the real submission
     result. Each rejection is recorded, and delays over `_SPAM_RETRY_MAX_S`
-    are recorded without a retry.
+    are recorded without a retry. Returns the spam outcome, or None when the
+    page showed no time-limit rejection.
     """
     wait_s = _honeypot_wait_seconds(page, timeout_ms=timeout_ms)
     if wait_s is None:
-        return
+        return None
     event = {
         "event": "spam_check",
         "index": idx,
@@ -310,6 +337,7 @@ def _honor_spam_wait(
             )
         )
     _emit(on_event, {**event, "outcome": outcome})
+    return outcome
 
 
 class _SubmitResponses:
@@ -318,13 +346,19 @@ class _SubmitResponses:
     While open, keeps the last main-frame document response and the last
     fetch/XHR response. A submit that loaded a new page is judged by that
     page's response; otherwise by the last background request it started.
+
+    `server_error` is the first 5xx among the submit's own responses: the
+    main-frame document, or a same-origin POST fetch/XHR. Other background
+    traffic (analytics, widgets) never counts.
     """
 
     def __init__(self) -> None:
         self._open = False
         self._page = None
+        self._origin: Optional[str] = None
         self._document: Optional[tuple[int, str]] = None
         self._background: Optional[tuple[int, str]] = None
+        self.server_error: Optional[tuple[int, str]] = None
 
     def attach(self, page) -> None:
         self._page = page
@@ -333,6 +367,8 @@ class _SubmitResponses:
     def open(self) -> None:
         self._document = None
         self._background = None
+        self.server_error = None
+        self._origin = _origin(self._page.url) if self._page is not None else None
         self._open = True
 
     def close(self) -> Optional[tuple[int, str]]:
@@ -353,11 +389,38 @@ class _SubmitResponses:
             self._document = (response.status, response.url)
         elif request.resource_type in _ACTION_REQUEST_TYPES:
             self._background = (response.status, response.url)
+        else:
+            return
+        if (
+            response.status >= 500
+            and self.server_error is None
+            and (
+                is_document
+                or (request.method == "POST" and _origin(response.url) == self._origin)
+            )
+        ):
+            self.server_error = (response.status, response.url)
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+@dataclass
+class _Pending:
+    """A `fill` with an expectation, waiting for the submit that sends it."""
+
+    step_index: int
+    step: FlowStep
+    browser_value: Optional[str] = None
+    truncated: bool = False
 
 
 class _ViewportState:
-    """What `expect` steps read in one viewport: errors since the last visit,
-    the last submit's response, and where to record results."""
+    """What `expect` steps and outcomes read in one viewport: errors since the
+    last visit, the last submit's response, expectations waiting for a submit,
+    and where to record results."""
 
     def __init__(
         self,
@@ -366,11 +429,16 @@ class _ViewportState:
         assertions: list[AssertionResult],
         *,
         watch_clicks: bool = False,
+        outcomes: Optional[list[OutcomeResult]] = None,
+        outcome_config: Optional[OutcomeConfig] = None,
     ) -> None:
         self.console_errors = console_errors
         self.page_errors = page_errors
         self.assertions = assertions
         self.watch_clicks = watch_clicks
+        self.outcomes = outcomes if outcomes is not None else []
+        self.outcome_config = outcome_config or OutcomeConfig()
+        self.pending: list[_Pending] = []
         self.console_mark = len(console_errors)
         self.page_error_mark = len(page_errors)
         self.submitted = False
@@ -408,6 +476,7 @@ def run_flow(
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
     guard: Optional[Guard] = None,
+    outcome_config: Optional[OutcomeConfig] = None,
 ) -> RunResult:
     """Drive `test` against a fresh browser and return a `RunResult`.
 
@@ -433,6 +502,11 @@ def run_flow(
     alone. It checks the whole flow before the browser starts, then each
     submit, submit-button click, and security fill against the live page URL,
     raising `GuardRefused` on a refusal.
+
+    A `fill` with `expect` is judged after the submit that sends it, by the
+    ordered outcome rule in `outcomes.py`; `outcome_config` supplies the
+    project's success selector and text. Each judgement is recorded in
+    `RunResult.outcomes` and, like assertions, never stops the run.
     """
     from playwright.sync_api import sync_playwright
 
@@ -454,6 +528,7 @@ def run_flow(
     captures: list[CaptureArtifact] = []
     spam_checks: list[SpamCheck] = []
     assertions: list[AssertionResult] = []
+    outcomes: list[OutcomeResult] = []
 
     _emit(
         on_event,
@@ -492,6 +567,8 @@ def run_flow(
                     spam_checks=spam_checks,
                     guard=guard,
                     assertions=assertions,
+                    outcomes=outcomes,
+                    outcome_config=outcome_config,
                 )
         finally:
             browser.close()
@@ -505,6 +582,7 @@ def run_flow(
         spam_checks=spam_checks,
         environment=guard.describe(test),
         assertions=assertions,
+        outcomes=outcomes,
     )
 
 
@@ -527,6 +605,8 @@ def _run_one_viewport(
     spam_checks: Optional[list[SpamCheck]] = None,
     guard: Optional[Guard] = None,
     assertions: Optional[list[AssertionResult]] = None,
+    outcomes: Optional[list[OutcomeResult]] = None,
+    outcome_config: Optional[OutcomeConfig] = None,
 ) -> None:
     context = browser.new_context(
         viewport={"width": vp.width, "height": vp.height},
@@ -609,6 +689,8 @@ def _run_one_viewport(
         watch_clicks=any(
             s.kind == EXPECT and s.check == CHECK_RESPONSE_STATUS for s in test.flow
         ),
+        outcomes=outcomes,
+        outcome_config=outcome_config,
     )
     state.responses.attach(page)
 
@@ -649,6 +731,7 @@ def _run_one_viewport(
                     "viewport": viewport_tag,
                 },
             )
+        _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
     finally:
         context.close()
 
@@ -674,6 +757,7 @@ def _execute_step(
     state = state if state is not None else _ViewportState([], [], [])
 
     if step.kind == VISIT:
+        _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
         state.mark_visit()
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
         _settle(page, timeout_ms=timeout_ms)
@@ -685,6 +769,8 @@ def _execute_step(
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         locator.fill(step.value or "", timeout=timeout_ms)
+        if step.expect is not None:
+            state.pending.append(_pending_fill(locator, step, idx, timeout_ms=timeout_ms))
         return
 
     def _click_again(settle: bool = False) -> None:
@@ -712,7 +798,8 @@ def _execute_step(
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         submits = False
         if step.action == CLICK:
-            if (guard.blocks_submit(page.url) or state.watch_clicks) and _is_submit_control(
+            watching = state.watch_clicks or bool(state.pending)
+            if (guard.blocks_submit(page.url) or watching) and _is_submit_control(
                 locator, timeout_ms=timeout_ms
             ):
                 guard.check_submit(
@@ -724,12 +811,14 @@ def _execute_step(
             action = lambda: locator.select_option(step.value, timeout=timeout_ms)
         else:
             action = lambda: getattr(locator, step.action)(timeout=timeout_ms)
+        before = _snapshot_before(page, state) if submits else None
+        spam = None
         if submits:
             state.begin_submit()
         try:
             _perform_action(page, tracker, action, timeout_ms=timeout_ms, cancel=cancel)
             if step.action == CLICK:
-                _honor_spam_wait(
+                spam = _honor_spam_wait(
                     page,
                     step,
                     idx,
@@ -743,14 +832,20 @@ def _execute_step(
         finally:
             if submits:
                 state.end_submit()
+        if submits:
+            _judge_pending(
+                page, idx, before, spam, state, out_dir,
+                viewport_tag=viewport_tag, timeout_ms=timeout_ms, on_event=on_event,
+            )
         return
 
     if step.kind == SUBMIT:
         guard.check_submit(page.url, step_index=idx, selector=step.selector)
+        before = _snapshot_before(page, state)
         state.begin_submit()
         try:
             _click_again(settle=True)
-            _honor_spam_wait(
+            spam = _honor_spam_wait(
                 page,
                 step,
                 idx,
@@ -763,6 +858,10 @@ def _execute_step(
             )
         finally:
             state.end_submit()
+        _judge_pending(
+            page, idx, before, spam, state, out_dir,
+            viewport_tag=viewport_tag, timeout_ms=timeout_ms, on_event=on_event,
+        )
         return
 
     if step.kind == CAPTURE:
@@ -814,6 +913,195 @@ def _execute_step(
         return
 
     raise AssertionError(f"unreachable: unknown step kind {step.kind!r}")
+
+
+def _pending_fill(locator, step: FlowStep, idx: int, *, timeout_ms: int) -> _Pending:
+    """Record a fill with an expectation and the value the browser kept.
+
+    A browser cuts a value down to the field's `maxlength`; the site then
+    never sees the fuzzed value, so the comparison is held back.
+    """
+    from playwright.sync_api import Error as PlaywrightError
+
+    wanted = step.value or ""
+    try:
+        held = locator.evaluate(_FIELD_VALUE_JS, timeout=timeout_ms)
+    except PlaywrightError:
+        held = None
+    if held is None or held == wanted:
+        return _Pending(idx, step)
+    truncated = len(held) < len(wanted) and wanted.startswith(held)
+    return _Pending(idx, step, browser_value=held, truncated=truncated)
+
+
+def _read_snapshot(page, selector: str, config: OutcomeConfig, *, before: bool, timeout_ms: int) -> Optional[dict]:
+    """Evaluate the outcome snapshot, retrying once if a navigation was under way."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    arg = snapshot_arg(selector, config, before=before)
+    for attempt in range(2):
+        try:
+            return page.evaluate(SNAPSHOT_JS, arg)
+        except PlaywrightError:
+            if attempt == 0:
+                _settle(page, timeout_ms=timeout_ms)
+    return None
+
+
+def _snapshot_before(page, state: _ViewportState) -> Optional[dict]:
+    """Snapshot the signals on the page just before a submit with one expectation."""
+    if len(state.pending) != 1:
+        return None
+    return _read_snapshot(
+        page, state.pending[0].step.selector or "", state.outcome_config, before=True, timeout_ms=3000
+    )
+
+
+def _wait_dom_quiet(page, *, timeout_ms: int) -> None:
+    """Wait until the DOM has not changed for a short window, bounded."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    for attempt in range(2):
+        try:
+            page.evaluate(DOM_QUIET_JS, [_OUTCOME_QUIET_MS, _OUTCOME_QUIET_CAP_MS])
+            return
+        except PlaywrightError:
+            if attempt == 0:
+                _settle(page, timeout_ms=timeout_ms)
+
+
+def _judge_pending(
+    page,
+    submit_index: int,
+    before: Optional[dict],
+    spam_outcome: Optional[str],
+    state: _ViewportState,
+    out_dir: Path,
+    *,
+    viewport_tag: str | None,
+    timeout_ms: int,
+    on_event: Optional[EventCallback],
+) -> None:
+    """Judge the expectation the submit at `submit_index` sent, if one is waiting."""
+    if not state.pending:
+        return
+    pending, state.pending = state.pending, []
+    if len(pending) > 1:
+        for p in pending:
+            _record_outcome(
+                state, p, Judgement(OUTCOME_UNDETERMINED, reason=REASON_SEVERAL),
+                (VERDICT_UNDETERMINED, REASON_SEVERAL), submit_index=submit_index,
+                viewport_tag=viewport_tag, on_event=on_event,
+            )
+        return
+
+    p = pending[0]
+    _settle(page, timeout_ms=timeout_ms)
+    _wait_dom_quiet(page, timeout_ms=timeout_ms)
+    after = _read_snapshot(
+        page, p.step.selector or "", state.outcome_config, before=False, timeout_ms=timeout_ms
+    )
+    server_error = state.responses.server_error
+    if server_error is None and (before is None or after is None):
+        judgement = Judgement(OUTCOME_UNDETERMINED, reason=REASON_UNREADABLE)
+        verdict = (VERDICT_UNDETERMINED, REASON_UNREADABLE)
+    else:
+        before, after = before or {}, after or {}
+        judgement = judge(
+            before,
+            after,
+            server_error=server_error,
+            spam=spam_outcome in (SPAM_REJECTED_AGAIN, SPAM_OVER_CAP),
+        )
+        verdict = compare(
+            p.step.expect or "",
+            judgement,
+            truncated=p.truncated,
+            other_field=other_field_rejected(before, after),
+        )
+    screenshot = None
+    if verdict[0] != VERDICT_PASS:
+        screenshot = _outcome_screenshot(page, out_dir, p.step_index)
+    _record_outcome(
+        state, p, judgement, verdict, submit_index=submit_index, screenshot_path=screenshot,
+        viewport_tag=viewport_tag, on_event=on_event,
+    )
+
+
+def _flush_pending(
+    state: _ViewportState,
+    reason: str,
+    *,
+    viewport_tag: str | None,
+    on_event: Optional[EventCallback],
+) -> None:
+    """Record every expectation still waiting as undetermined for `reason`."""
+    pending, state.pending = state.pending, []
+    for p in pending:
+        _record_outcome(
+            state, p, Judgement(OUTCOME_UNDETERMINED, reason=reason),
+            (VERDICT_UNDETERMINED, reason), submit_index=None,
+            viewport_tag=viewport_tag, on_event=on_event,
+        )
+
+
+def _outcome_screenshot(page, out_dir: Path, step_index: int) -> Optional[str]:
+    from playwright.sync_api import Error as PlaywrightError
+
+    path = out_dir / _OUTCOMES_SUBDIR / f"step-{step_index}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        page.screenshot(path=str(path), full_page=True)
+    except PlaywrightError:
+        return None
+    return str(path)
+
+
+def _record_outcome(
+    state: _ViewportState,
+    p: _Pending,
+    judgement: Judgement,
+    verdict: tuple[str, Optional[str]],
+    *,
+    submit_index: Optional[int],
+    viewport_tag: str | None,
+    on_event: Optional[EventCallback],
+    screenshot_path: Optional[str] = None,
+) -> None:
+    value = p.step.value or ""
+    if len(value) > _OUTCOME_VALUE_MAX:
+        value = value[: _OUTCOME_VALUE_MAX - 3] + "..."
+    result = OutcomeResult(
+        step_index=p.step_index,
+        selector=p.step.selector or "",
+        value=value,
+        expected=p.step.expect or "",
+        outcome=judgement.outcome,
+        verdict=verdict[0],
+        submit_index=submit_index,
+        rule=judgement.rule,
+        evidence=judgement.evidence,
+        attributed=judgement.attributed,
+        reason=verdict[1],
+        browser_value=p.browser_value,
+        screenshot_path=screenshot_path,
+        viewport=viewport_tag,
+    )
+    state.outcomes.append(result)
+    _emit(
+        on_event,
+        {
+            "event": "outcome",
+            "index": p.step_index,
+            "submit_index": submit_index,
+            "selector": result.selector,
+            "expected": result.expected,
+            "outcome": result.outcome,
+            "verdict": result.verdict,
+            "reason": result.reason,
+            "viewport": viewport_tag,
+        },
+    )
 
 
 def _is_submit_control(locator, *, timeout_ms: int) -> bool:
