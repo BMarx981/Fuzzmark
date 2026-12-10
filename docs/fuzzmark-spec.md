@@ -315,6 +315,15 @@ The MVP bar is **catch, not classify**. Correctly distinguishing size-shift from
 7. **Interaction discovery** — active extraction pass that clicks reveal-triggers (elements toggling `aria-expanded`, dialog openers, "Add another" buttons, multi-step wizards) and re-extracts, plus first-class CTA/button modeling for click-driven flows. Bounded and idempotent so a scan stays deterministic.
 8. **Mobile** — simulator-driven capture and comparison for native apps.
 9. **Agent interface** — a Claude agent runs tests through the engine while the user chats with it, and the desktop app shows that work live. Steps: engine discovery file + bearer token + job listing; an MCP bridge (`fuzzmark mcp`) with read-only tools; run/report/view-capture tools; authoring tools (save test, scan, approve baseline behind a user prompt); a workflow skill; the app attaching to agent-started jobs. An in-app chat panel is deferred until these prove useful.
+10. **Findings** — turn "looks different from last time" into "here is a bug", and make fuzzing safe to point at a client's site. Visual diff alone cannot tell that a form has always accepted invalid input, and a first run has no baseline to compare against. Steps, safety first so nothing more aggressive lands before the guard:
+    1. **Environment guard.** Projects carry an `environment` (`local`, `staging`, `production`). `localhost`, `*.ddev.site`, `*.test`, and `*.local` default to `local`; any other host defaults to `production` until marked otherwise. On `production` the driver refuses `submit` steps and security-category values unless the run passes `--allow-submit` (a flag, never a prompt). Reports and agent summaries show the environment; the agent never sets the flag on its own.
+    2. **Layout-breaking payloads.** Table rows for a long unbroken word, ~5,000-character text, zero-width and combining characters, and long names, plus a rule that offers long-length probes when a field has no `maxlength` (most CMS fields set none). These are the payloads that make fuzzing produce visual findings.
+    3. **`expect` steps.** Assertion step kinds: URL, text visible, element visible or hidden, field invalid, submit response status, no console errors. A failed assertion is a new verdict, distinct from the visual verdicts.
+    4. **Expected outcome per suggestion.** Format-invalid, boundary-over, and empty-on-required values are expected to be rejected; format-valid values accepted. The driver judges what happened and the report flags mismatches (e.g. "accepted invalid input"). A submit counts as rejected when the field matches `:invalid` or carries `aria-invalid`, an error message near the field is visible, or the URL is unchanged and no success text appeared; a project can override this with a success selector.
+    5. **Bypass client-side validation.** An option to set `novalidate` on the form before submitting, so the server's validation is tested and not only the browser's.
+    6. **App and agent surfaces.** Expect steps and outcome badges in the test builder, the environment setting on the project screen, and the new verdict in the `fuzzmark-qa` skill and MCP tools.
+
+    Data-driven variants (one flow run against a table of values, reported as a field × value grid) are deferred until expected outcomes prove useful.
 
 ---
 
@@ -332,3 +341,5 @@ The MVP bar is **catch, not classify**. Correctly distinguishing size-shift from
 - **Suggestion tables:** curated built-in set ships in the MVP; user-extensibility deferred to Phase 4.
 - **Crawl bounds:** conservative trap-aware defaults (depth 3, 50-page soft cap, same-origin, robots respected, URL de-dup on, starter exclude list); see §5.1.
 - **MVP diff definition of done:** zero false positives on repeated identical captures and 100% catch on a deliberate-breakage fixture set, single tunable threshold, catch-not-classify; see §10.2.
+- **Unknown-host environment default:** `production`, so submits and security payloads are blocked until the user marks the target otherwise; see §11, item 10.
+- **Rejection heuristic:** a submit is rejected when the field is `:invalid` or `aria-invalid`, a nearby error message is visible, or the URL is unchanged with no success text; overridable per project with a success selector; see §11, item 10.
