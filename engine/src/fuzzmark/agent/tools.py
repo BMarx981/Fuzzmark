@@ -1,7 +1,8 @@
 """Tools the agent bridge exposes, each a thin call onto the engine API.
 
-A tool handler takes the parsed arguments and returns a JSON-safe value; the
-MCP layer wraps it as text content. Handlers raise `ToolError` (or let an
+A tool handler takes the parsed arguments and returns a JSON-safe value,
+which the MCP layer wraps as text content, or a `Content` of ready-made MCP
+content blocks (used for images). Handlers raise `ToolError` (or let an
 `EngineError` through) for failures the model should see and react to;
 those become `isError` results, not protocol errors.
 
@@ -11,20 +12,35 @@ The toolset remembers the last project opened, so later calls can omit
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import base64
+import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .client import EngineError
+from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
+from .images import ImageError, prepare_image
+from .summaries import report_summary, run_progress
 
 
 PROJECT_FILENAME = "project.json"
 EXTRACT_TIMEOUT_S = 180.0
+DEFAULT_WAIT_S = 45
+MAX_WAIT_S = 240
+CANCEL_SETTLE_S = 10.0
+IMAGE_KINDS = ("capture", "baseline", "diff")
 
 
 class ToolError(Exception):
     """A tool call failed in a way the model should be told about."""
+
+
+@dataclass(frozen=True)
+class Content:
+    """Tool output that is already a list of MCP content blocks."""
+
+    blocks: list[dict]
 
 
 @dataclass(frozen=True)
@@ -35,6 +51,8 @@ class Tool:
     input_schema: dict
     handler: Callable[[dict], Any]
     open_world: bool = False
+    read_only: bool = True
+    idempotent: bool = True
 
     def definition(self) -> dict:
         return {
@@ -44,13 +62,26 @@ class Tool:
             "inputSchema": self.input_schema,
             "annotations": {
                 "title": self.title,
-                "readOnlyHint": True,
+                "readOnlyHint": self.read_only,
                 "destructiveHint": False,
-                "idempotentHint": True,
+                "idempotentHint": self.idempotent,
                 "openWorldHint": self.open_world,
             },
         }
 
+
+_WAIT_ARG = {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": MAX_WAIT_S,
+    "default": DEFAULT_WAIT_S,
+    "description": "Seconds to wait for the job to finish before returning its progress.",
+}
+
+_TEST_ARG = {
+    "type": "string",
+    "description": "Test name, or its path as list_tests returns it (e.g. tests/signup.json).",
+}
 
 _PROJECT_ARG = {
     "type": "string",
@@ -71,6 +102,8 @@ class Toolset:
         self.locator = locator
         self.project: Optional[str] = None
         self._tools = {t.name: t for t in self._build()}
+        self._job_logs: dict[str, _JobLog] = {}
+        self._reports: dict[tuple[str, str], dict] = {}
 
     def definitions(self) -> list[dict]:
         return [t.definition() for t in self._tools.values()]
@@ -175,6 +208,113 @@ class Toolset:
                 ),
                 self._suggest_values,
                 open_world=True,
+            ),
+            Tool(
+                "run_test",
+                "Run test",
+                "Run a saved test: drive the browser through its steps (visit, fill, "
+                "click, submit, capture), then compare each capture with its approved "
+                "baseline. Waits up to wait_s; if the run is still going it returns "
+                "progress and a job_id for wait_job. When finished it returns the "
+                "report: a verdict per capture (pass, size-shift, content-change, "
+                "layout-break, no-baseline) plus console errors, page errors, and "
+                "failed requests. Forms are really submitted to the target site. Set "
+                "headed to show the browser window to the user.",
+                _schema(
+                    {
+                        "test": _TEST_ARG,
+                        "project": _PROJECT_ARG,
+                        "headed": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Open a visible, slowed-down browser window.",
+                        },
+                        "wait_s": _WAIT_ARG,
+                    },
+                    ("test",),
+                ),
+                self._run_test,
+                open_world=True,
+                read_only=False,
+                idempotent=False,
+            ),
+            Tool(
+                "wait_job",
+                "Wait for job",
+                "Wait for a job (from run_test, or one the user started in the app) "
+                "and return its progress, or its report or result once finished. Call "
+                "again with the same job_id while it is still running.",
+                _schema(
+                    {
+                        "job_id": {"type": "string"},
+                        "wait_s": _WAIT_ARG,
+                    },
+                    ("job_id",),
+                ),
+                self._wait_job,
+            ),
+            Tool(
+                "cancel_job",
+                "Cancel job",
+                "Stop a running job at its next step and return its final state.",
+                _schema({"job_id": {"type": "string"}}, ("job_id",)),
+                self._cancel_job,
+                read_only=False,
+            ),
+            Tool(
+                "render_report",
+                "Render report",
+                "Re-compare a test's last run against the current baselines and return "
+                "the report, without running the browser again. Use after baselines "
+                "change, or to read the result of a run started in the app.",
+                _schema(
+                    {
+                        "test": _TEST_ARG,
+                        "project": _PROJECT_ARG,
+                        "threshold": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1,
+                            "description": "Similarity threshold; defaults to the engine's.",
+                        },
+                    },
+                    ("test",),
+                ),
+                self._render_report,
+                read_only=False,
+            ),
+            Tool(
+                "view_capture",
+                "View capture",
+                "Show a screenshot from a test's latest report so you can look at it: "
+                "the capture itself, its approved baseline, or the diff image that "
+                "highlights what changed. Large pages are scaled down; pass crop (in "
+                "original pixels) to zoom in. Alternatively pass `path` to any image "
+                "inside the project or its baselines folder.",
+                _schema(
+                    {
+                        "test": _TEST_ARG,
+                        "capture": {"type": "string", "description": "Capture name."},
+                        "kind": {"type": "string", "enum": list(IMAGE_KINDS), "default": "capture"},
+                        "viewport": {
+                            "type": "string",
+                            "description": "Viewport name, for tests run at several viewports.",
+                        },
+                        "path": {"type": "string", "description": "Image path, instead of test+capture."},
+                        "crop": {
+                            "type": "object",
+                            "properties": {
+                                "x": {"type": "integer"},
+                                "y": {"type": "integer"},
+                                "width": {"type": "integer"},
+                                "height": {"type": "integer"},
+                            },
+                            "additionalProperties": False,
+                        },
+                        "project": _PROJECT_ARG,
+                    }
+                ),
+                self._view_capture,
             ),
             Tool(
                 "list_jobs",
@@ -303,6 +443,151 @@ class Toolset:
             query["origin"] = args["origin"]
         return self.locator.client().get("/api/jobs", query)
 
+    def _run_test(self, args: dict) -> dict:
+        project = self._project(args)
+        test = self._resolve_test(project, _require_str(args, "test"))
+        job_id = self.locator.client().start_job(
+            "run",
+            {"path": project, "test": test["path"], "headed": bool(args.get("headed", False))},
+        )
+        return self._job_status(job_id, _wait_seconds(args))
+
+    def _wait_job(self, args: dict) -> dict:
+        return self._job_status(_require_str(args, "job_id"), _wait_seconds(args))
+
+    def _cancel_job(self, args: dict) -> dict:
+        job_id = _require_str(args, "job_id")
+        self.locator.client().post(f"/api/jobs/{job_id}/cancel", {})
+        return self._job_status(job_id, CANCEL_SETTLE_S)
+
+    def _render_report(self, args: dict) -> dict:
+        project = self._project(args)
+        test = self._resolve_test(project, _require_str(args, "test"))
+        body: dict = {"path": project, "test": test["path"]}
+        if args.get("threshold") is not None:
+            body["threshold"] = args["threshold"]
+        return self._store_report(project, self.locator.client().post("/api/projects/tests/report", body))
+
+    def _view_capture(self, args: dict) -> Content:
+        project = self._project(args)
+        roots = self._image_roots(project)
+        if isinstance(args.get("path"), str) and args["path"].strip():
+            path = Path(args["path"].strip()).expanduser()
+            if not path.is_absolute():
+                path = roots[0] / path
+        else:
+            path = self._report_image(project, args)
+        path = path.resolve()
+        if not any(path.is_relative_to(root) for root in roots):
+            raise ToolError(f"{path} is outside the project and its baselines folder")
+        if not path.exists():
+            raise ToolError(f"image not found: {path}")
+        try:
+            data, mime, meta = prepare_image(path, args.get("crop"))
+        except ImageError as exc:
+            raise ToolError(str(exc)) from None
+        return Content(
+            [
+                {"type": "text", "text": json.dumps(meta, indent=2)},
+                {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": mime},
+            ]
+        )
+
+    def _job_status(self, job_id: str, wait_s: float) -> dict:
+        client = self.locator.client()
+        snap = client.wait_job(job_id, wait_s)
+        log = self._job_logs.setdefault(job_id, _JobLog())
+        page = client.get(f"/api/jobs/{job_id}/log", {"since": log.next})
+        log.events.extend(page.get("events") or [])
+        log.next = page.get("next", log.next)
+
+        state = snap.get("state")
+        out: dict = {
+            "job_id": job_id,
+            "kind": snap.get("kind"),
+            "state": state,
+            "label": snap.get("label"),
+            "origin": snap.get("origin"),
+        }
+        if snap.get("kind") == "run":
+            out["progress"] = run_progress(log.events)
+        if state == "finished":
+            if snap.get("kind") == "run":
+                out["report"] = self._report_for_job(job_id, snap)
+            else:
+                out["result"] = snap.get("result")
+        elif state == "error":
+            out["error"] = snap.get("error")
+        elif state not in TERMINAL_STATES:
+            out["hint"] = "still running: call wait_job with this job_id"
+        return out
+
+    def _report_for_job(self, job_id: str, snap: dict) -> dict:
+        log = self._job_logs[job_id]
+        if log.report is None:
+            project = snap.get("project")
+            run = (snap.get("result") or {}).get("result")
+            if not project or not isinstance(run, dict):
+                raise ToolError(f"job {job_id} finished without a run result")
+            body = self.locator.client().post(
+                "/api/projects/tests/report", {"path": project, "result": run}
+            )
+            log.report = self._store_report(project, body)
+        return log.report
+
+    def _store_report(self, project: str, body: dict) -> dict:
+        summary = report_summary(body)
+        self._reports[(project, str(summary.get("test")))] = summary
+        return summary
+
+    def _report_image(self, project: str, args: dict) -> Path:
+        test = self._resolve_test(project, _require_str(args, "test"))
+        capture = _require_str(args, "capture")
+        kind = args.get("kind") or "capture"
+        if kind not in IMAGE_KINDS:
+            raise ToolError(f"`kind` must be one of {list(IMAGE_KINDS)}")
+        report = self._reports.get((project, test["name"]))
+        if report is None:
+            report = self._render_report({"project": project, "test": test["path"]})
+        viewport = args.get("viewport")
+        matches = [
+            e
+            for e in report.get("entries") or []
+            if e.get("capture") == capture and (viewport is None or e.get("viewport") == viewport)
+        ]
+        if not matches:
+            names = sorted({e.get("capture") for e in report.get("entries") or []})
+            raise ToolError(f"no capture {capture!r} in the latest report; captures: {names}")
+        if len(matches) > 1:
+            viewports = [m.get("viewport") for m in matches]
+            raise ToolError(f"capture {capture!r} exists at several viewports {viewports}; pass `viewport`")
+        path = matches[0].get(f"{kind}_path")
+        if not path:
+            raise ToolError(
+                f"capture {capture!r} has no {kind} image (verdict {matches[0].get('verdict')})"
+            )
+        return Path(path)
+
+    def _image_roots(self, project: str) -> list[Path]:
+        loaded = self.locator.client().post("/api/projects/load", {"path": project})
+        resolved = loaded.get("resolved") or {}
+        roots = [Path(resolved.get("source_dir") or Path(project).parent).resolve()]
+        if resolved.get("baselines"):
+            roots.append(Path(resolved["baselines"]).resolve())
+        return roots
+
+    def _resolve_test(self, project: str, ref: str) -> dict:
+        tests = self.locator.client().post("/api/projects/tests/list", {"path": project})["tests"]
+        folded = ref.casefold()
+        for t in tests:
+            stem = Path(t["path"]).stem
+            if ref == t["path"] or folded in ((t.get("name") or "").casefold(), stem.casefold()):
+                if t.get("error"):
+                    raise ToolError(f"test {t['path']} can't be used: {t['error']}")
+                return t
+        available = [t.get("name") or t["path"] for t in tests]
+        raise ToolError(f"no test matching {ref!r}; available: {available}")
+
     def _project(self, args: dict) -> str:
         raw = args.get("project")
         if isinstance(raw, str) and raw.strip():
@@ -319,6 +604,24 @@ def _resolve_project_path(raw: str) -> str:
     if not path.exists():
         raise ToolError(f"project file not found: {path}")
     return str(path.resolve())
+
+
+@dataclass
+class _JobLog:
+    """Events fetched so far for one job, and its report once rendered."""
+
+    events: list[dict] = field(default_factory=list)
+    next: int = 0
+    report: Optional[dict] = None
+
+
+def _wait_seconds(args: dict) -> float:
+    raw = args.get("wait_s", DEFAULT_WAIT_S)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise ToolError("`wait_s` must be a number") from None
+    return min(max(value, 0.0), float(MAX_WAIT_S))
 
 
 def _require_str(args: dict, key: str) -> str:
@@ -355,4 +658,4 @@ def _prune(value: Any) -> Any:
     return value
 
 
-__all__ = ["EngineError", "Tool", "ToolError", "Toolset"]
+__all__ = ["Content", "EngineError", "Tool", "ToolError", "Toolset"]

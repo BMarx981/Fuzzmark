@@ -1,0 +1,117 @@
+"""Condense engine job events and reports into short, model-readable summaries."""
+
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+
+LIST_LIMIT = 10
+
+PASS = "pass"
+NO_BASELINE = "no-baseline"
+
+
+def run_progress(events: Iterable[dict]) -> dict:
+    """Summarize a run job's events: steps done, captures taken, errors seen so far."""
+    total = None
+    viewports: list[str] = []
+    done = 0
+    current = None
+    captures: list[str] = []
+    counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0}
+    spam: list[dict] = []
+    for e in events:
+        kind = e.get("event")
+        if kind == "started":
+            total = e.get("total_steps")
+            viewports = e.get("viewports") or []
+        elif kind == "step_started":
+            current = _step_label(e)
+        elif kind == "step_finished":
+            done += 1
+            current = None
+        elif kind == "capture":
+            captures.append(_tagged(e.get("name"), e.get("viewport")))
+        elif kind == "console_error":
+            counts["console_errors"] += 1
+        elif kind == "page_error":
+            counts["page_errors"] += 1
+        elif kind == "failed_request":
+            counts["failed_requests"] += 1
+        elif kind == "spam_check" and e.get("outcome") != "retrying":
+            spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
+    out: dict[str, Any] = {"steps_done": done, "total_steps": total}
+    if viewports:
+        out["viewports"] = viewports
+    if current:
+        out["current_step"] = current
+    out["captures"] = captures
+    out.update({k: v for k, v in counts.items() if v})
+    if spam:
+        out["spam_checks"] = spam
+    return out
+
+
+def report_summary(body: dict) -> dict:
+    """Summarize a `/api/projects/tests/report` response for the model."""
+    report = body.get("report") or {}
+    entries = []
+    needs_review = []
+    for e in report.get("entries") or []:
+        verdict = e.get("verdict")
+        name = _tagged(e.get("name"), e.get("viewport"))
+        if verdict not in (PASS, NO_BASELINE):
+            needs_review.append(name)
+        entries.append(
+            _prune(
+                {
+                    "capture": e.get("name"),
+                    "viewport": e.get("viewport"),
+                    "verdict": verdict,
+                    "score": _round(e.get("score")),
+                    "threshold": e.get("threshold"),
+                    "capture_path": e.get("capture_path"),
+                    "baseline_path": e.get("baseline_path"),
+                    "diff_path": e.get("diff_path"),
+                }
+            )
+        )
+    counts = report.get("verdict_counts") or {}
+    out: dict[str, Any] = {
+        "test": report.get("test_name"),
+        "verdict_counts": counts,
+        "needs_review": needs_review,
+    }
+    if counts.get(NO_BASELINE):
+        out["note"] = (
+            "no-baseline captures have nothing to compare against yet; once the user "
+            "has looked at them they can be approved as baselines"
+        )
+    out["entries"] = entries
+    for key in ("console_errors", "page_errors", "failed_requests", "spam_checks"):
+        items = report.get(key) or []
+        if items:
+            out[key] = items[:LIST_LIMIT]
+            if len(items) > LIST_LIMIT:
+                out[f"{key}_total"] = len(items)
+    out["report_html"] = body.get("index_path") or report.get("index_path")
+    if body.get("baselines_dir"):
+        out["baselines_dir"] = body["baselines_dir"]
+    return _prune(out, keep=("needs_review", "verdict_counts"))
+
+
+def _step_label(e: dict) -> str:
+    label = f"#{e.get('index')} {e.get('kind')}"
+    return f"{label} @{e['viewport']}" if e.get("viewport") else label
+
+
+def _tagged(name: Any, viewport: Any) -> str:
+    return f"{name}@{viewport}" if viewport else str(name)
+
+
+def _round(value: Any) -> Any:
+    return round(value, 5) if isinstance(value, float) else value
+
+
+def _prune(value: dict, keep: tuple[str, ...] = ()) -> dict:
+    return {k: v for k, v in value.items() if k in keep or v not in (None, [], {})}

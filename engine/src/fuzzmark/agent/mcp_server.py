@@ -15,7 +15,7 @@ from typing import IO, Any, Optional
 
 from .. import __version__
 from .client import EngineError
-from .tools import ToolError, Toolset
+from .tools import Content, ToolError, Toolset
 
 
 log = logging.getLogger(__name__)
@@ -32,7 +32,9 @@ INTERNAL_ERROR = -32603
 INSTRUCTIONS = (
     "Fuzzmark is a scan-first QA tool: it finds a site's pages and form fields, "
     "suggests fuzzing values per field, and runs tests that fill forms and compare "
-    "screenshots against approved baselines. Start with open_project. Use "
+    "screenshots against approved baselines. Start with open_project, then "
+    "list_tests. run_test returns a verdict per capture; use view_capture to look "
+    "at the capture, baseline, or diff before describing a change. Use "
     "extract_fields and extract_ctas for selectors rather than guessing them. Jobs "
     "you start run on the same engine as the Fuzzmark desktop app when it is open, "
     "so the user can watch them there."
@@ -115,13 +117,19 @@ class McpServer:
         try:
             value = self.toolset.call(name, args)
         except (ToolError, EngineError) as exc:
-            return _result(msg_id, _tool_result(str(exc), is_error=True))
+            return _result(msg_id, _tool_result([_text(str(exc))], is_error=True))
+        if isinstance(value, Content):
+            return _result(msg_id, _tool_result(value.blocks, is_error=False))
         text = json.dumps(value, ensure_ascii=False, indent=2)
-        return _result(msg_id, _tool_result(text, is_error=False))
+        return _result(msg_id, _tool_result([_text(text)], is_error=False))
 
 
-def _tool_result(text: str, *, is_error: bool) -> dict:
-    return {"content": [{"type": "text", "text": text}], "isError": is_error}
+def _text(text: str) -> dict:
+    return {"type": "text", "text": text}
+
+
+def _tool_result(content: list[dict], *, is_error: bool) -> dict:
+    return {"content": content, "isError": is_error}
 
 
 def _result(msg_id: Any, result: dict) -> dict:

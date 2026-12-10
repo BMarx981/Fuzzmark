@@ -491,15 +491,20 @@ def _run_worker(
 def _projects_tests_report(payload: dict) -> dict:
     """Render a report from a run result and return the populated Report dict.
 
-    The HTML index + copied images land at `<source_dir>/reports/<test-stem>/`,
-    overwritten on each call. `baselines_dir` defaults to the project's
-    `baselines_resolved` so per-step diffs surface as soon as baselines exist.
+    The run result comes from `result` (a RunResult dict) or, when `test` (a
+    project-relative test path) is given instead, from that test's last saved
+    run at `<source_dir>/runs/<test-stem>/result.json`. The HTML index + copied
+    images land at `<source_dir>/reports/<test-stem>/`, overwritten on each
+    call. `baselines_dir` defaults to the project's `baselines_resolved` so
+    per-step diffs surface as soon as baselines exist.
     """
     path = _require_str(payload, "path")
-    run_result = payload.get("result")
-    if not isinstance(run_result, dict):
-        raise RouteError(400, "'result' must be a JSON object (a RunResult dict)")
     project = _load_project(path)
+    run_result = payload.get("result")
+    if run_result is None and payload.get("test") is not None:
+        run_result = _last_run_result(project, _require_str(payload, "test"))
+    if not isinstance(run_result, dict):
+        raise RouteError(400, "'result' must be a JSON object (a RunResult dict), or pass 'test'")
 
     threshold = _opt_threshold(payload.get("threshold"))
     masks = _parse_named_masks(payload.get("masks"))
@@ -526,6 +531,22 @@ def _projects_tests_report(payload: dict) -> dict:
         "index_path": report.index_path,
         "baselines_dir": str(baselines.resolve()) if baselines is not None else None,
     }
+
+
+def _last_run_result(project: Project, test_rel: str) -> dict:
+    test_path = _resolve_project_relative(project, test_rel, "test")
+    result_path = (
+        project.source_dir / DEFAULT_RUNS_DIR / _safe_name(test_path.stem) / RUN_RESULT_FILENAME
+    )
+    if not result_path.exists():
+        raise RouteError(400, f"no saved run for {test_rel}; run the test first")
+    try:
+        raw = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RouteError(400, f"saved run is unreadable: {result_path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise RouteError(400, f"saved run is not a JSON object: {result_path}")
+    return raw
 
 
 def _projects_baselines_approve(payload: dict) -> dict:
@@ -854,6 +875,29 @@ def _jobs_get(job_id: str, _payload: dict) -> dict:
     return job.snapshot()
 
 
+def _jobs_log(job_id: str, payload: dict) -> dict:
+    """Return a job's events from index `since` on, without streaming.
+
+    For pollers that can't hold an SSE connection open. `next` is the index to
+    pass as `since` on the following call.
+    """
+    job = get_job(job_id)
+    if job is None:
+        raise RouteError(404, f"job not found: {job_id}")
+    try:
+        since = max(0, int(payload.get("since", 0)))
+    except (TypeError, ValueError) as exc:
+        raise RouteError(400, f"'since' must be an integer: {exc}") from exc
+    events = job.events[since:]
+    return {
+        "job_id": job.id,
+        "kind": job.kind,
+        "state": job.state,
+        "events": events,
+        "next": since + len(events),
+    }
+
+
 def _jobs_cancel(job_id: str, _payload: dict) -> dict:
     """Set the cancel flag on a job; the worker stops at the next checkpoint."""
     job = get_job(job_id)
@@ -889,9 +933,11 @@ ROUTES: dict[tuple[str, str], Route] = {
 _JOB_GET_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)$")
 _JOB_CANCEL_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/cancel$")
 _JOB_EVENTS_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/events$")
+_JOB_LOG_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/log$")
 
 TEMPLATED_ROUTES: list[tuple[str, "re.Pattern[str]", TemplatedRoute]] = [
     ("GET", _JOB_GET_RE, _jobs_get),
+    ("GET", _JOB_LOG_RE, _jobs_log),
     ("POST", _JOB_CANCEL_RE, _jobs_cancel),
 ]
 
