@@ -7,6 +7,7 @@ import '../api/client.dart';
 import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'findings_panel.dart';
 import 'report_screen.dart';
 
 class RunScreen extends ConsumerStatefulWidget {
@@ -307,6 +308,10 @@ class _LiveResultView extends StatelessWidget {
     final c = context.fuzz;
     final captures = state.captures;
     final result = state.result;
+    final outcomes = result?.outcomes ?? state.outcomes;
+    final assertions = result?.assertions ?? state.assertions;
+    final findings = outcomes.where((o) => o.isFinding).length;
+    final failedChecks = assertions.where((a) => !a.passed).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -321,6 +326,21 @@ class _LiveResultView extends StatelessWidget {
             else if (state.isTerminal)
               _pill(context, 'no errors collected',
                   bg: c.surface1, fg: c.textMuted),
+            if (findings > 0) ...[
+              const SizedBox(width: 8),
+              _pill(context, findings == 1 ? '1 finding' : '$findings findings',
+                  bg: c.dangerBg, fg: c.dangerText),
+            ],
+            if (failedChecks > 0) ...[
+              const SizedBox(width: 8),
+              _pill(
+                  context,
+                  failedChecks == 1
+                      ? '1 check failed'
+                      : '$failedChecks checks failed',
+                  bg: c.dangerBg,
+                  fg: c.dangerText),
+            ],
             const Spacer(),
             if (result != null)
               Flexible(
@@ -337,6 +357,12 @@ class _LiveResultView extends StatelessWidget {
         Expanded(
           child: ListView(
             children: [
+              if (outcomes.isNotEmpty || assertions.isNotEmpty)
+                FindingsPanel(
+                  outcomes: outcomes,
+                  assertions: assertions,
+                  novalidate: result?.novalidate ?? false,
+                ),
               for (final cap in captures) _CaptureTile(capture: cap),
               if (_hasErrors) ...[
                 const SizedBox(height: 8),

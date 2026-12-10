@@ -180,6 +180,26 @@ A mask region object:
 Masks only apply to `capture` steps; setting them on any other kind is a
 validation error.
 
+### `expect`
+
+Check the page and record `pass` or `assertion-failed` in the run's
+`assertions`; the run goes on either way. `fuzzmark check` fails on a failed
+assertion. All but the last two checks retry for up to `timeout_s` seconds (default 5).
+
+| `check` | Needs | Passes when |
+|---|---|---|
+| `url` | `value` | The page URL contains `value`. |
+| `text_visible` | `text`, optional `selector` | The text is visible (inside `selector` when given). |
+| `element_visible` / `element_hidden` | `selector` | A match is visible / no match is visible. |
+| `field_invalid` | `selector` | The field is `:invalid` or has `aria-invalid="true"`. |
+| `response_status` | `status` | The last submit's response has that status: a number or a class like `"4xx"`. |
+| `no_console_errors` | | No console or page errors since the last `visit`. |
+
+```json
+{ "kind": "expect", "check": "text_visible", "text": "Thank you" }
+{ "kind": "expect", "check": "response_status", "status": "2xx" }
+```
+
 ## Worked example
 
 End-to-end, the two tests under

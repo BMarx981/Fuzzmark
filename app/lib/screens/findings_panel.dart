@@ -1,0 +1,263 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../api/client.dart';
+import '../theme/fuzzmark_tokens.dart';
+
+/// Expected outcomes and expect-step results for one run, shared by the
+/// run screen (live, from events) and the report screen.
+class FindingsPanel extends StatelessWidget {
+  const FindingsPanel({
+    super.key,
+    required this.outcomes,
+    required this.assertions,
+    this.novalidate = false,
+  });
+
+  final List<RunOutcome> outcomes;
+  final List<RunAssertion> assertions;
+  final bool novalidate;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final noSignal = outcomes.any((o) => o.reason == 'no-signal');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (outcomes.isNotEmpty) ...[
+            Row(
+              children: [
+                Text(
+                  'Expected outcomes',
+                  style: FuzzText.heading.copyWith(color: c.textPrimary),
+                ),
+                if (novalidate) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    'browser validation bypassed',
+                    style: FuzzText.caption.copyWith(color: c.textMuted),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: FuzzSpace.sm),
+            for (final o in outcomes) _OutcomeRow(outcome: o),
+            if (noSignal)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Undetermined with no signal: set a success selector or '
+                  'success text on the project screen so a sent form can be '
+                  'told apart.',
+                  style: FuzzText.caption.copyWith(color: c.textSecondary),
+                ),
+              ),
+          ],
+          if (outcomes.isNotEmpty && assertions.isNotEmpty)
+            const SizedBox(height: FuzzSpace.md),
+          if (assertions.isNotEmpty) ...[
+            Text(
+              'Checks',
+              style: FuzzText.heading.copyWith(color: c.textPrimary),
+            ),
+            const SizedBox(height: FuzzSpace.sm),
+            for (final a in assertions) _AssertionRow(assertion: a),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+const _verdictText = {
+  'pass': 'as expected',
+  'accepted-invalid': 'accepted invalid input',
+  'rejected-valid': 'rejected valid input',
+  'undetermined': 'undetermined',
+  'error': 'error',
+};
+
+/// Badge colours for an outcome (`accepted`, `rejected`, `undetermined`,
+/// `error`) or an outcome verdict.
+({Color bg, Color fg}) outcomePalette(BuildContext context, String value) {
+  final c = context.fuzz;
+  switch (value) {
+    case 'pass':
+    case 'accepted':
+      return (bg: c.successBg, fg: c.successText);
+    case 'rejected':
+      return (bg: c.accentBg, fg: c.accentText);
+    case 'accepted-invalid':
+    case 'rejected-valid':
+    case 'error':
+    case 'assertion-failed':
+      return (bg: c.dangerBg, fg: c.dangerText);
+    default:
+      return (bg: c.surface1, fg: c.textMuted);
+  }
+}
+
+Widget outcomeBadge(BuildContext context, String value, {String? text}) {
+  final p = outcomePalette(context, value);
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      color: p.bg,
+      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+    ),
+    child: Text(
+      text ?? value,
+      style: FuzzText.caption.copyWith(
+        color: p.fg,
+        fontWeight: FontWeight.w500,
+      ),
+    ),
+  );
+}
+
+String _clip(String text, int max) => text.length > max
+    ? '${text.substring(0, max - 1)}… (${text.length} chars)'
+    : text;
+
+class _OutcomeRow extends StatelessWidget {
+  const _OutcomeRow({required this.outcome});
+
+  final RunOutcome outcome;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final o = outcome;
+    final detail = [
+      if (o.rule != null) '[${o.rule}]',
+      if (o.reason != null) o.reason!,
+      if (o.evidence != null) o.evidence!,
+    ].join(' ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'step ${o.stepIndex}${o.viewport != null ? " · ${o.viewport}" : ""}',
+                style: FuzzText.caption.copyWith(color: c.textMuted),
+              ),
+              Text(
+                o.selector,
+                style: FuzzText.mono.copyWith(
+                  color: c.textPrimary,
+                  fontSize: 12,
+                ),
+              ),
+              if (o.value != null)
+                Text(
+                  _clip(o.value!.isEmpty ? '(empty)' : '"${o.value}"', 60),
+                  style: FuzzText.mono.copyWith(
+                    color: c.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              Text(
+                'expected ${o.expected}',
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+              outcomeBadge(context, o.outcome),
+              outcomeBadge(
+                context,
+                o.verdict,
+                text: _verdictText[o.verdict] ?? o.verdict,
+              ),
+              if (o.screenshotPath != null)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  onPressed: () => _showScreenshot(context, o.screenshotPath!),
+                  child: const Text('screenshot'),
+                ),
+            ],
+          ),
+          if (detail.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                detail,
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AssertionRow extends StatelessWidget {
+  const _AssertionRow({required this.assertion});
+
+  final RunAssertion assertion;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final a = assertion;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'step ${a.stepIndex}${a.viewport != null ? " · ${a.viewport}" : ""}',
+            style: FuzzText.caption.copyWith(color: c.textMuted),
+          ),
+          Text(
+            a.check,
+            style: FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12),
+          ),
+          outcomeBadge(context, a.verdict),
+          Text(
+            a.message,
+            style: FuzzText.caption.copyWith(color: c.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+void _showScreenshot(BuildContext context, String path) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 800),
+        child: InteractiveViewer(
+          child: Image.file(
+            File(path),
+            errorBuilder: (_, _, _) => const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('Screenshot not available'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

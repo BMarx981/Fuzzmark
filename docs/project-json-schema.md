@@ -50,6 +50,8 @@ folder, the project still works.
 | `success_selector` | string | no | CSS selector of an element that appears only after a successful submit. Decides expected outcomes as `accepted`. |
 | `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |
 
+The app's project screen sets `environment`, `success_selector`, and `success_text` through `POST /api/projects/settings`; the MCP tools have no way to change them.
+
 All path fields may be relative (resolved against the project file's
 directory) or absolute. Unknown top-level fields are ignored.
 

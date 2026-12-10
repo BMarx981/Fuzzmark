@@ -7,6 +7,7 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'findings_panel.dart';
 import 'diff_viewer.dart';
 
 const _verdictOrder = {
@@ -257,15 +258,27 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         ),
         const SizedBox(height: FuzzSpace.md),
         Expanded(
-          child: entries.isEmpty
-              ? Center(
-                  child: Text(
-                    'No entries match the active filter.',
-                    style: FuzzText.body.copyWith(color: c.textMuted),
-                  ),
-                )
-              : ListView(
+          child: ListView(
                   children: [
+                    if (report.outcomes.isNotEmpty ||
+                        report.assertions.isNotEmpty)
+                      FindingsPanel(
+                        outcomes: report.outcomes,
+                        assertions: report.assertions,
+                        novalidate: report.novalidate,
+                      ),
+                    if (entries.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(FuzzSpace.md),
+                        child: Center(
+                          child: Text(
+                            report.entries.isEmpty
+                                ? 'No captures in this run.'
+                                : 'No entries match the active filter.',
+                            style: FuzzText.body.copyWith(color: c.textMuted),
+                          ),
+                        ),
+                      ),
                     for (final e in entries)
                       _EntryCard(
                         entry: e,
@@ -301,11 +314,25 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     final keys = counts.keys.toList()
       ..sort((a, b) =>
           (_verdictOrder[a] ?? 99).compareTo(_verdictOrder[b] ?? 99));
+    final findings = report.findings.length;
+    final failedChecks = report.failedAssertions.length;
+    final env = report.environment;
     return Wrap(
       spacing: 8,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (env != null)
+          Text('${env.environment} · ${env.host}',
+              style: FuzzText.mono.copyWith(color: c.textSecondary)),
+        if (findings > 0)
+          outcomeBadge(context, 'error',
+              text: findings == 1 ? '1 finding' : '$findings findings'),
+        if (failedChecks > 0)
+          outcomeBadge(context, 'assertion-failed',
+              text: failedChecks == 1
+                  ? '1 check failed'
+                  : '$failedChecks checks failed'),
         for (final k in keys)
           _verdictToggleChip(
             context,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'run_screen.dart';
@@ -50,6 +51,41 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _editSettings() async {
+    final changes = await showDialog<Map<String, String?>>(
+      context: context,
+      builder: (_) => _SettingsDialog(project: _project),
+    );
+    if (changes == null || changes.isEmpty || !mounted) return;
+    try {
+      final updated = await ref.read(apiProvider).updateProjectSettings(
+            projectPath: _project.path,
+            changes: changes,
+          );
+      if (!mounted) return;
+      setState(() => _project = updated);
+    } on EngineApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  String _environmentText() {
+    final env = _project.resolvedEnvironment;
+    if (env == null) return '(unknown)';
+    final how = env.source == 'project' ? 'set on this project' : 'from the host table';
+    return '${env.environment} · ${env.host} ($how)';
+  }
+
+  String _successText() {
+    final parts = [
+      if (_project.successSelector != null) 'selector ${_project.successSelector}',
+      if (_project.successText != null) 'text "${_project.successText}"',
+    ];
+    return parts.isEmpty ? '(none: CMS rules only)' : parts.join(' · ');
   }
 
   Future<void> _openRun(String testPath) async {
@@ -106,6 +142,27 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                       _row(context, 'File', _project.path),
                       const SizedBox(height: FuzzSpace.md),
                       _row(context, 'Scan', scan ?? '(not saved yet)'),
+                      const SizedBox(height: FuzzSpace.md),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _row(context, 'Environment', _environmentText()),
+                                const SizedBox(height: FuzzSpace.md),
+                                _row(context, 'Success signal', _successText()),
+                              ],
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: _editSettings,
+                            icon: const Icon(Icons.tune, size: 16),
+                            label: const Text('Edit'),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -212,6 +269,118 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         Text(label, style: FuzzText.label.copyWith(color: c.textMuted)),
         const SizedBox(height: 4),
         SelectableText(value, style: FuzzText.mono.copyWith(color: c.textPrimary)),
+      ],
+    );
+  }
+}
+
+/// Edits the environment guard and the success signal for expected outcomes.
+/// Pops with only the settings that changed; null removes one.
+class _SettingsDialog extends StatefulWidget {
+  const _SettingsDialog({required this.project});
+
+  final FuzzmarkProject project;
+
+  @override
+  State<_SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends State<_SettingsDialog> {
+  static const _auto = 'auto';
+  static const _environments = ['local', 'staging', 'production'];
+
+  late String _environment = widget.project.environment ?? _auto;
+  late final TextEditingController _selector =
+      TextEditingController(text: widget.project.successSelector ?? '');
+  late final TextEditingController _text =
+      TextEditingController(text: widget.project.successText ?? '');
+
+  @override
+  void dispose() {
+    _selector.dispose();
+    _text.dispose();
+    super.dispose();
+  }
+
+  Map<String, String?> _changes() {
+    String? blankToNull(String v) => v.trim().isEmpty ? null : v.trim();
+    final p = widget.project;
+    final environment = _environment == _auto ? null : _environment;
+    final selector = blankToNull(_selector.text);
+    final text = blankToNull(_text.text);
+    return {
+      if (environment != p.environment) 'environment': environment,
+      if (selector != p.successSelector) 'success_selector': selector,
+      if (text != p.successText) 'success_text': text,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final resolved = widget.project.resolvedEnvironment;
+    final autoLabel = resolved != null && resolved.source != 'project'
+        ? 'Auto (host table: ${resolved.environment})'
+        : 'Auto (host table decides)';
+    return AlertDialog(
+      title: const Text('Project settings'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _environment,
+              decoration: const InputDecoration(labelText: 'Environment'),
+              items: [
+                DropdownMenuItem(value: _auto, child: Text(autoLabel)),
+                for (final e in _environments)
+                  DropdownMenuItem(value: e, child: Text(e)),
+              ],
+              onChanged: (v) => setState(() => _environment = v ?? _auto),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'On production, tests that submit forms or send security '
+              'payloads are refused. Mark a host staging or local only if '
+              'it really is one.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _selector,
+              decoration: const InputDecoration(
+                labelText: 'Success selector (optional)',
+                hintText: '.contact-thanks',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _text,
+              decoration: const InputDecoration(
+                labelText: 'Success text (optional)',
+                hintText: 'Your message has been sent',
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Shown only after a successful submit. Tells an accepted value '
+              'apart when the CMS rules can\'t.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_changes()),
+          child: const Text('Save'),
+        ),
       ],
     );
   }

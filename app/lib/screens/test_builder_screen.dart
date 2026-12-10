@@ -37,6 +37,15 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   List<ExtractedCta> _ctas = const [];
   final Set<String> _selectedCtas = {};
 
+  /// The one field with an expected outcome, and the value it was set for.
+  /// Typing a different value clears it; the engine judges one field per
+  /// submit, so setting it on another field moves it there.
+  String? _expectSelector;
+  String? _expectOutcome;
+  String? _expectValue;
+
+  final List<_CheckDraft> _checks = [];
+
   @override
   void initState() {
     super.initState();
@@ -48,7 +57,31 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     for (final c in _values.values) {
       c.dispose();
     }
+    for (final check in _checks) {
+      check.input.dispose();
+    }
     super.dispose();
+  }
+
+  void _setExpect(String selector, String? outcome) {
+    if (outcome == null) {
+      if (_expectSelector == selector) _expectSelector = null;
+      return;
+    }
+    final moved = _expectSelector != null && _expectSelector != selector;
+    _expectSelector = selector;
+    _expectOutcome = outcome;
+    _expectValue = _values[selector]?.text ?? '';
+    if (moved) {
+      _showSnack('Expected outcome moved to this field: one field at a time');
+    }
+  }
+
+  void _onValueEdited(String selector) {
+    if (_expectSelector == selector &&
+        _values[selector]?.text != _expectValue) {
+      _expectSelector = null;
+    }
   }
 
   Future<void> _loadPages() async {
@@ -77,6 +110,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _suggestions = const {};
       _ctas = const [];
       _selectedCtas.clear();
+      _expectSelector = null;
       _error = null;
       for (final c in _values.values) {
         c.dispose();
@@ -126,6 +160,20 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _showSnack('Fill a field or pick a CTA to click before saving');
       return;
     }
+    if (_expectSelector != null && _selectedCtas.isEmpty) {
+      _showSnack('An expected outcome is judged after a submit: '
+          'pick the form\'s submit button under CTAs');
+      return;
+    }
+    final checkSteps = <Map<String, Object>>[];
+    for (final check in _checks) {
+      final step = check.toStep();
+      if (step == null) {
+        _showSnack('Fill in every check, or remove the empty one');
+        return;
+      }
+      checkSteps.add(step);
+    }
     final draft = await showDialog<_SaveTestDraft>(
       context: context,
       builder: (_) => _SaveTestDialog(initialName: _defaultName(page)),
@@ -137,14 +185,21 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       'flow': [
         {'kind': 'visit', 'url': page.url},
         for (final entry in filled.entries)
-          {'kind': 'fill', 'selector': entry.key, 'value': entry.value},
+          {
+            'kind': 'fill',
+            'selector': entry.key,
+            'value': entry.value,
+            if (entry.key == _expectSelector) 'expect': _expectOutcome,
+          },
         if (draft.waitSeconds != null)
           {'kind': 'wait', 'seconds': draft.waitSeconds},
         for (final cta in _ctas)
           if (_selectedCtas.contains(cta.selector))
             {'kind': 'interact', 'selector': cta.selector, 'action': 'click'},
+        ...checkSteps,
         {'kind': 'capture', 'name': captureName},
       ],
+      if (draft.novalidate) 'novalidate': true,
     };
     setState(() => _saving = true);
     try {
@@ -170,7 +225,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     final out = <String, String>{};
     for (final f in _fields) {
       final v = _values[f.selector]?.text ?? '';
-      if (v.isNotEmpty) out[f.selector] = v;
+      if (v.isNotEmpty || f.selector == _expectSelector) out[f.selector] = v;
     }
     return out;
   }
@@ -297,8 +352,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         final p = pages[i];
         final selected = identical(_selectedPage, p) ||
             (_selectedPage != null && _selectedPage!.url == p.url);
-        return Container(
-          color: selected ? c.accentBg : Colors.transparent,
+        return Material(
+          color: selected ? c.accentBg : c.surface2,
           child: ListTile(
             dense: true,
             selected: selected,
@@ -382,6 +437,24 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         children.add(const SizedBox(height: 8));
         children.add(_ctaCard(c));
       }
+    }
+    children.add(const SizedBox(height: 20));
+    children.add(Row(
+      children: [
+        _sectionHeader(context, 'Checks after the clicks'),
+        const Spacer(),
+        TextButton.icon(
+          onPressed: _saving
+              ? null
+              : () => setState(() => _checks.add(_CheckDraft())),
+          icon: const Icon(Icons.add, size: 16),
+          label: const Text('Add check'),
+        ),
+      ],
+    ));
+    for (final check in _checks) {
+      children.add(const SizedBox(height: 8));
+      children.add(_checkCard(check));
     }
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -557,15 +630,17 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                       onPressed: () => setState(() => controller.clear()),
                     ),
             ),
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => setState(() => _onValueEdited(field.selector)),
           ),
+          const SizedBox(height: 6),
+          _expectSelectorRow(field),
           if (suggestions.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: suggestions
-                  .map((s) => _chip(s, controller))
+                  .map((s) => _chip(s, controller, field))
                   .toList(growable: false),
             ),
           ],
@@ -574,11 +649,14 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     );
   }
 
-  Widget _chip(FieldSuggestion s, TextEditingController controller) {
+  Widget _chip(
+      FieldSuggestion s, TextEditingController controller, ExtractedField field) {
     final color = _categoryColor(s.category);
     return ActionChip(
       visualDensity: VisualDensity.compact,
-      tooltip: '${s.category}\n${s.label}',
+      tooltip: s.expect == null
+          ? '${s.category}\n${s.label}'
+          : '${s.category}\n${s.label}\nexpected ${s.expect}',
       backgroundColor: color.background,
       side: BorderSide(color: color.border),
       label: Text(
@@ -592,7 +670,104 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                 controller.selection = TextSelection.collapsed(
                   offset: controller.text.length,
                 );
+                _setExpect(field.selector, s.expect);
               }),
+    );
+  }
+
+  Widget _expectSelectorRow(ExtractedField field) {
+    final c = context.fuzz;
+    final current = _expectSelector == field.selector ? _expectOutcome : null;
+    return Row(
+      children: [
+        Text('Expected outcome',
+            style: FuzzText.caption.copyWith(color: c.textMuted)),
+        const SizedBox(width: 8),
+        DropdownButton<String?>(
+          value: current,
+          isDense: true,
+          underline: const SizedBox.shrink(),
+          style: FuzzText.caption.copyWith(color: c.textPrimary),
+          items: const [
+            DropdownMenuItem(value: null, child: Text('none')),
+            DropdownMenuItem(value: 'accepted', child: Text('accepted')),
+            DropdownMenuItem(value: 'rejected', child: Text('rejected')),
+          ],
+          onChanged: _saving
+              ? null
+              : (v) => setState(() => _setExpect(field.selector, v)),
+        ),
+      ],
+    );
+  }
+
+  Widget _checkCard(_CheckDraft check) {
+    final c = context.fuzz;
+    final hint = _checkInputLabel[check.check];
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Row(
+        children: [
+          DropdownButton<String>(
+            value: check.check,
+            isDense: true,
+            items: [
+              for (final kind in _checkInputLabel.keys)
+                DropdownMenuItem(value: kind, child: Text(kind)),
+            ],
+            onChanged: _saving
+                ? null
+                : (v) => setState(() => check.check = v ?? check.check),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: hint == null
+                ? Text('No console or page errors since the page loaded',
+                    style: FuzzText.caption.copyWith(color: c.textSecondary))
+                : check.check == 'field_invalid' && _fields.isNotEmpty
+                    ? DropdownButton<String>(
+                        value: _fields.any((f) => f.selector == check.input.text)
+                            ? check.input.text
+                            : null,
+                        isExpanded: true,
+                        isDense: true,
+                        hint: const Text('Field'),
+                        items: [
+                          for (final f in _fields)
+                            DropdownMenuItem(
+                                value: f.selector, child: Text(f.selector)),
+                        ],
+                        onChanged: _saving
+                            ? null
+                            : (v) => setState(() => check.input.text = v ?? ''),
+                      )
+                    : TextField(
+                        controller: check.input,
+                        enabled: !_saving,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                          hintText: hint,
+                        ),
+                      ),
+          ),
+          IconButton(
+            tooltip: 'Remove check',
+            icon: const Icon(Icons.close, size: 18),
+            onPressed: _saving
+                ? null
+                : () => setState(() {
+                      _checks.remove(check);
+                      check.input.dispose();
+                    }),
+          ),
+        ],
+      ),
     );
   }
 
@@ -691,18 +866,54 @@ class _ChipColors {
   final Color border;
 }
 
+/// The input each expect-step check takes, or null when it takes none.
+const _checkInputLabel = <String, String?>{
+  'text_visible': 'Text that should be visible',
+  'url': 'The URL contains',
+  'element_visible': 'CSS selector that should be visible',
+  'element_hidden': 'CSS selector that should be hidden',
+  'field_invalid': 'CSS selector of the field',
+  'response_status': 'Status, e.g. 200 or 4xx',
+  'no_console_errors': null,
+};
+
+const _checkInputKey = {
+  'text_visible': 'text',
+  'url': 'value',
+  'element_visible': 'selector',
+  'element_hidden': 'selector',
+  'field_invalid': 'selector',
+  'response_status': 'status',
+};
+
+class _CheckDraft {
+  String check = 'text_visible';
+  final TextEditingController input = TextEditingController();
+
+  /// The `expect` step, or null when the check's input is still empty.
+  Map<String, Object>? toStep() {
+    final key = _checkInputKey[check];
+    if (key == null) return {'kind': 'expect', 'check': check};
+    final value = input.text.trim();
+    if (value.isEmpty) return null;
+    return {'kind': 'expect', 'check': check, key: value};
+  }
+}
+
 class _SaveTestDraft {
   _SaveTestDraft({
     required this.name,
     required this.filename,
     required this.captureName,
     required this.waitSeconds,
+    required this.novalidate,
   });
 
   final String name;
   final String filename;
   final String captureName;
   final num? waitSeconds;
+  final bool novalidate;
 }
 
 class _SaveTestDialog extends StatefulWidget {
@@ -722,6 +933,7 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
   final TextEditingController _filename = TextEditingController();
   final TextEditingController _wait = TextEditingController();
   final _form = GlobalKey<FormState>();
+  bool _novalidate = false;
 
   @override
   void dispose() {
@@ -786,6 +998,16 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
                   hintText: 'tests/<name>.json',
                 ),
               ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _novalidate,
+                onChanged: (v) => setState(() => _novalidate = v),
+                title: const Text('Bypass browser validation'),
+                subtitle: const Text(
+                    'Turns off the browser\'s own form checks so the value '
+                    'reaches the server and its validation is tested.'),
+              ),
             ],
           ),
         ),
@@ -803,6 +1025,7 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
               filename: _filename.text.trim(),
               captureName: _capture.text.trim(),
               waitSeconds: _parseWait(_wait.text),
+              novalidate: _novalidate,
             ));
           },
           child: const Text('Save'),

@@ -75,6 +75,34 @@ def set_base_url(project_file: str | Path, base_url: str) -> Project:
     return project
 
 
+SETTINGS = ("environment", "success_selector", "success_text")
+
+
+def set_settings(project_file: str | Path, changes: dict) -> Project:
+    """Set or clear the project's guard and outcome settings and rewrite the file.
+
+    `changes` maps keys of `SETTINGS` to a string, or to None to remove the
+    key: no `environment` means the host table decides, and no success
+    selector or text means outcomes rely on the CMS rules alone. Keys left
+    out are kept. Returns the reparsed `Project`.
+    """
+    unknown = sorted(set(changes) - set(SETTINGS))
+    if unknown:
+        raise ProjectError(f"unknown project setting(s): {', '.join(unknown)}")
+    path = Path(project_file)
+    raw = _read_raw(path)
+    for key, value in changes.items():
+        if value is None:
+            raw.pop(key, None)
+        else:
+            raw[key] = value.strip() if isinstance(value, str) else value
+    project = parse_project(raw, source_dir=path.parent)
+    path.write_text(
+        json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return project
+
+
 def add_test_path(project_file: str | Path, test_path: str) -> Project:
     """Append `test_path` to the project's `tests` list and rewrite the file.
 

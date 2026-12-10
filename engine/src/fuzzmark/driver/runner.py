@@ -1127,6 +1127,7 @@ def _record_outcome(
             "expected": result.expected,
             "outcome": result.outcome,
             "verdict": result.verdict,
+            "rule": result.rule,
             "reason": result.reason,
             "viewport": viewport_tag,
         },

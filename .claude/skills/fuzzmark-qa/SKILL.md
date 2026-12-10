@@ -30,7 +30,7 @@ When the user refers to what they see or selected in the app ("approve the
 ones I picked", "what am I looking at"), call `get_review_state`: it shows the
 report open in the app, the captures selected there, and recent approvals.
 
-## Verdicts
+## Visual verdicts
 
 - `pass`: matches the baseline.
 - `size-shift`: the whole page shifted or scaled slightly (font metrics, a
@@ -40,6 +40,33 @@ report open in the app, the captures selected there, and recent approvals.
   serious.
 - `no-baseline`: nothing approved yet. Not a failure; it means the capture is
   new and can be approved once the user has looked at it.
+
+## Expectations and outcomes
+
+- **Fuzz one field at a time.** Give one field the fuzz value and every other
+  field a known-good value, so a rejection is never blamed on the wrong
+  field. Save one test per value, or one submit per value in a flow.
+- **`expect` on a fill** comes from the suggestion's `expect`. Copy it
+  exactly; when a suggestion has none, leave it off. Never decide yourself
+  whether a site should accept a value.
+- **Outcome verdicts** (in `findings` and `undetermined`):
+  - `accepted-invalid`: the site took a value it should have refused. A bug.
+  - `rejected-valid`: the site refused a value a real user could enter (a
+    plus-addressed email, an international phone number). A bug: real
+    signups or leads get lost.
+  - `error`: a 5xx response or CMS error screen after the submit. A bug,
+    whatever was expected.
+  - `undetermined`: the engine couldn't tell, and doesn't guess. Report the
+    `reason`. For `no-signal`, the user can set a success selector or
+    success text on the project in the app; you don't set it.
+- **`novalidate`** on a test turns off the browser's own form validation, so
+  outcomes show what the server does. Suggest it when the browser blocks a
+  value and the user wants the server checked too.
+- **Expect steps** (`"kind": "expect"`) check a URL, text, element, field
+  state, response status, or console errors. A failure is `assertion-failed`
+  in `failed_assertions`; the run goes on.
+
+## Other run results
 
 Console errors, page errors, and failed requests are separate from visual
 verdicts. A run can pass visually and still have them; report them in their
@@ -58,7 +85,8 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   or fill security payloads. When `run_test` is refused, tell the user the
   refusal as written. Never change the project's `environment`, and never
   run the `fuzzmark` CLI with `--allow-submit` or `--allow-security`
-  yourself: whether to fuzz a production site is the user's decision.
+  yourself: whether to fuzz a production site is the user's decision. The
+  user can mark the environment on the app's project screen.
 - **Approving baselines.** Never call `approve_baseline` until the user has
   seen the captures (show them with `view_capture`) and said yes. Name the
   captures you are approving, and pass `captures` when approving only some.
@@ -69,8 +97,11 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
 
 ## Final answer
 
-1. Outcome first: passed, N need review, or errored.
-2. Each capture that needs review, with what changed (from what you saw in
+1. Outcome first: passed, N need review, N findings, or errored.
+2. Findings, each with the field, value, expected and actual outcome, and
+   the signal that decided it; then failed expect steps; then undetermined
+   outcomes with their reasons.
+3. Each capture that needs review, with what changed (from what you saw in
    `view_capture`).
-3. Console errors, page errors, failed requests, if any.
-4. The `report_html` path.
+4. Console errors, page errors, failed requests, if any.
+5. The `report_html` path.

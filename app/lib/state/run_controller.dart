@@ -24,6 +24,8 @@ class RunState {
     this.consoleErrors = const [],
     this.pageErrors = const [],
     this.failedRequests = const [],
+    this.outcomes = const [],
+    this.assertions = const [],
     this.result,
     this.errorMessage,
     this.attached = false,
@@ -39,6 +41,8 @@ class RunState {
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
+  final List<RunOutcome> outcomes;
+  final List<RunAssertion> assertions;
   final RunResult? result;
   final String? errorMessage;
 
@@ -63,6 +67,8 @@ class RunState {
     List<RunConsoleMessage>? consoleErrors,
     List<String>? pageErrors,
     List<RunFailedRequest>? failedRequests,
+    List<RunOutcome>? outcomes,
+    List<RunAssertion>? assertions,
     RunResult? result,
     String? errorMessage,
     bool? attached,
@@ -78,6 +84,8 @@ class RunState {
       consoleErrors: consoleErrors ?? this.consoleErrors,
       pageErrors: pageErrors ?? this.pageErrors,
       failedRequests: failedRequests ?? this.failedRequests,
+      outcomes: outcomes ?? this.outcomes,
+      assertions: assertions ?? this.assertions,
       result: result ?? this.result,
       errorMessage: errorMessage ?? this.errorMessage,
       attached: attached ?? this.attached,
@@ -98,6 +106,8 @@ class RunController extends StateNotifier<RunState> {
   final List<RunConsoleMessage> _bufConsole = [];
   final List<String> _bufPage = [];
   final List<RunFailedRequest> _bufFailed = [];
+  final List<RunOutcome> _bufOutcomes = [];
+  final List<RunAssertion> _bufAssertions = [];
   int _bufStepsDone = 0;
   String? _bufTestName;
   int? _bufTotalSteps;
@@ -215,6 +225,12 @@ class RunController extends StateNotifier<RunState> {
       case RunFailedRequestEvent(:final request):
         _bufFailed.add(request);
         return false;
+      case RunOutcomeEvent(:final outcome):
+        _bufOutcomes.add(outcome);
+        return false;
+      case RunAssertionEvent(:final assertion):
+        _bufAssertions.add(assertion);
+        return false;
       case RunFinished(:final result):
         _bufTerminalPhase = RunPhase.finished;
         _bufResult = result;
@@ -237,6 +253,8 @@ class RunController extends StateNotifier<RunState> {
         _bufConsole.isEmpty &&
         _bufPage.isEmpty &&
         _bufFailed.isEmpty &&
+        _bufOutcomes.isEmpty &&
+        _bufAssertions.isEmpty &&
         _bufStepsDone == 0 &&
         _bufTestName == null &&
         _bufTerminalPhase == null) {
@@ -260,6 +278,12 @@ class RunController extends StateNotifier<RunState> {
       failedRequests: _bufFailed.isEmpty
           ? null
           : [...state.failedRequests, ..._bufFailed],
+      outcomes: _bufOutcomes.isEmpty
+          ? null
+          : [...state.outcomes, ..._bufOutcomes],
+      assertions: _bufAssertions.isEmpty
+          ? null
+          : [...state.assertions, ..._bufAssertions],
       result: _bufResult,
       errorMessage: _bufErrorMessage,
     );
@@ -271,6 +295,8 @@ class RunController extends StateNotifier<RunState> {
     _bufConsole.clear();
     _bufPage.clear();
     _bufFailed.clear();
+    _bufOutcomes.clear();
+    _bufAssertions.clear();
     _bufStepsDone = 0;
     _bufTestName = null;
     _bufTotalSteps = null;

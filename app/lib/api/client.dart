@@ -37,12 +37,48 @@ class FuzzmarkProject {
     return v.whereType<String>().toList(growable: false);
   }
 
+  /// The environment the user set, or null when the host table decides.
+  String? get environment => raw['environment'] as String?;
+
+  String? get successSelector => raw['success_selector'] as String?;
+
+  String? get successText => raw['success_text'] as String?;
+
+  /// How the engine classifies `base_url`: the environment, its host, and
+  /// whether the project (`project`) or the host table (`default`) decided.
+  ResolvedEnvironment? get resolvedEnvironment {
+    final resolved = raw['resolved'];
+    if (resolved is! Map) return null;
+    final env = resolved['environment'];
+    if (env is! Map) return null;
+    return ResolvedEnvironment.fromJson(env.cast<String, dynamic>());
+  }
+
   factory FuzzmarkProject.fromJson(Map<String, dynamic> json) =>
       FuzzmarkProject(
         path: json['path'] as String,
         name: json['name'] as String,
         baseUrl: json['base_url'] as String,
         raw: json,
+      );
+}
+
+class ResolvedEnvironment {
+  const ResolvedEnvironment({
+    required this.environment,
+    required this.host,
+    required this.source,
+  });
+
+  final String environment;
+  final String host;
+  final String source;
+
+  factory ResolvedEnvironment.fromJson(Map<String, dynamic> json) =>
+      ResolvedEnvironment(
+        environment: json['environment'] as String? ?? '',
+        host: json['host'] as String? ?? '',
+        source: json['source'] as String? ?? '',
       );
 }
 
@@ -275,18 +311,115 @@ class FieldSuggestion {
     required this.category,
     required this.value,
     required this.label,
+    this.expect,
   });
 
   final String category;
   final String value;
   final String label;
 
+  /// `accepted` or `rejected` when the field's type or validation makes the
+  /// answer certain; null otherwise.
+  final String? expect;
+
   factory FieldSuggestion.fromJson(Map<String, dynamic> json) => FieldSuggestion(
         category: json['category'] as String,
         value: json['value'] as String? ?? '',
         label: json['label'] as String? ?? '',
+        expect: json['expect'] as String?,
       );
 }
+
+/// Outcome verdicts that are findings: a bug whatever the visual verdict.
+const findingVerdicts = {'accepted-invalid', 'rejected-valid', 'error'};
+
+/// What the site did with one fill's expected outcome after its submit.
+class RunOutcome {
+  const RunOutcome({
+    required this.stepIndex,
+    required this.selector,
+    required this.expected,
+    required this.outcome,
+    required this.verdict,
+    this.value,
+    this.rule,
+    this.evidence,
+    this.reason,
+    this.screenshotPath,
+    this.viewport,
+  });
+
+  final int stepIndex;
+  final String selector;
+  final String expected;
+
+  /// `accepted`, `rejected`, `undetermined`, or `error`.
+  final String outcome;
+
+  /// `pass`, `accepted-invalid`, `rejected-valid`, `undetermined`, or `error`.
+  final String verdict;
+  final String? value;
+  final String? rule;
+  final String? evidence;
+  final String? reason;
+  final String? screenshotPath;
+  final String? viewport;
+
+  bool get isFinding => findingVerdicts.contains(verdict);
+
+  factory RunOutcome.fromJson(Map<String, dynamic> json) => RunOutcome(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        selector: json['selector'] as String? ?? '',
+        expected: json['expected'] as String? ?? '',
+        outcome: json['outcome'] as String? ?? '',
+        verdict: json['verdict'] as String? ?? '',
+        value: json['value'] as String?,
+        rule: json['rule'] as String?,
+        evidence: json['evidence'] as String?,
+        reason: json['reason'] as String?,
+        screenshotPath: json['screenshot_path'] as String?,
+        viewport: json['viewport'] as String?,
+      );
+}
+
+/// The result of one `expect` step.
+class RunAssertion {
+  const RunAssertion({
+    required this.stepIndex,
+    required this.check,
+    required this.verdict,
+    required this.message,
+    this.viewport,
+  });
+
+  final int stepIndex;
+  final String check;
+
+  /// `pass` or `assertion-failed`.
+  final String verdict;
+  final String message;
+  final String? viewport;
+
+  bool get passed => verdict == 'pass';
+
+  factory RunAssertion.fromJson(Map<String, dynamic> json) => RunAssertion(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        check: json['check'] as String? ?? '',
+        verdict: json['verdict'] as String? ?? '',
+        message: json['message'] as String? ?? '',
+        viewport: json['viewport'] as String?,
+      );
+}
+
+List<RunOutcome> _outcomes(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((o) => RunOutcome.fromJson(o.cast<String, dynamic>()))
+    .toList(growable: false);
+
+List<RunAssertion> _assertions(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((a) => RunAssertion.fromJson(a.cast<String, dynamic>()))
+    .toList(growable: false);
 
 class RunCapture {
   RunCapture({
@@ -354,6 +487,9 @@ class RunResult {
     required this.runDir,
     required this.resultPath,
     required this.raw,
+    this.outcomes = const [],
+    this.assertions = const [],
+    this.novalidate = false,
   });
 
   final String testName;
@@ -361,6 +497,9 @@ class RunResult {
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
+  final List<RunOutcome> outcomes;
+  final List<RunAssertion> assertions;
+  final bool novalidate;
   final String runDir;
   final String resultPath;
   final Map<String, dynamic> raw;
@@ -386,6 +525,9 @@ class RunResult {
       failedRequests: (result['failed_requests'] as List? ?? [])
           .map((r) => RunFailedRequest.fromJson(r as Map<String, dynamic>))
           .toList(),
+      outcomes: _outcomes(result['outcomes']),
+      assertions: _assertions(result['assertions']),
+      novalidate: result['novalidate'] == true,
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
       raw: result,
@@ -440,6 +582,10 @@ class RunReport {
     required this.reportDir,
     required this.indexPath,
     required this.baselinesDir,
+    this.outcomes = const [],
+    this.assertions = const [],
+    this.novalidate = false,
+    this.environment,
   });
 
   final String testName;
@@ -448,6 +594,16 @@ class RunReport {
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
+  final List<RunOutcome> outcomes;
+  final List<RunAssertion> assertions;
+  final bool novalidate;
+  final ResolvedEnvironment? environment;
+
+  List<RunOutcome> get findings =>
+      outcomes.where((o) => o.isFinding).toList(growable: false);
+
+  List<RunAssertion> get failedAssertions =>
+      assertions.where((a) => !a.passed).toList(growable: false);
   final String reportDir;
   final String indexPath;
   final String? baselinesDir;
@@ -475,6 +631,13 @@ class RunReport {
       failedRequests: (report['failed_requests'] as List? ?? [])
           .map((r) => RunFailedRequest.fromJson(r as Map<String, dynamic>))
           .toList(),
+      outcomes: _outcomes(report['outcomes']),
+      assertions: _assertions(report['assertions']),
+      novalidate: report['novalidate'] == true,
+      environment: report['environment'] is Map
+          ? ResolvedEnvironment.fromJson(
+              (report['environment'] as Map).cast<String, dynamic>())
+          : null,
       reportDir: json['report_dir'] as String,
       indexPath: json['index_path'] as String? ?? '',
       baselinesDir: json['baselines_dir'] as String?,
@@ -680,6 +843,18 @@ class RunFailedRequestEvent extends RunEvent {
 
   final RunFailedRequest request;
   final String? viewport;
+}
+
+class RunOutcomeEvent extends RunEvent {
+  const RunOutcomeEvent(this.outcome);
+
+  final RunOutcome outcome;
+}
+
+class RunAssertionEvent extends RunEvent {
+  const RunAssertionEvent(this.assertion);
+
+  final RunAssertion assertion;
 }
 
 class RunFinished extends RunEvent {
@@ -1047,6 +1222,19 @@ class FuzzmarkApi {
     return FuzzmarkProject.fromJson(res);
   }
 
+  /// Set or clear `environment`, `success_selector`, and `success_text`.
+  /// Only the keys in [changes] change; a null value removes the key.
+  Future<FuzzmarkProject> updateProjectSettings({
+    required String projectPath,
+    required Map<String, String?> changes,
+  }) async {
+    final res = await _post('/api/projects/settings', {
+      'path': projectPath,
+      ...changes,
+    });
+    return FuzzmarkProject.fromJson(res);
+  }
+
   Future<FuzzmarkProject> setBaseUrl({
     required String projectPath,
     required String baseUrl,
@@ -1163,6 +1351,10 @@ class FuzzmarkApi {
           ),
           viewport: e['viewport'] as String?,
         );
+      case 'outcome':
+        return RunOutcomeEvent(RunOutcome.fromJson(e));
+      case 'assertion':
+        return RunAssertionEvent(RunAssertion.fromJson(e));
       case 'finished':
         return RunFinished(
           RunResult.fromJson(e['result'] as Map<String, dynamic>),

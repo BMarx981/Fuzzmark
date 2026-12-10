@@ -45,7 +45,9 @@ from ..project import (
     set_base_url,
     set_baselines_path,
     set_scan_path,
+    set_settings,
 )
+from ..project.update import SETTINGS
 from ..report import Report, render_report
 from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl
 from ..suggestions import (
@@ -119,6 +121,27 @@ def _projects_init(payload: dict) -> dict:
             viewports=viewports,
             overwrite=overwrite,
         )
+    except ProjectError as exc:
+        raise RouteError(400, str(exc)) from exc
+    return _project_payload(path, project)
+
+
+def _projects_settings(payload: dict) -> dict:
+    """Set or clear `environment`, `success_selector`, and `success_text`.
+
+    Only keys present in the payload change; null removes one. The MCP
+    tools never call this route: whether a host counts as production is the
+    user's decision.
+    """
+    path = _require_str(payload, "path")
+    changes = {k: payload[k] for k in SETTINGS if k in payload}
+    if not changes:
+        raise RouteError(400, f"pass at least one of {list(SETTINGS)}")
+    project_file = Path(path)
+    if not project_file.exists():
+        raise RouteError(400, f"project file not found: {project_file}")
+    try:
+        project = set_settings(project_file, changes)
     except ProjectError as exc:
         raise RouteError(400, str(exc)) from exc
     return _project_payload(path, project)
@@ -1000,6 +1023,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/load"): _projects_load,
     ("POST", "/api/projects/init"): _projects_init,
     ("POST", "/api/projects/base_url"): _projects_set_base_url,
+    ("POST", "/api/projects/settings"): _projects_settings,
     ("POST", "/api/projects/scan/save"): _projects_scan_save,
     ("POST", "/api/projects/pages"): _projects_pages,
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
