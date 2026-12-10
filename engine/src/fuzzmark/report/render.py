@@ -27,7 +27,7 @@ from ..compare import (
     MaskRegion,
     compare_images,
 )
-from .models import NO_BASELINE, Report, ReportEntry
+from .models import ASSERTION_FAILED, NO_BASELINE, Report, ReportEntry
 
 
 _VERDICT_ORDER = {
@@ -92,6 +92,7 @@ def render_report(
         failed_requests=list(run_result.get("failed_requests", [])),
         spam_checks=list(run_result.get("spam_checks", [])),
         environment=run_result.get("environment"),
+        assertions=list(run_result.get("assertions", [])),
         output_dir=str(out_dir),
     )
 
@@ -225,11 +226,13 @@ def _render_html(report: Report) -> str:
         entries = groups[0][1] if groups else []
         sections = "\n".join(_render_entry(e, base) for e in _ordered(entries))
 
-    errors_html = _render_errors(report) + _render_spam_checks(report)
+    errors_html = (
+        _render_assertions(report) + _render_errors(report) + _render_spam_checks(report)
+    )
 
     return _PAGE.format(
         title=title,
-        summary=overall_chips,
+        summary=overall_chips + _assertion_chips(report),
         environment=_render_environment(report),
         sections=sections or '<p class="empty">No captures in this run.</p>',
         errors=errors_html,
@@ -327,6 +330,42 @@ _SPAM_OUTCOME_TEXT = {
 }
 
 
+def _assertion_chips(report: Report) -> str:
+    counts = report.assertion_counts
+    if not counts:
+        return ""
+    passed = counts.get("pass", 0)
+    failed = counts.get(ASSERTION_FAILED, 0)
+    chips = f'<span class="chip chip-check-pass">checks passed <b>{passed}</b></span>'
+    if failed:
+        chips += f'<span class="chip chip-assertion-failed">assertion-failed <b>{failed}</b></span>'
+    return chips
+
+
+def _render_assertions(report: Report) -> str:
+    if not report.assertions:
+        return ""
+    rows = "".join(
+        '<tr class="{cls}"><td>{i}</td><td>{v}</td><td>{c}</td><td>{verdict}</td>'
+        "<td>{e}</td><td>{a}</td></tr>".format(
+            cls="failed" if a.get("verdict") == ASSERTION_FAILED else "passed",
+            i=html.escape(str(a.get("step_index", ""))),
+            v=html.escape(a.get("viewport") or ""),
+            c=html.escape(str(a.get("check") or "")),
+            verdict=html.escape(str(a.get("verdict") or "")),
+            e=html.escape(str(a.get("expected") or "")),
+            a=html.escape(str(a.get("actual") or "")),
+        )
+        for a in report.assertions
+    )
+    return (
+        '<section class="errors assertions"><h2>Checks</h2>'
+        "<table><thead><tr><th>step</th><th>viewport</th><th>check</th><th>verdict</th>"
+        "<th>expected</th><th>got</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></section>"
+    )
+
+
 def _render_environment(report: Report) -> str:
     env = report.environment
     if not env or not env.get("environment"):
@@ -376,6 +415,7 @@ _PAGE = """<!doctype html>
     --bg: #fbfbfb; --fg: #1a1a1a; --muted: #6b7280; --line: #e5e7eb;
     --pass: #16a34a; --layout-break: #991b1b; --content-change: #dc2626;
     --size-shift: #d97706; --no-baseline: #6b7280; --error: #b45309;
+    --assertion-failed: #7c3aed;
   }}
   * {{ box-sizing: border-box; }}
   body {{ margin: 0; font: 14px/1.5 -apple-system, system-ui, sans-serif;
@@ -391,6 +431,9 @@ _PAGE = """<!doctype html>
   .chip-size-shift {{ background: var(--size-shift); }}
   .chip-no-baseline {{ background: var(--no-baseline); }}
   .chip-error {{ background: var(--error); }}
+  .chip-check-pass {{ background: var(--pass); }}
+  .chip-assertion-failed {{ background: var(--assertion-failed); }}
+  .assertions tr.failed td {{ color: var(--assertion-failed); }}
   .viewport-group {{ margin-bottom: 24px; }}
   .viewport-head {{ display: flex; justify-content: space-between; align-items: center;
                     padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 12px; }}

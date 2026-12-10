@@ -26,10 +26,11 @@ class CheckResult:
     run: RunResult
     report: Report
     failing: tuple[str, ...]
+    failed_assertions: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
-        return not self.failing
+        return not self.failing and not self.failed_assertions
 
 
 def check_test(
@@ -65,8 +66,10 @@ def check_test(
             capture when the run may not submit or fuzz on the target.
 
     Returns:
-        A `CheckResult`. `passed` is True iff every report entry is `pass`.
-        `failing` lists the names of non-pass captures in report order.
+        A `CheckResult`. `passed` is True iff every report entry is `pass`
+        and no `expect` step failed. `failing` lists the names of non-pass
+        captures in report order; `failed_assertions` describes each failed
+        check as `step <index> <check>`, tagged `@<viewport>` when set.
     """
     run = _run_flow(
         test,
@@ -85,4 +88,12 @@ def check_test(
         masks=masks,
     )
     failing = tuple(e.name for e in report.entries if e.verdict != PASS)
-    return CheckResult(run=run, report=report, failing=failing)
+    failed_assertions = tuple(_assertion_label(a) for a in report.failed_assertions)
+    return CheckResult(
+        run=run, report=report, failing=failing, failed_assertions=failed_assertions
+    )
+
+
+def _assertion_label(a: dict) -> str:
+    label = f"step {a.get('step_index')} {a.get('check')}"
+    return f"{label}@{a['viewport']}" if a.get("viewport") else label

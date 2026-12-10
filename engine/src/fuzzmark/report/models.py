@@ -9,6 +9,7 @@ from ..compare import CompareResult
 
 
 NO_BASELINE = "no-baseline"
+ASSERTION_FAILED = "assertion-failed"
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,12 @@ class ReportEntry:
 
 @dataclass
 class Report:
-    """The aggregate of a single run: per-capture entries + run-wide errors."""
+    """The aggregate of a single run: per-capture entries + run-wide errors.
+
+    `assertions` are the run's `expect` results, kept apart from the capture
+    entries: their verdicts (`pass`, `assertion-failed`) are counted in
+    `assertion_counts`, never in `verdict_counts`.
+    """
 
     test_name: str
     entries: list[ReportEntry] = field(default_factory=list)
@@ -79,6 +85,7 @@ class Report:
     failed_requests: list[dict] = field(default_factory=list)
     spam_checks: list[dict] = field(default_factory=list)
     environment: Optional[dict] = None
+    assertions: list[dict] = field(default_factory=list)
     output_dir: str = ""
     index_path: str = ""
 
@@ -88,6 +95,18 @@ class Report:
         for e in self.entries:
             counts[e.verdict] = counts.get(e.verdict, 0) + 1
         return counts
+
+    @property
+    def assertion_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for a in self.assertions:
+            verdict = str(a.get("verdict"))
+            counts[verdict] = counts.get(verdict, 0) + 1
+        return counts
+
+    @property
+    def failed_assertions(self) -> list[dict]:
+        return [a for a in self.assertions if a.get("verdict") == ASSERTION_FAILED]
 
     @property
     def has_errors(self) -> bool:
@@ -102,6 +121,8 @@ class Report:
             "failed_requests": list(self.failed_requests),
             "spam_checks": list(self.spam_checks),
             "environment": self.environment,
+            "assertions": list(self.assertions),
+            "assertion_counts": self.assertion_counts,
             "verdict_counts": self.verdict_counts,
             "output_dir": self.output_dir,
             "index_path": self.index_path,

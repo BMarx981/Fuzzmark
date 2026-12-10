@@ -9,6 +9,7 @@ LIST_LIMIT = 10
 
 PASS = "pass"
 NO_BASELINE = "no-baseline"
+ASSERTION_FAILED = "assertion-failed"
 
 
 def run_progress(events: Iterable[dict]) -> dict:
@@ -20,6 +21,7 @@ def run_progress(events: Iterable[dict]) -> dict:
     captures: list[str] = []
     counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0}
     spam: list[dict] = []
+    assertions_failed = 0
     for e in events:
         kind = e.get("event")
         if kind == "started":
@@ -38,6 +40,8 @@ def run_progress(events: Iterable[dict]) -> dict:
             counts["page_errors"] += 1
         elif kind == "failed_request":
             counts["failed_requests"] += 1
+        elif kind == "assertion" and e.get("verdict") == ASSERTION_FAILED:
+            assertions_failed += 1
         elif kind == "spam_check" and e.get("outcome") != "retrying":
             spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
     out: dict[str, Any] = {"steps_done": done, "total_steps": total}
@@ -47,6 +51,8 @@ def run_progress(events: Iterable[dict]) -> dict:
         out["current_step"] = current
     out["captures"] = captures
     out.update({k: v for k, v in counts.items() if v})
+    if assertions_failed:
+        out["assertions_failed"] = assertions_failed
     if spam:
         out["spam_checks"] = spam
     return out
@@ -89,6 +95,25 @@ def report_summary(body: dict) -> dict:
             "has looked at them they can be approved as baselines"
         )
     out["entries"] = entries
+    assertions = report.get("assertions") or []
+    if assertions:
+        out["assertion_counts"] = report.get("assertion_counts") or {}
+        failed = [
+            _prune(
+                {
+                    "step": a.get("step_index"),
+                    "check": a.get("check"),
+                    "viewport": a.get("viewport"),
+                    "message": a.get("message"),
+                }
+            )
+            for a in assertions
+            if a.get("verdict") == ASSERTION_FAILED
+        ]
+        if failed:
+            out["failed_assertions"] = failed[:LIST_LIMIT]
+            if len(failed) > LIST_LIMIT:
+                out["failed_assertions_total"] = len(failed)
     for key in ("console_errors", "page_errors", "failed_requests", "spam_checks"):
         items = report.get(key) or []
         if items:

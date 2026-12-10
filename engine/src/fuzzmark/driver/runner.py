@@ -19,8 +19,19 @@ from ..compare import MaskRegion
 from ..jobs import JobCancelled
 from .guard import Guard
 from .models import (
+    ASSERTION_FAILED,
+    ASSERTION_PASS,
     CAPTURE,
+    CHECK_ELEMENT_HIDDEN,
+    CHECK_ELEMENT_VISIBLE,
+    CHECK_FIELD_INVALID,
+    CHECK_NO_CONSOLE_ERRORS,
+    CHECK_RESPONSE_STATUS,
+    CHECK_TEXT_VISIBLE,
+    CHECK_URL,
     CLICK,
+    DEFAULT_EXPECT_TIMEOUT_S,
+    EXPECT,
     FILL,
     HONEYPOT,
     INTERACT,
@@ -31,6 +42,7 @@ from .models import (
     SUBMIT,
     VISIT,
     WAIT,
+    AssertionResult,
     CaptureArtifact,
     FlowStep,
     RunResult,
@@ -48,6 +60,10 @@ _ACTION_QUIET_MS = 150
 _ACTION_POLL_MS = 50
 
 _SPAM_RETRY_MAX_S = 60
+
+_EXPECT_POLL_MS = 100
+_EXPECT_MAX_PROBED = 20
+_EXPECT_ACTUAL_MAX = 160
 
 _HONEYPOT_WAIT_JS = r"""() => {
   const text = document.body ? document.body.innerText : '';
@@ -296,6 +312,89 @@ def _honor_spam_wait(
     _emit(on_event, {**event, "outcome": outcome})
 
 
+class _SubmitResponses:
+    """Records the response to the most recent submit.
+
+    While open, keeps the last main-frame document response and the last
+    fetch/XHR response. A submit that loaded a new page is judged by that
+    page's response; otherwise by the last background request it started.
+    """
+
+    def __init__(self) -> None:
+        self._open = False
+        self._page = None
+        self._document: Optional[tuple[int, str]] = None
+        self._background: Optional[tuple[int, str]] = None
+
+    def attach(self, page) -> None:
+        self._page = page
+        page.on("response", self._on_response)
+
+    def open(self) -> None:
+        self._document = None
+        self._background = None
+        self._open = True
+
+    def close(self) -> Optional[tuple[int, str]]:
+        self._open = False
+        return self._document or self._background
+
+    def _on_response(self, response) -> None:
+        if not self._open:
+            return
+        request = response.request
+        try:
+            is_document = (
+                request.is_navigation_request() and request.frame == self._page.main_frame
+            )
+        except Exception:
+            is_document = False
+        if is_document:
+            self._document = (response.status, response.url)
+        elif request.resource_type in _ACTION_REQUEST_TYPES:
+            self._background = (response.status, response.url)
+
+
+class _ViewportState:
+    """What `expect` steps read in one viewport: errors since the last visit,
+    the last submit's response, and where to record results."""
+
+    def __init__(
+        self,
+        console_errors: list[ConsoleMessage],
+        page_errors: list[str],
+        assertions: list[AssertionResult],
+        *,
+        watch_clicks: bool = False,
+    ) -> None:
+        self.console_errors = console_errors
+        self.page_errors = page_errors
+        self.assertions = assertions
+        self.watch_clicks = watch_clicks
+        self.console_mark = len(console_errors)
+        self.page_error_mark = len(page_errors)
+        self.submitted = False
+        self.response: Optional[tuple[int, str]] = None
+        self.responses = _SubmitResponses()
+
+    def mark_visit(self) -> None:
+        self.console_mark = len(self.console_errors)
+        self.page_error_mark = len(self.page_errors)
+
+    def errors_since_visit(self) -> list[str]:
+        console = [
+            c.text for c in self.console_errors[self.console_mark:] if c.level == "error"
+        ]
+        return console + list(self.page_errors[self.page_error_mark:])
+
+    def begin_submit(self) -> None:
+        self.responses.open()
+
+    def end_submit(self) -> None:
+        self.submitted = True
+        self.response = self.responses.close()
+
+
 def run_flow(
     test: Test,
     output_dir: str | Path,
@@ -326,6 +425,9 @@ def run_flow(
     polled between steps; setting it makes the next step raise `JobCancelled`,
     which propagates out of `run_flow` after the browser is closed.
 
+    `expect` steps never stop the run: each records a pass or
+    `assertion-failed` result in `RunResult.assertions`, and the flow goes on.
+
     `guard` (optional) decides what the run may do on a production host; with
     none, a default guard with no allowances judges hosts by the host table
     alone. It checks the whole flow before the browser starts, then each
@@ -351,6 +453,7 @@ def run_flow(
     failed_requests: list[FailedRequest] = []
     captures: list[CaptureArtifact] = []
     spam_checks: list[SpamCheck] = []
+    assertions: list[AssertionResult] = []
 
     _emit(
         on_event,
@@ -388,6 +491,7 @@ def run_flow(
                     cancel=cancel,
                     spam_checks=spam_checks,
                     guard=guard,
+                    assertions=assertions,
                 )
         finally:
             browser.close()
@@ -400,6 +504,7 @@ def run_flow(
         failed_requests=failed_requests,
         spam_checks=spam_checks,
         environment=guard.describe(test),
+        assertions=assertions,
     )
 
 
@@ -421,6 +526,7 @@ def _run_one_viewport(
     cancel: Optional[threading.Event] = None,
     spam_checks: Optional[list[SpamCheck]] = None,
     guard: Optional[Guard] = None,
+    assertions: Optional[list[AssertionResult]] = None,
 ) -> None:
     context = browser.new_context(
         viewport={"width": vp.width, "height": vp.height},
@@ -496,6 +602,15 @@ def _run_one_viewport(
     page.on("response", _on_response)
     tracker = _ActionRequestTracker()
     tracker.attach(page)
+    state = _ViewportState(
+        console_errors,
+        page_errors,
+        assertions if assertions is not None else [],
+        watch_clicks=any(
+            s.kind == EXPECT and s.check == CHECK_RESPONSE_STATUS for s in test.flow
+        ),
+    )
+    state.responses.attach(page)
 
     try:
         for idx, step in enumerate(test.flow):
@@ -523,6 +638,7 @@ def _run_one_viewport(
                 tracker=tracker,
                 spam_checks=spam_checks,
                 guard=guard,
+                state=state,
             )
             _emit(
                 on_event,
@@ -552,10 +668,13 @@ def _execute_step(
     tracker: Optional[_ActionRequestTracker] = None,
     spam_checks: Optional[list[SpamCheck]] = None,
     guard: Optional[Guard] = None,
+    state: Optional[_ViewportState] = None,
 ) -> None:
     guard = guard if guard is not None else Guard()
+    state = state if state is not None else _ViewportState([], [], [])
 
     if step.kind == VISIT:
+        state.mark_visit()
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
         _settle(page, timeout_ms=timeout_ms)
         return
@@ -581,50 +700,69 @@ def _execute_step(
         if settle:
             _settle(page, timeout_ms=timeout_ms)
 
+    def _resubmit(settle: bool) -> Callable[[], None]:
+        def redo() -> None:
+            state.begin_submit()
+            _click_again(settle=settle)
+
+        return redo
+
     if step.kind == INTERACT:
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
+        submits = False
         if step.action == CLICK:
-            if guard.blocks_submit(page.url) and _is_submit_control(
+            if (guard.blocks_submit(page.url) or state.watch_clicks) and _is_submit_control(
                 locator, timeout_ms=timeout_ms
             ):
                 guard.check_submit(
                     page.url, step_index=idx, selector=step.selector, clicked=True
                 )
+                submits = True
             action = lambda: locator.click(timeout=timeout_ms)
         elif step.action == SELECT_OPTION:
             action = lambda: locator.select_option(step.value, timeout=timeout_ms)
         else:
             action = lambda: getattr(locator, step.action)(timeout=timeout_ms)
-        _perform_action(page, tracker, action, timeout_ms=timeout_ms, cancel=cancel)
-        if step.action == CLICK:
+        if submits:
+            state.begin_submit()
+        try:
+            _perform_action(page, tracker, action, timeout_ms=timeout_ms, cancel=cancel)
+            if step.action == CLICK:
+                _honor_spam_wait(
+                    page,
+                    step,
+                    idx,
+                    _resubmit(False) if submits else _click_again,
+                    timeout_ms=timeout_ms,
+                    viewport_tag=viewport_tag,
+                    spam_checks=spam_checks,
+                    on_event=on_event,
+                    cancel=cancel,
+                )
+        finally:
+            if submits:
+                state.end_submit()
+        return
+
+    if step.kind == SUBMIT:
+        guard.check_submit(page.url, step_index=idx, selector=step.selector)
+        state.begin_submit()
+        try:
+            _click_again(settle=True)
             _honor_spam_wait(
                 page,
                 step,
                 idx,
-                _click_again,
+                _resubmit(True),
                 timeout_ms=timeout_ms,
                 viewport_tag=viewport_tag,
                 spam_checks=spam_checks,
                 on_event=on_event,
                 cancel=cancel,
             )
-        return
-
-    if step.kind == SUBMIT:
-        guard.check_submit(page.url, step_index=idx, selector=step.selector)
-        _click_again(settle=True)
-        _honor_spam_wait(
-            page,
-            step,
-            idx,
-            lambda: _click_again(settle=True),
-            timeout_ms=timeout_ms,
-            viewport_tag=viewport_tag,
-            spam_checks=spam_checks,
-            on_event=on_event,
-            cancel=cancel,
-        )
+        finally:
+            state.end_submit()
         return
 
     if step.kind == CAPTURE:
@@ -659,6 +797,22 @@ def _execute_step(
         _sleep_cancellable(page, step.seconds or 0, cancel)
         return
 
+    if step.kind == EXPECT:
+        result = _run_expect(page, step, idx, state, viewport_tag=viewport_tag, cancel=cancel)
+        state.assertions.append(result)
+        _emit(
+            on_event,
+            {
+                "event": "assertion",
+                "index": idx,
+                "check": step.check,
+                "verdict": result.verdict,
+                "message": result.message,
+                "viewport": viewport_tag,
+            },
+        )
+        return
+
     raise AssertionError(f"unreachable: unknown step kind {step.kind!r}")
 
 
@@ -666,12 +820,162 @@ def _is_submit_control(locator, *, timeout_ms: int) -> bool:
     """True when the element submits its form when clicked.
 
     A `<button>` with no `type` defaults to submit, so `el.type` covers it.
-    Only asked when the guard would refuse a submit on the current host.
+    Only asked when the guard would refuse a submit on the current host, or
+    when the flow has a `response_status` check that needs the response.
     """
     return bool(locator.evaluate(_SUBMIT_CONTROL_JS, timeout=timeout_ms))
 
 
 _SUBMIT_CONTROL_JS = r"""(el) => !!(el.form && (el.type === 'submit' || el.type === 'image'))"""
+
+
+_FIELD_INVALID_JS = r"""(el) => el.matches(':invalid') ? ':invalid'
+  : (el.getAttribute('aria-invalid') === 'true' ? 'aria-invalid="true"' : '')"""
+
+
+def _run_expect(
+    page,
+    step: FlowStep,
+    idx: int,
+    state: _ViewportState,
+    *,
+    viewport_tag: str | None,
+    cancel: Optional[threading.Event],
+) -> AssertionResult:
+    """Evaluate one `expect` step and return its result; never raises on failure."""
+    expected = _expected_text(step)
+    if step.check == CHECK_RESPONSE_STATUS:
+        passed, actual = _check_response_status(step, state)
+    elif step.check == CHECK_NO_CONSOLE_ERRORS:
+        errors = state.errors_since_visit()
+        passed = not errors
+        actual = "none" if passed else f"{len(errors)}, first: {errors[0]!r}"
+    else:
+        passed, actual = _poll_check(page, step, cancel)
+    actual = _clip(actual)
+    verdict = ASSERTION_PASS if passed else ASSERTION_FAILED
+    message = (
+        f"{step.check}: {expected}"
+        if passed
+        else f"{step.check}: expected {expected}; got {actual}"
+    )
+    return AssertionResult(
+        step_index=idx,
+        check=step.check,
+        verdict=verdict,
+        message=message,
+        expected=expected,
+        actual=actual,
+        viewport=viewport_tag,
+    )
+
+
+def _expected_text(step: FlowStep) -> str:
+    if step.check == CHECK_URL:
+        return f"URL containing {step.value!r}"
+    if step.check == CHECK_TEXT_VISIBLE:
+        where = f" in {step.selector}" if step.selector else ""
+        return f"text {step.text!r} visible{where}"
+    if step.check == CHECK_ELEMENT_VISIBLE:
+        return f"{step.selector} visible"
+    if step.check == CHECK_ELEMENT_HIDDEN:
+        return f"{step.selector} hidden"
+    if step.check == CHECK_FIELD_INVALID:
+        return f"{step.selector} invalid"
+    if step.check == CHECK_RESPONSE_STATUS:
+        return f"status {step.status}"
+    return "no console or page errors since the last visit"
+
+
+def _check_response_status(step: FlowStep, state: _ViewportState) -> tuple[bool, str]:
+    if not state.submitted:
+        return False, "no submit has run in this viewport"
+    if state.response is None:
+        return False, "the last submit got no response"
+    status, url = state.response
+    want = step.status or ""
+    if want.endswith("xx"):
+        passed = status // 100 == int(want[0])
+    else:
+        passed = status == int(want)
+    return passed, f"{status} from {url}"
+
+
+def _poll_check(page, step: FlowStep, cancel: Optional[threading.Event]) -> tuple[bool, str]:
+    """Retry a page check until it passes or its timeout runs out."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    probe = _PROBES[step.check]
+    deadline = time.monotonic() + (step.timeout_s or DEFAULT_EXPECT_TIMEOUT_S)
+    while True:
+        _check_cancel(cancel)
+        try:
+            passed, actual = probe(page, step)
+        except PlaywrightError as exc:
+            passed, actual = False, f"error: {str(exc).splitlines()[0]}"
+        if passed or time.monotonic() >= deadline:
+            return passed, actual
+        try:
+            page.wait_for_timeout(_EXPECT_POLL_MS)
+        except PlaywrightError:
+            time.sleep(_EXPECT_POLL_MS / 1000)
+
+
+def _visible_count(locator) -> tuple[int, int]:
+    """(matches, visible matches), probing at most `_EXPECT_MAX_PROBED` elements."""
+    count = locator.count()
+    visible = sum(1 for i in range(min(count, _EXPECT_MAX_PROBED)) if locator.nth(i).is_visible())
+    return count, visible
+
+
+def _describe_matches(count: int, visible: int) -> str:
+    if count == 0:
+        return "no element matches"
+    noun = "match" if count == 1 else "matches"
+    return f"{count} {noun}, {visible} visible"
+
+
+def _probe_url(page, step: FlowStep) -> tuple[bool, str]:
+    return step.value in page.url, page.url
+
+
+def _probe_text_visible(page, step: FlowStep) -> tuple[bool, str]:
+    scope = page.locator(step.selector) if step.selector else page
+    count, visible = _visible_count(scope.get_by_text(step.text))
+    if count == 0:
+        return False, "text not found"
+    return visible > 0, _describe_matches(count, visible)
+
+
+def _probe_element_visible(page, step: FlowStep) -> tuple[bool, str]:
+    count, visible = _visible_count(page.locator(step.selector))
+    return visible > 0, _describe_matches(count, visible)
+
+
+def _probe_element_hidden(page, step: FlowStep) -> tuple[bool, str]:
+    count, visible = _visible_count(page.locator(step.selector))
+    return visible == 0, _describe_matches(count, visible)
+
+
+def _probe_field_invalid(page, step: FlowStep) -> tuple[bool, str]:
+    locator = page.locator(step.selector)
+    if locator.count() == 0:
+        return False, "no element matches"
+    signal = locator.first.evaluate(_FIELD_INVALID_JS, timeout=1000)
+    return bool(signal), signal or "valid"
+
+
+_PROBES: dict[str, Callable[..., tuple[bool, str]]] = {
+    CHECK_URL: _probe_url,
+    CHECK_TEXT_VISIBLE: _probe_text_visible,
+    CHECK_ELEMENT_VISIBLE: _probe_element_visible,
+    CHECK_ELEMENT_HIDDEN: _probe_element_hidden,
+    CHECK_FIELD_INVALID: _probe_field_invalid,
+}
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= _EXPECT_ACTUAL_MAX else text[: _EXPECT_ACTUAL_MAX - 3] + "..."
 
 
 def _resolve_selector_masks(

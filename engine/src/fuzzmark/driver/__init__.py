@@ -1,9 +1,20 @@
-"""Drive a real browser through a flow: visit, fill, interact, submit, wait, capture."""
+"""Drive a real browser through a flow: visit, fill, interact, submit, wait, capture, expect."""
 
 from .flow import load_test, parse_test
 from .guard import ALLOW_SECURITY_FLAG, ALLOW_SUBMIT_FLAG, Guard, GuardRefused
 from .models import (
+    ASSERTION_FAILED,
+    ASSERTION_PASS,
     CAPTURE,
+    CHECK_ELEMENT_HIDDEN,
+    CHECK_ELEMENT_VISIBLE,
+    CHECK_FIELD_INVALID,
+    CHECK_NO_CONSOLE_ERRORS,
+    CHECK_RESPONSE_STATUS,
+    CHECK_TEXT_VISIBLE,
+    CHECK_URL,
+    EXPECT,
+    EXPECT_CHECKS,
     CLICK,
     FILL,
     INTERACT,
@@ -17,6 +28,7 @@ from .models import (
     SUBMIT,
     VISIT,
     WAIT,
+    AssertionResult,
     CaptureArtifact,
     FlowStep,
     RunResult,
@@ -38,6 +50,18 @@ __all__ = [
     "FlowStep",
     "RunResult",
     "CaptureArtifact",
+    "AssertionResult",
+    "ASSERTION_PASS",
+    "ASSERTION_FAILED",
+    "EXPECT",
+    "EXPECT_CHECKS",
+    "CHECK_URL",
+    "CHECK_TEXT_VISIBLE",
+    "CHECK_ELEMENT_VISIBLE",
+    "CHECK_ELEMENT_HIDDEN",
+    "CHECK_FIELD_INVALID",
+    "CHECK_RESPONSE_STATUS",
+    "CHECK_NO_CONSOLE_ERRORS",
     "SpamCheck",
     "SPAM_OUTCOMES",
     "SPAM_PASSED_ON_RETRY",

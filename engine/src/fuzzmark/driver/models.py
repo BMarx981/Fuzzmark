@@ -19,8 +19,40 @@ INTERACT = "interact"
 SUBMIT = "submit"
 CAPTURE = "capture"
 WAIT = "wait"
+EXPECT = "expect"
 
-STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, CAPTURE, WAIT)
+STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, CAPTURE, WAIT, EXPECT)
+
+CHECK_URL = "url"
+CHECK_TEXT_VISIBLE = "text_visible"
+CHECK_ELEMENT_VISIBLE = "element_visible"
+CHECK_ELEMENT_HIDDEN = "element_hidden"
+CHECK_FIELD_INVALID = "field_invalid"
+CHECK_RESPONSE_STATUS = "response_status"
+CHECK_NO_CONSOLE_ERRORS = "no_console_errors"
+
+EXPECT_CHECKS = (
+    CHECK_URL,
+    CHECK_TEXT_VISIBLE,
+    CHECK_ELEMENT_VISIBLE,
+    CHECK_ELEMENT_HIDDEN,
+    CHECK_FIELD_INVALID,
+    CHECK_RESPONSE_STATUS,
+    CHECK_NO_CONSOLE_ERRORS,
+)
+
+WAITING_CHECKS = (
+    CHECK_URL,
+    CHECK_TEXT_VISIBLE,
+    CHECK_ELEMENT_VISIBLE,
+    CHECK_ELEMENT_HIDDEN,
+    CHECK_FIELD_INVALID,
+)
+
+DEFAULT_EXPECT_TIMEOUT_S = 5.0
+
+ASSERTION_PASS = "pass"
+ASSERTION_FAILED = "assertion-failed"
 
 CLICK = "click"
 CHECK = "check"
@@ -63,13 +95,23 @@ class FlowStep:
     full_page: bool = True
     mask_selectors: tuple[str, ...] = ()
     mask_regions: tuple[MaskRegion, ...] = ()
+    check: Optional[str] = None
+    text: Optional[str] = None
+    status: Optional[str] = None
+    timeout_s: Optional[float] = None
 
     def to_dict(self) -> dict:
         out: dict = {"kind": self.kind}
-        for attr in ("url", "selector", "value", "action", "name", "seconds"):
+        if self.check is not None:
+            out["check"] = self.check
+        for attr in ("url", "selector", "value", "action", "name", "seconds", "text"):
             v = getattr(self, attr)
             if v is not None:
                 out[attr] = v
+        if self.status is not None:
+            out["status"] = int(self.status) if self.status.isdigit() else self.status
+        if self.timeout_s is not None:
+            out["timeout_s"] = self.timeout_s
         if self.kind == CAPTURE and not self.full_page:
             out["full_page"] = False
         if self.mask_selectors:
@@ -117,6 +159,30 @@ class SpamCheck:
 
 
 @dataclass(frozen=True)
+class AssertionResult:
+    """The outcome of one `expect` step in one viewport.
+
+    `verdict` is `pass` or `assertion-failed`. `expected` and `actual` are
+    short human-readable descriptions; `message` puts them in one sentence.
+    """
+
+    step_index: int
+    check: str
+    verdict: str
+    message: str
+    expected: Optional[str] = None
+    actual: Optional[str] = None
+    viewport: Optional[str] = None
+
+    @property
+    def passed(self) -> bool:
+        return self.verdict == ASSERTION_PASS
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class CaptureArtifact:
     """A screenshot produced by a `capture` step."""
 
@@ -144,6 +210,7 @@ class RunResult:
 
     `environment` is the guard's view of the run: the first page's
     environment, host, and how it was decided, plus the allowances in force.
+    `assertions` holds one result per `expect` step and viewport.
     """
 
     test_name: str
@@ -153,6 +220,11 @@ class RunResult:
     failed_requests: list[FailedRequest] = field(default_factory=list)
     spam_checks: list[SpamCheck] = field(default_factory=list)
     environment: Optional[dict] = None
+    assertions: list[AssertionResult] = field(default_factory=list)
+
+    @property
+    def failed_assertions(self) -> list[AssertionResult]:
+        return [a for a in self.assertions if not a.passed]
 
     @property
     def has_errors(self) -> bool:

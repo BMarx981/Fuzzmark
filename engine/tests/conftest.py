@@ -172,8 +172,29 @@ def _honeypot_form(query: dict, token: str, name: str) -> str:
     )
 
 
+def _status_form(code: str, fetch: bool) -> bytes:
+    script = (
+        "<script>document.querySelector('form').addEventListener('submit', async (e) => {"
+        "e.preventDefault();"
+        f"const res = await fetch('/status-submit?code={code}', {{method: 'POST'}});"
+        "document.getElementById('result').textContent = 'Got ' + res.status;});</script>"
+        if fetch
+        else ""
+    )
+    return (
+        '<!doctype html><html><body>'
+        f'<form method="post" action="/status-submit?code={code}">'
+        '<input id="name" name="name" required>'
+        '<button id="send" type="submit">Send</button></form>'
+        f'<p id="result"></p>{script}</body></html>'
+    ).encode()
+
+
 class _FixtureHandler(BaseHTTPRequestHandler):
-    """Serves the AJAX form and a Drupal Honeypot-style time-limited form.
+    """Serves the AJAX form, a status-code form, and a Drupal Honeypot-style time-limited form.
+
+    The status-code form posts to `/status-submit?code=N`, which answers with
+    status N; with `mode=fetch` the form posts by fetch and stays on the page.
 
     The Honeypot form issues a token on GET and rejects a POST that arrives
     sooner than `wait` seconds after it (or every POST when `always=1`). A
@@ -183,6 +204,12 @@ class _FixtureHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/status-submit":
+            code = int(parse_qs(parsed.query).get("code", ["200"])[0])
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            self._send(code, "text/html; charset=utf-8", f"<p>Status {code}</p>".encode())
+            return
         if parsed.path != "/honeypot-submit":
             self._send(404, "text/plain", b"not found")
             return
@@ -218,6 +245,12 @@ class _FixtureHandler(BaseHTTPRequestHandler):
                 _HONEYPOT_TOKENS[token] = time.time()
             form = _honeypot_form(parse_qs(parsed.query), token, "")
             self._send(200, "text/html; charset=utf-8", _honeypot_page("idle", "", form))
+            return
+        if parsed.path == "/status-form.html":
+            query = parse_qs(parsed.query)
+            code = query.get("code", ["200"])[0]
+            fetch = query.get("mode", ["post"])[0] == "fetch"
+            self._send(200, "text/html; charset=utf-8", _status_form(code, fetch))
             return
         if parsed.path == "/ajax-form.html":
             self._send(200, "text/html; charset=utf-8", _AJAX_FORM_HTML)

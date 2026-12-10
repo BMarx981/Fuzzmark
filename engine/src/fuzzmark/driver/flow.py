@@ -14,6 +14,15 @@ from pathlib import Path
 from ..compare import MaskRegion
 from .models import (
     CAPTURE,
+    CHECK_ELEMENT_HIDDEN,
+    CHECK_ELEMENT_VISIBLE,
+    CHECK_FIELD_INVALID,
+    CHECK_NO_CONSOLE_ERRORS,
+    CHECK_RESPONSE_STATUS,
+    CHECK_TEXT_VISIBLE,
+    CHECK_URL,
+    EXPECT,
+    EXPECT_CHECKS,
     FILL,
     INTERACT,
     INTERACT_ACTIONS,
@@ -21,6 +30,7 @@ from .models import (
     SUBMIT,
     VISIT,
     WAIT,
+    WAITING_CHECKS,
     FlowStep,
     Test,
     Viewport,
@@ -28,6 +38,8 @@ from .models import (
 
 
 _VIEWPORT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+_STATUS_CLASS_RE = re.compile(r"^[1-5]xx$")
 
 
 _REQUIRED_BY_KIND: dict[str, frozenset[str]] = {
@@ -37,6 +49,18 @@ _REQUIRED_BY_KIND: dict[str, frozenset[str]] = {
     SUBMIT: frozenset({"selector"}),
     CAPTURE: frozenset({"name"}),
     WAIT: frozenset({"seconds"}),
+    EXPECT: frozenset({"check"}),
+}
+
+
+_REQUIRED_BY_CHECK: dict[str, tuple[str, ...]] = {
+    CHECK_URL: ("value",),
+    CHECK_TEXT_VISIBLE: ("text",),
+    CHECK_ELEMENT_VISIBLE: ("selector",),
+    CHECK_ELEMENT_HIDDEN: ("selector",),
+    CHECK_FIELD_INVALID: ("selector",),
+    CHECK_RESPONSE_STATUS: ("status",),
+    CHECK_NO_CONSOLE_ERRORS: (),
 }
 
 
@@ -58,8 +82,8 @@ def parse_test(raw: dict) -> Test:
         raise ValueError("test must have a non-empty 'flow' list")
 
     steps = [_parse_step(s, i) for i, s in enumerate(flow_raw)]
-    if not any(s.kind == CAPTURE for s in steps):
-        raise ValueError("flow must contain at least one 'capture' step")
+    if not any(s.kind in (CAPTURE, EXPECT) for s in steps):
+        raise ValueError("flow must contain at least one 'capture' or 'expect' step")
     if steps[0].kind != VISIT:
         raise ValueError("flow must begin with a 'visit' step")
 
@@ -151,6 +175,9 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
 
     mask_selectors, mask_regions = _parse_masks(raw, idx, kind)
 
+    if kind == EXPECT:
+        return _parse_expect(raw, idx)
+
     return FlowStep(
         kind=kind,
         url=raw.get("url"),
@@ -163,6 +190,58 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
         mask_selectors=mask_selectors,
         mask_regions=mask_regions,
     )
+
+
+def _parse_expect(raw: dict, idx: int) -> FlowStep:
+    """Validate an `expect` step: a known `check` plus the fields that check needs."""
+    check = raw["check"]
+    if check not in EXPECT_CHECKS:
+        raise ValueError(
+            f"step {idx}: unknown check {check!r}; expected one of {list(EXPECT_CHECKS)}"
+        )
+    where = f"step {idx} (expect {check})"
+    for key in _REQUIRED_BY_CHECK[check]:
+        if key == "status":
+            continue
+        v = raw.get(key)
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(f"{where}: '{key}' must be a non-empty string")
+    selector = raw.get("selector")
+    if selector is not None and (not isinstance(selector, str) or not selector.strip()):
+        raise ValueError(f"{where}: 'selector' must be a non-empty string when present")
+
+    status = None
+    if check == CHECK_RESPONSE_STATUS:
+        status = _parse_status(raw.get("status"), where)
+
+    timeout_s = raw.get("timeout_s")
+    if timeout_s is not None:
+        if check not in WAITING_CHECKS:
+            raise ValueError(f"{where}: 'timeout_s' only applies to {list(WAITING_CHECKS)}")
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
+            raise ValueError(f"{where}: 'timeout_s' must be a positive number")
+        timeout_s = float(timeout_s)
+
+    return FlowStep(
+        kind=EXPECT,
+        check=check,
+        selector=selector,
+        value=raw.get("value") if check == CHECK_URL else None,
+        text=raw.get("text") if check == CHECK_TEXT_VISIBLE else None,
+        status=status,
+        timeout_s=timeout_s,
+    )
+
+
+def _parse_status(raw: object, where: str) -> str:
+    """A status is a number from 100 to 599, or a class such as `"4xx"`."""
+    if isinstance(raw, str) and _STATUS_CLASS_RE.match(raw.strip().lower()):
+        return raw.strip().lower()
+    if isinstance(raw, str) and raw.strip().isdigit():
+        raw = int(raw.strip())
+    if isinstance(raw, int) and not isinstance(raw, bool) and 100 <= raw <= 599:
+        return str(raw)
+    raise ValueError(f"{where}: 'status' must be a number from 100 to 599 or a class like \"4xx\"")
 
 
 def _parse_masks(
