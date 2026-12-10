@@ -15,11 +15,16 @@ class RunScreen extends ConsumerStatefulWidget {
     required this.project,
     required this.testPath,
     required this.onClose,
+    this.attachJobId,
   });
 
   final FuzzmarkProject project;
   final String testPath;
   final VoidCallback onClose;
+
+  /// A run job already going (one Claude started) to follow instead of
+  /// waiting for the user to start a run.
+  final String? attachJobId;
 
   @override
   ConsumerState<RunScreen> createState() => _RunScreenState();
@@ -32,6 +37,18 @@ class _RunScreenState extends ConsumerState<RunScreen> {
         projectPath: widget.project.path,
         testRelativePath: widget.testPath,
       );
+
+  @override
+  void initState() {
+    super.initState();
+    final jobId = widget.attachJobId;
+    if (jobId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(runControllerProvider(_key).notifier).attach(jobId);
+      });
+    }
+  }
 
   Future<void> _run() =>
       ref.read(runControllerProvider(_key).notifier).start(headed: _headed);
@@ -46,6 +63,7 @@ class _RunScreenState extends ConsumerState<RunScreen> {
       MaterialPageRoute(
         builder: (_) => ReportScreen(
           project: widget.project,
+          testPath: widget.testPath,
           runResult: result,
           onClose: () => Navigator.of(context).pop(),
         ),
@@ -172,6 +190,16 @@ class _RunScreenState extends ConsumerState<RunScreen> {
                 if (state.errorMessage != null) ...[
                   const SizedBox(height: FuzzSpace.sm),
                   FuzzErrorBanner(message: state.errorMessage!),
+                ],
+                if (state.attached) ...[
+                  const SizedBox(height: FuzzSpace.sm),
+                  _statusBanner(
+                    context,
+                    icon: Icons.smart_toy_outlined,
+                    text: busy
+                        ? 'Claude started this run. You are watching it live.'
+                        : 'Claude started this run.',
+                  ),
                 ],
                 if (state.phase == RunPhase.cancelled) ...[
                   const SizedBox(height: FuzzSpace.sm),

@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api/client.dart';
+import 'screens/agent_jobs_banner.dart';
 import 'screens/project_screen.dart';
 import 'screens/projects_screen.dart';
+import 'screens/run_screen.dart';
 import 'state/providers.dart';
 import 'state/recents.dart';
 import 'theme.dart';
@@ -27,7 +29,35 @@ class FuzzmarkApp extends ConsumerStatefulWidget {
 }
 
 class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   FuzzmarkProject? _open;
+
+  /// Open a live run screen on a run Claude started.
+  Future<void> _watchAgentJob(JobSnapshot job) async {
+    final projectPath = job.project;
+    final testPath = job.test;
+    if (projectPath == null || testPath == null) return;
+    final FuzzmarkProject project;
+    try {
+      project = await ref.read(apiProvider).loadProject(projectPath);
+    } catch (e) {
+      _messengerKey.currentState?.showSnackBar(
+        SnackBar(content: Text('Could not open the project: $e')),
+      );
+      return;
+    }
+    await _navigatorKey.currentState?.push(
+      MaterialPageRoute(
+        builder: (ctx) => RunScreen(
+          project: project,
+          testPath: testPath,
+          attachJobId: job.jobId,
+          onClose: () => Navigator.of(ctx).pop(),
+        ),
+      ),
+    );
+  }
 
   void _openProject(FuzzmarkProject project) {
     setState(() => _open = project);
@@ -48,6 +78,18 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
     final boot = ref.watch(engineBootProvider);
     return MaterialApp(
       title: 'Fuzzmark',
+      navigatorKey: _navigatorKey,
+      scaffoldMessengerKey: _messengerKey,
+      builder: (context, child) {
+        final content = child ?? const SizedBox.shrink();
+        if (!boot.hasValue) return content;
+        return Column(
+          children: [
+            AgentJobsBanner(onWatch: _watchAgentJob),
+            Expanded(child: content),
+          ],
+        );
+      },
       theme: buildLightTheme(),
       darkTheme: buildDarkTheme(),
       themeMode: ThemeMode.system,

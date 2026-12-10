@@ -54,6 +54,7 @@ class Job:
     origin: str = ORIGIN_APP
     project: Optional[str] = None
     label: Optional[str] = None
+    test: Optional[str] = None
     started_at: float = field(default_factory=time.time)
     finished_at: Optional[float] = None
     result: Optional[dict] = None
@@ -107,6 +108,7 @@ class Job:
             "origin": self.origin,
             "project": self.project,
             "label": self.label,
+            "test": self.test,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
         }
@@ -127,16 +129,21 @@ def create_job(
     origin: str = ORIGIN_APP,
     project: Optional[str] = None,
     label: Optional[str] = None,
+    test: Optional[str] = None,
 ) -> Job:
     """Allocate a new `Job` and register it under a fresh uuid4.
 
     `origin` records which client started the job (`app` or `agent`) so a
     client can show work another client started. `project` is the absolute
     project-file path and `label` a short human description (test name, URL).
+    `test` is the project-relative test path for run jobs, so another client
+    can open the same test's run screen.
     """
     if origin not in ORIGINS:
         raise ValueError(f"unknown job origin {origin!r}; expected one of {sorted(ORIGINS)}")
-    job = Job(id=uuid.uuid4().hex, kind=kind, origin=origin, project=project, label=label)
+    job = Job(
+        id=uuid.uuid4().hex, kind=kind, origin=origin, project=project, label=label, test=test
+    )
     with _lock:
         _jobs[job.id] = job
     return job

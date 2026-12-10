@@ -24,11 +24,15 @@ class ReportScreen extends ConsumerStatefulWidget {
     required this.project,
     required this.runResult,
     required this.onClose,
+    this.testPath,
   });
 
   final FuzzmarkProject project;
   final RunResult runResult;
   final VoidCallback onClose;
+
+  /// Project-relative path of the test this report belongs to, when known.
+  final String? testPath;
 
   @override
   ConsumerState<ReportScreen> createState() => _ReportScreenState();
@@ -41,11 +45,45 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   RunReport? _report;
   final Set<String> _selected = <String>{};
   final Set<String> _verdictFilter = <String>{};
+  late final FuzzmarkApi _api;
+  String? _lastPushed;
 
   @override
   void initState() {
     super.initState();
+    _api = ref.read(apiProvider);
     _renderReport();
+  }
+
+  @override
+  void dispose() {
+    _pushReviewState(open: false);
+    super.dispose();
+  }
+
+  /// Share what this screen shows with the engine, so Claude can read it with
+  /// `get_review_state`. Best effort: a failed push never disturbs review.
+  void _pushReviewState({bool open = true}) {
+    final selected = _selected.toList()..sort();
+    final filter = _verdictFilter.toList()..sort();
+    final signature = '$open|${selected.join(',')}|${filter.join(',')}';
+    if (signature == _lastPushed) return;
+    _lastPushed = signature;
+    _api
+        .pushReviewState(
+          projectPath: widget.project.path,
+          open: open,
+          testPath: widget.testPath,
+          testName: widget.runResult.testName,
+          selected: selected,
+          verdictFilter: filter,
+        )
+        .catchError((Object _) {});
+  }
+
+  void _changeReview(VoidCallback change) {
+    setState(change);
+    _pushReviewState();
   }
 
   Future<void> _renderReport() async {
@@ -54,7 +92,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       _error = null;
     });
     try {
-      final report = await ref.read(apiProvider).reportTest(
+      final report = await _api.reportTest(
         projectPath: widget.project.path,
         result: widget.runResult.raw,
       );
@@ -67,6 +105,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
               .where((e) => e.verdict != 'pass')
               .map((e) => e.name));
       });
+      _pushReviewState();
     } on EngineApiException catch (e) {
       _setError(e.message);
     } catch (e) {
@@ -81,7 +120,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     if (report == null || _selected.isEmpty) return;
     setState(() => _approving = true);
     try {
-      final res = await ref.read(apiProvider).approveBaselines(
+      final res = await _api.approveBaselines(
         projectPath: widget.project.path,
         result: widget.runResult.raw,
         captureNames: _selected.toList(growable: false),
@@ -233,7 +272,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                         selected: _selected.contains(e.name),
                         approveEnabled: canApprove && !_approving,
                         onSelected: (v) {
-                          setState(() {
+                          _changeReview(() {
                             if (v) {
                               _selected.add(e.name);
                             } else {
@@ -275,14 +314,14 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             selected: _verdictFilter.contains(k),
             anyFilterActive: _verdictFilter.isNotEmpty,
             onToggle: () {
-              setState(() {
+              _changeReview(() {
                 if (!_verdictFilter.add(k)) _verdictFilter.remove(k);
               });
             },
           ),
         if (_verdictFilter.isNotEmpty)
           TextButton.icon(
-            onPressed: () => setState(_verdictFilter.clear),
+            onPressed: () => _changeReview(_verdictFilter.clear),
             icon: const Icon(Icons.filter_alt_off, size: 14),
             label: Text(
               'Clear filter',

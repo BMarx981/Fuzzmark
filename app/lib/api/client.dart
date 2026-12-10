@@ -567,6 +567,10 @@ class JobSnapshot {
     required this.startedAt,
     required this.result,
     required this.error,
+    this.origin = 'app',
+    this.project,
+    this.label,
+    this.test,
   });
 
   final String jobId;
@@ -575,6 +579,20 @@ class JobSnapshot {
   final double startedAt;
   final Map<String, dynamic>? result;
   final String? error;
+
+  /// Which client started the job: `app` or `agent` (Claude).
+  final String origin;
+
+  /// Absolute path of the job's project file.
+  final String? project;
+
+  /// Short description: the test name for runs, the URL for scans.
+  final String? label;
+
+  /// Project-relative test path, for run jobs.
+  final String? test;
+
+  bool get isAgent => origin == 'agent';
 
   bool get isTerminal =>
       state == 'finished' || state == 'cancelled' || state == 'error';
@@ -586,6 +604,10 @@ class JobSnapshot {
         startedAt: (json['started_at'] as num?)?.toDouble() ?? 0.0,
         result: json['result'] as Map<String, dynamic>?,
         error: json['error'] as String?,
+        origin: json['origin'] as String? ?? 'app',
+        project: json['project'] as String?,
+        label: json['label'] as String?,
+        test: json['test'] as String?,
       );
 }
 
@@ -827,6 +849,45 @@ class FuzzmarkApi {
   Future<JobSnapshot> fetchJob(String jobId) async {
     final res = await _get('/api/jobs/$jobId');
     return JobSnapshot.fromJson(res);
+  }
+
+  /// Jobs newest first, without result payloads. Filters match the engine's
+  /// `GET /api/jobs` query: project file path, origin (`app` | `agent`), and
+  /// unfinished jobs only.
+  Future<List<JobSnapshot>> listJobs({
+    String? project,
+    String? origin,
+    bool activeOnly = false,
+  }) async {
+    final res = await _get('/api/jobs', {
+      'project': ?project,
+      'origin': ?origin,
+      if (activeOnly) 'active': 'true',
+    });
+    return (res['jobs'] as List? ?? const [])
+        .map((j) => JobSnapshot.fromJson(j as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  /// Tell the engine what the report screen is showing, so the agent can read
+  /// it with `get_review_state`. Pass `open: false` when the screen closes.
+  Future<void> pushReviewState({
+    required String projectPath,
+    required bool open,
+    String? testPath,
+    String? testName,
+    List<String> selected = const [],
+    List<String> verdictFilter = const [],
+  }) async {
+    await _post('/api/review/state', {
+      'path': projectPath,
+      'open': open,
+      'screen': 'report',
+      'test': ?testPath,
+      'test_name': ?testName,
+      'selected': selected,
+      'verdict_filter': verdictFilter,
+    });
   }
 
   Future<void> cancelJob(String jobId) async {
@@ -1187,8 +1248,12 @@ class FuzzmarkApi {
     }
   }
 
-  Future<Map<String, dynamic>> _get(String path) async {
-    final res = await _client.get(baseUri.replace(path: path), headers: _authHeaders);
+  Future<Map<String, dynamic>> _get(String path, [Map<String, String>? query]) async {
+    final uri = baseUri.replace(
+      path: path,
+      queryParameters: query == null || query.isEmpty ? null : query,
+    );
+    final res = await _client.get(uri, headers: _authHeaders);
     return _decode(res);
   }
 

@@ -46,6 +46,7 @@ from ..suggestions import (
     merge_tables,
     suggest_all,
 )
+from . import review_state
 
 
 API_VERSION = "0.1.0"
@@ -435,7 +436,8 @@ def _jobs_run_start(payload: dict) -> dict:
         except (TypeError, ValueError) as exc:
             raise RouteError(400, f"'slow_mo_ms' must be an integer: {exc}") from exc
 
-    job = _create_job("run", payload, path, label=test.name)
+    test_rel_posix = test_path.relative_to(project.source_dir.resolve()).as_posix()
+    job = _create_job("run", payload, path, label=test.name, test=test_rel_posix)
     spawn(
         job,
         _run_worker,
@@ -556,9 +558,13 @@ def _projects_baselines_approve(payload: dict) -> dict:
     The run result comes from `result`, or from the last saved run of `test`
     (a project-relative test path). Requires the project to declare a
     `baselines` path. Accepts an optional `captures: [name, ...]` whitelist and
-    a `dry_run` flag mirroring the CLI.
+    a `dry_run` flag mirroring the CLI. `origin` (`app` | `agent`, default
+    `app`) is recorded with the approval for the review state.
     """
     path = _require_str(payload, "path")
+    origin = payload.get("origin", "app")
+    if origin not in ORIGINS:
+        raise RouteError(400, f"'origin' must be one of {sorted(ORIGINS)}")
     project = _load_project(path)
     run_result = payload.get("result")
     if run_result is None and payload.get("test") is not None:
@@ -588,6 +594,13 @@ def _projects_baselines_approve(payload: dict) -> dict:
 
     plan = plan_approval(run_result, baselines, capture_names=capture_names)
     result = apply_approval(plan, dry_run=dry_run)
+    if not dry_run:
+        review_state.record_approval(
+            path,
+            test_name=run_result.get("test_name"),
+            captures=[w.capture_name for w in result.written],
+            origin=origin,
+        )
     return result.to_dict()
 
 
@@ -849,8 +862,15 @@ def _job_handle(job: Job) -> dict:
     return {"job_id": job.id, "kind": job.kind}
 
 
-def _create_job(kind: str, payload: dict, project_path: str, *, label: Optional[str]) -> Job:
-    """Register a job tagged with its origin, project, and a display label."""
+def _create_job(
+    kind: str,
+    payload: dict,
+    project_path: str,
+    *,
+    label: Optional[str],
+    test: Optional[str] = None,
+) -> Job:
+    """Register a job tagged with its origin, project, display label, and test path."""
     origin = payload.get("origin", "app")
     if origin not in ORIGINS:
         raise RouteError(400, f"'origin' must be one of {sorted(ORIGINS)}")
@@ -859,7 +879,26 @@ def _create_job(kind: str, payload: dict, project_path: str, *, label: Optional[
         origin=origin,
         project=str(Path(project_path).resolve()),
         label=label,
+        test=test,
     )
+
+
+def _review_state_update(payload: dict) -> dict:
+    """Store what the app's report screen is showing (see `review_state`)."""
+    path = _require_str(payload, "path")
+    try:
+        view = review_state.update_view(path, payload)
+    except review_state.ReviewStateError as exc:
+        raise RouteError(400, str(exc)) from exc
+    return {"project": review_state.project_key(path), "view": view}
+
+
+def _review_state_get(payload: dict) -> dict:
+    """Return the app's review view and recent approvals, for `project` or all."""
+    project = payload.get("project")
+    if project is not None and (not isinstance(project, str) or not project.strip()):
+        raise RouteError(400, "'project' must be a non-empty string")
+    return review_state.read(project.strip() if project else None)
 
 
 def _jobs_list(payload: dict) -> dict:
@@ -941,6 +980,8 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/tests/report"): _projects_tests_report,
     ("POST", "/api/projects/baselines/approve"): _projects_baselines_approve,
     ("POST", "/api/projects/baselines/path"): _projects_baselines_path,
+    ("GET", "/api/review/state"): _review_state_get,
+    ("POST", "/api/review/state"): _review_state_update,
     ("GET", "/api/jobs"): _jobs_list,
     ("POST", "/api/jobs/run"): _jobs_run_start,
     ("POST", "/api/jobs/scan"): _jobs_scan_start,

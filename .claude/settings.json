@@ -46,7 +46,8 @@
       "mcp__fuzzmark__suggest_values",
       "mcp__fuzzmark__wait_job",
       "mcp__fuzzmark__view_capture",
-      "mcp__fuzzmark__list_jobs"
+      "mcp__fuzzmark__list_jobs",
+      "mcp__fuzzmark__get_review_state"
     ],
     "ask": [
       "Bash(rm:*)",

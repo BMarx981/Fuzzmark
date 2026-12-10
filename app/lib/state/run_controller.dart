@@ -26,6 +26,7 @@ class RunState {
     this.failedRequests = const [],
     this.result,
     this.errorMessage,
+    this.attached = false,
   });
 
   final RunPhase phase;
@@ -40,6 +41,10 @@ class RunState {
   final List<RunFailedRequest> failedRequests;
   final RunResult? result;
   final String? errorMessage;
+
+  /// True when this state follows a job another client started (Claude),
+  /// rather than one this controller started.
+  final bool attached;
 
   bool get isBusy => phase == RunPhase.starting || phase == RunPhase.running;
   bool get isTerminal =>
@@ -60,6 +65,7 @@ class RunState {
     List<RunFailedRequest>? failedRequests,
     RunResult? result,
     String? errorMessage,
+    bool? attached,
   }) {
     return RunState(
       phase: phase ?? this.phase,
@@ -74,6 +80,7 @@ class RunState {
       failedRequests: failedRequests ?? this.failedRequests,
       result: result ?? this.result,
       errorMessage: errorMessage ?? this.errorMessage,
+      attached: attached ?? this.attached,
     );
   }
 }
@@ -111,18 +118,38 @@ class RunController extends StateNotifier<RunState> {
         headed: headed,
         slowMoMs: slowMoMs,
       );
-      state = state.copyWith(phase: RunPhase.running, handle: handle);
-      _sub = _api.streamRunEvents(handle).listen(
-        _onEvent,
-        onError: _onStreamError,
-        onDone: _onStreamDone,
-      );
+      _follow(handle);
     } catch (exc) {
       state = state.copyWith(
         phase: RunPhase.error,
         errorMessage: exc.toString(),
       );
     }
+  }
+
+  /// Follow a run job that is already going, such as one Claude started.
+  /// The engine replays the job's events from the start, so progress and
+  /// captures so far appear at once. Attaching to the job already followed
+  /// is a no-op; a run this controller started keeps going if busy.
+  Future<void> attach(String jobId) async {
+    if (state.handle?.jobId == jobId) return;
+    if (state.isBusy) return;
+    await _sub?.cancel();
+    _sub = null;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _clearBuffers();
+    state = const RunState(phase: RunPhase.running, attached: true);
+    _follow(JobHandle(jobId: jobId, kind: 'run'));
+  }
+
+  void _follow(JobHandle handle) {
+    state = state.copyWith(phase: RunPhase.running, handle: handle);
+    _sub = _api.streamRunEvents(handle).listen(
+      _onEvent,
+      onError: _onStreamError,
+      onDone: _onStreamDone,
+    );
   }
 
   Future<void> cancel() async {

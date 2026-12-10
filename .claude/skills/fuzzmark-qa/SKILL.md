@@ -26,6 +26,9 @@ them in and the rules that go with them.
 
 `engine_status` shows `source=shared` when the desktop app is open: jobs you
 start appear there and the user can watch them live. Say so when it applies.
+When the user refers to what they see or selected in the app ("approve the
+ones I picked", "what am I looking at"), call `get_review_state`: it shows the
+report open in the app, the captures selected there, and recent approvals.
 
 ## Verdicts
 

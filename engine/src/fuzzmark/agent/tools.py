@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -419,6 +420,23 @@ class Toolset:
                 destructive=True,
             ),
             Tool(
+                "get_review_state",
+                "Get review state",
+                "Show what the user is reviewing in the Fuzzmark desktop app: the "
+                "test whose report is open, the captures they have selected for "
+                "approval, and the verdict filter. Also lists recent baseline "
+                "approvals, newest first, each tagged with who approved it (app or "
+                "agent). Use it when the user refers to what they see or selected "
+                "in the app, and to check what was approved there.",
+                _schema(
+                    {
+                        "project": _PROJECT_ARG,
+                        "all_projects": {"type": "boolean", "default": False},
+                    }
+                ),
+                self._get_review_state,
+            ),
+            Tool(
                 "list_jobs",
                 "List jobs",
                 "List engine jobs (runs, scans, extracts) newest first, from both the "
@@ -535,6 +553,37 @@ class Toolset:
             )
         return {"field_count": len(out), "fields": out}
 
+    def _get_review_state(self, args: dict) -> dict:
+        query = None if args.get("all_projects") else {"project": self._project(args)}
+        body = self.locator.client().get("/api/review/state", query)
+        now = time.time()
+        projects = []
+        for entry in body.get("projects") or []:
+            view = entry.get("view")
+            if view is not None:
+                updated = view.pop("updated_at", None)
+                view = _prune({**view, "updated_s_ago": _age(updated, now)})
+            approvals = []
+            for a in entry.get("approvals") or []:
+                at = a.pop("at", None)
+                approvals.append(_prune({**a, "s_ago": _age(at, now)}))
+            projects.append({"project": entry.get("project"), "view": view, "approvals": approvals})
+        out: dict = {"app_connected": self.locator.status().get("source") == "shared"}
+        if not out["app_connected"]:
+            out["note"] = (
+                "the desktop app isn't open, so there is no app view; approvals "
+                "shown were made through this engine"
+            )
+        elif not any((p["view"] or {}).get("open") for p in projects):
+            out["note"] = "the app has no report open for this project"
+        if query is not None:
+            only = projects[0] if projects else {"view": None, "approvals": []}
+            out["view"] = only["view"]
+            out["approvals"] = only["approvals"]
+        else:
+            out["projects"] = projects
+        return out
+
     def _list_jobs(self, args: dict) -> dict:
         query: dict = {}
         if not args.get("all_projects"):
@@ -603,7 +652,7 @@ class Toolset:
             folder = folder.strip() if isinstance(folder, str) and folder.strip() else DEFAULT_BASELINES_DIR
             client.post("/api/projects/baselines/path", {"path": project, "baselines": folder})
             out["baselines_dir_set"] = folder
-        body: dict = {"path": project, "test": test["path"]}
+        body: dict = {"path": project, "test": test["path"], "origin": "agent"}
         captures = args.get("captures")
         if captures is not None:
             if not isinstance(captures, list) or not captures:
@@ -822,6 +871,10 @@ def _wait_seconds(args: dict) -> float:
     except (TypeError, ValueError):
         raise ToolError("`wait_s` must be a number") from None
     return min(max(value, 0.0), float(MAX_WAIT_S))
+
+
+def _age(timestamp: Any, now: float) -> Optional[int]:
+    return round(now - timestamp) if isinstance(timestamp, (int, float)) else None
 
 
 def _require_str(args: dict, key: str) -> str:
