@@ -53,7 +53,8 @@ def render_report(
 
     Args:
         run_result: A `RunResult.to_dict()` shape — `test_name`, `captures`,
-            `console_errors`, `page_errors`, `failed_requests`.
+            `console_errors`, `page_errors`, `failed_requests`, and
+            optionally `spam_checks`.
         output_dir: Destination directory; created if missing. Existing files
             are overwritten so re-running is idempotent.
         baselines_dir: Optional directory of approved baselines. Untagged
@@ -89,6 +90,7 @@ def render_report(
         console_errors=list(run_result.get("console_errors", [])),
         page_errors=list(run_result.get("page_errors", [])),
         failed_requests=list(run_result.get("failed_requests", [])),
+        spam_checks=list(run_result.get("spam_checks", [])),
         output_dir=str(out_dir),
     )
 
@@ -222,7 +224,7 @@ def _render_html(report: Report) -> str:
         entries = groups[0][1] if groups else []
         sections = "\n".join(_render_entry(e, base) for e in _ordered(entries))
 
-    errors_html = _render_errors(report)
+    errors_html = _render_errors(report) + _render_spam_checks(report)
 
     return _PAGE.format(
         title=title,
@@ -314,6 +316,35 @@ def _render_errors(report: Report) -> str:
         )
     parts.append("</section>")
     return "".join(parts)
+
+
+_SPAM_OUTCOME_TEXT = {
+    "passed_on_retry": "passed on retry",
+    "rejected_again": "rejected again after waiting",
+    "over_cap": "not retried: delay over the runner's cap",
+}
+
+
+def _render_spam_checks(report: Report) -> str:
+    if not report.spam_checks:
+        return ""
+    rows = "".join(
+        "<tr><td>{i}</td><td>{v}</td><td>{sel}</td><td>{src}</td><td>{w}s</td><td>{o}</td></tr>".format(
+            i=html.escape(str(c.get("step_index", ""))),
+            v=html.escape(c.get("viewport") or ""),
+            sel=html.escape(c.get("selector") or ""),
+            src=html.escape(c.get("source") or ""),
+            w=html.escape(str(c.get("wait_seconds", ""))),
+            o=html.escape(_SPAM_OUTCOME_TEXT.get(c.get("outcome", ""), c.get("outcome", ""))),
+        )
+        for c in report.spam_checks
+    )
+    return (
+        '<section class="errors spam-checks"><h2>Spam protection</h2>'
+        "<table><thead><tr><th>step</th><th>viewport</th><th>selector</th>"
+        "<th>source</th><th>asked to wait</th><th>outcome</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></section>"
+    )
 
 
 _PAGE = """<!doctype html>

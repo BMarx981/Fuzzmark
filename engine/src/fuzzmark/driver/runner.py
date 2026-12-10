@@ -21,14 +21,19 @@ from .models import (
     CAPTURE,
     CLICK,
     FILL,
+    HONEYPOT,
     INTERACT,
     SELECT_OPTION,
+    SPAM_OVER_CAP,
+    SPAM_PASSED_ON_RETRY,
+    SPAM_REJECTED_AGAIN,
     SUBMIT,
     VISIT,
     WAIT,
     CaptureArtifact,
     FlowStep,
     RunResult,
+    SpamCheck,
     Test,
     Viewport,
 )
@@ -40,6 +45,14 @@ _ACTION_REQUEST_TYPES = {"fetch", "xhr"}
 _ACTION_REQUEST_TIMEOUT_MS = 10000
 _ACTION_QUIET_MS = 150
 _ACTION_POLL_MS = 50
+
+_SPAM_RETRY_MAX_S = 60
+
+_HONEYPOT_WAIT_JS = r"""() => {
+  const text = document.body ? document.body.innerText : '';
+  const m = /problem with your form submission\.\s*Please wait (\d+) seconds? and try again/i.exec(text);
+  return m ? parseInt(m[1], 10) : null;
+}"""
 
 
 EventCallback = Callable[[dict], None]
@@ -193,6 +206,95 @@ def _perform_action(
     _wait_for_action_requests(page, tracker, timeout_ms=timeout_ms, cancel=cancel)
 
 
+def _sleep_cancellable(
+    page, seconds: float, cancel: Optional[threading.Event]
+) -> None:
+    """Pause for `seconds` in 250ms chunks, raising `JobCancelled` on cancel."""
+    remaining_ms = int(round(seconds * 1000))
+    while remaining_ms > 0:
+        chunk = min(250, remaining_ms)
+        page.wait_for_timeout(chunk)
+        remaining_ms -= chunk
+        _check_cancel(cancel)
+
+
+def _honeypot_wait_seconds(page, *, timeout_ms: int) -> Optional[int]:
+    """Return the delay in Drupal Honeypot's time-limit error, if the page shows one.
+
+    Waits for any navigation the click started to finish loading first, since
+    a Drupal form submit is a full page load and the error is on the new page.
+    """
+    from playwright.sync_api import (
+        Error as PlaywrightError,
+        TimeoutError as PlaywrightTimeoutError,
+    )
+
+    for _ in range(2):
+        try:
+            page.wait_for_load_state("load", timeout=min(3000, timeout_ms))
+        except PlaywrightTimeoutError:
+            pass
+        try:
+            return page.evaluate(_HONEYPOT_WAIT_JS)
+        except PlaywrightError:
+            continue
+    return None
+
+
+def _honor_spam_wait(
+    page,
+    step: FlowStep,
+    idx: int,
+    redo: Callable[[], None],
+    *,
+    timeout_ms: int,
+    viewport_tag: str | None,
+    spam_checks: Optional[list[SpamCheck]],
+    on_event: Optional[EventCallback],
+    cancel: Optional[threading.Event],
+) -> None:
+    """Retry a click once after the delay a spam time-limit rejection asks for.
+
+    Drupal Honeypot raises its limit with each failed submission from the same
+    visitor and states the new limit in its error, so a fixed `wait` step that
+    once sufficed starts failing. Honoring the stated delay (plus one second
+    for its whole-second clock) and clicking again gets the real submission
+    result. Each rejection is recorded, and delays over `_SPAM_RETRY_MAX_S`
+    are recorded without a retry.
+    """
+    wait_s = _honeypot_wait_seconds(page, timeout_ms=timeout_ms)
+    if wait_s is None:
+        return
+    event = {
+        "event": "spam_check",
+        "index": idx,
+        "selector": step.selector,
+        "source": HONEYPOT,
+        "wait_seconds": wait_s,
+        "viewport": viewport_tag,
+    }
+    if wait_s > _SPAM_RETRY_MAX_S:
+        outcome = SPAM_OVER_CAP
+    else:
+        _emit(on_event, {**event, "outcome": "retrying"})
+        _sleep_cancellable(page, wait_s + 1, cancel)
+        redo()
+        again = _honeypot_wait_seconds(page, timeout_ms=timeout_ms)
+        outcome = SPAM_REJECTED_AGAIN if again is not None else SPAM_PASSED_ON_RETRY
+    if spam_checks is not None:
+        spam_checks.append(
+            SpamCheck(
+                step_index=idx,
+                selector=step.selector,
+                source=HONEYPOT,
+                wait_seconds=wait_s,
+                outcome=outcome,
+                viewport=viewport_tag,
+            )
+        )
+    _emit(on_event, {**event, "outcome": outcome})
+
+
 def run_flow(
     test: Test,
     output_dir: str | Path,
@@ -237,6 +339,7 @@ def run_flow(
     page_errors: list[str] = []
     failed_requests: list[FailedRequest] = []
     captures: list[CaptureArtifact] = []
+    spam_checks: list[SpamCheck] = []
 
     _emit(
         on_event,
@@ -272,6 +375,7 @@ def run_flow(
                     session=resolved_session,
                     on_event=on_event,
                     cancel=cancel,
+                    spam_checks=spam_checks,
                 )
         finally:
             browser.close()
@@ -282,6 +386,7 @@ def run_flow(
         console_errors=console_errors,
         page_errors=page_errors,
         failed_requests=failed_requests,
+        spam_checks=spam_checks,
     )
 
 
@@ -301,6 +406,7 @@ def _run_one_viewport(
     session: str | None,
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
+    spam_checks: Optional[list[SpamCheck]] = None,
 ) -> None:
     context = browser.new_context(
         viewport={"width": vp.width, "height": vp.height},
@@ -401,6 +507,7 @@ def _run_one_viewport(
                 on_event=on_event,
                 cancel=cancel,
                 tracker=tracker,
+                spam_checks=spam_checks,
             )
             _emit(
                 on_event,
@@ -428,6 +535,7 @@ def _execute_step(
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
     tracker: Optional[_ActionRequestTracker] = None,
+    spam_checks: Optional[list[SpamCheck]] = None,
 ) -> None:
     if step.kind == VISIT:
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
@@ -440,6 +548,19 @@ def _execute_step(
         locator.fill(step.value or "", timeout=timeout_ms)
         return
 
+    def _click_again(settle: bool = False) -> None:
+        locator = page.locator(step.selector)
+        _scroll_into_view(locator, timeout_ms=timeout_ms)
+        _perform_action(
+            page,
+            tracker,
+            lambda: locator.click(timeout=timeout_ms),
+            timeout_ms=timeout_ms,
+            cancel=cancel,
+        )
+        if settle:
+            _settle(page, timeout_ms=timeout_ms)
+
     if step.kind == INTERACT:
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
@@ -450,19 +571,33 @@ def _execute_step(
         else:
             action = lambda: getattr(locator, step.action)(timeout=timeout_ms)
         _perform_action(page, tracker, action, timeout_ms=timeout_ms, cancel=cancel)
+        if step.action == CLICK:
+            _honor_spam_wait(
+                page,
+                step,
+                idx,
+                _click_again,
+                timeout_ms=timeout_ms,
+                viewport_tag=viewport_tag,
+                spam_checks=spam_checks,
+                on_event=on_event,
+                cancel=cancel,
+            )
         return
 
     if step.kind == SUBMIT:
-        locator = page.locator(step.selector)
-        _scroll_into_view(locator, timeout_ms=timeout_ms)
-        _perform_action(
+        _click_again(settle=True)
+        _honor_spam_wait(
             page,
-            tracker,
-            lambda: locator.click(timeout=timeout_ms),
+            step,
+            idx,
+            lambda: _click_again(settle=True),
             timeout_ms=timeout_ms,
+            viewport_tag=viewport_tag,
+            spam_checks=spam_checks,
+            on_event=on_event,
             cancel=cancel,
         )
-        _settle(page, timeout_ms=timeout_ms)
         return
 
     if step.kind == CAPTURE:
@@ -494,12 +629,7 @@ def _execute_step(
         return
 
     if step.kind == WAIT:
-        remaining_ms = int(round((step.seconds or 0) * 1000))
-        while remaining_ms > 0:
-            chunk = min(250, remaining_ms)
-            page.wait_for_timeout(chunk)
-            remaining_ms -= chunk
-            _check_cancel(cancel)
+        _sleep_cancellable(page, step.seconds or 0, cancel)
         return
 
     raise AssertionError(f"unreachable: unknown step kind {step.kind!r}")

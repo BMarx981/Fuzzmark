@@ -161,6 +161,39 @@ class TestErrorPanel:
         assert "&lt;script&gt;" in html
 
 
+class TestSpamCheckPanel:
+    def test_absent_when_run_has_no_spam_checks(self, tmp_path: Path) -> None:
+        result = _run_result(tmp_path / "shots", [("a", 0, (0, 0, 0))])
+        report = render_report(result, tmp_path / "report")
+        html = Path(report.index_path).read_text(encoding="utf-8")
+        assert "Spam protection" not in html
+        assert report.to_dict()["spam_checks"] == []
+
+    def test_spam_checks_render_without_counting_as_errors(
+        self, tmp_path: Path
+    ) -> None:
+        result = _run_result(tmp_path / "shots", [("a", 0, (0, 0, 0))])
+        result["spam_checks"] = [
+            {
+                "step_index": 4,
+                "selector": 'input[name="op"][value="Send message"]',
+                "source": "honeypot",
+                "wait_seconds": 11,
+                "outcome": "passed_on_retry",
+                "viewport": None,
+            }
+        ]
+        report = render_report(result, tmp_path / "report")
+        html = Path(report.index_path).read_text(encoding="utf-8")
+        assert "Spam protection" in html
+        assert "11s" in html
+        assert "passed on retry" in html
+        assert "&quot;Send message&quot;" in html
+        assert "No errors collected." in html
+        assert report.has_errors is False
+        assert report.to_dict()["spam_checks"][0]["wait_seconds"] == 11
+
+
 class TestIdempotency:
     def test_rerender_overwrites_in_place(self, tmp_path: Path) -> None:
         result = _run_result(tmp_path / "shots", [("a", 0, (0, 0, 0))])

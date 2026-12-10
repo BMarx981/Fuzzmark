@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import html
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 
@@ -142,9 +144,81 @@ _AJAX_FORM_HTML = b'''<!doctype html>
 '''
 
 
+_HONEYPOT_TOKENS: dict[str, float] = {}
+_HONEYPOT_LOCK = threading.Lock()
+
+
+def _honeypot_page(status: str, message: str, form: str) -> bytes:
+    colors = {"idle": "128, 128, 128", "rejected": "200, 0, 0", "sent": "0, 160, 0"}
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  body {{ margin: 0; font-family: sans-serif; }}
+  #status {{ position: absolute; left: 0; top: 0; width: 400px; height: 200px;
+            background: rgb({colors[status]}); color: white; }}
+  form {{ position: absolute; left: 0; top: 220px; }}
+</style></head><body>
+<div id="status">{html.escape(message)}</div>
+{form}
+</body></html>""".encode()
+
+
+def _honeypot_form(query: dict, token: str, name: str) -> str:
+    action = "/honeypot-submit?" + urlencode({k: v[0] for k, v in query.items()})
+    return (
+        f'<form method="post" action="{html.escape(action)}">'
+        f'<input type="hidden" name="token" value="{token}">'
+        f'<input id="name" name="name" value="{html.escape(name)}">'
+        '<button id="send" type="submit">Send message</button></form>'
+    )
+
+
 class _FixtureHandler(BaseHTTPRequestHandler):
+    """Serves the AJAX form and a Drupal Honeypot-style time-limited form.
+
+    The Honeypot form issues a token on GET and rejects a POST that arrives
+    sooner than `wait` seconds after it (or every POST when `always=1`). A
+    rejection restarts the token's clock and re-renders the form with the
+    submitted value and Honeypot's own error text, as Drupal does.
+    """
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path != "/honeypot-submit":
+            self._send(404, "text/plain", b"not found")
+            return
+        query = parse_qs(parsed.query)
+        wait = int(query.get("wait", ["0"])[0])
+        always = query.get("always", ["0"])[0] == "1"
+        length = int(self.headers.get("Content-Length") or 0)
+        body = parse_qs(self.rfile.read(length).decode())
+        token = body.get("token", [""])[0]
+        name = body.get("name", [""])[0]
+        now = time.time()
+        with _HONEYPOT_LOCK:
+            issued = _HONEYPOT_TOKENS.get(token)
+            rejected = always or issued is None or now < issued + wait
+            if rejected:
+                _HONEYPOT_TOKENS[token] = now
+        if rejected:
+            page = _honeypot_page(
+                "rejected",
+                "There was a problem with your form submission. "
+                f"Please wait {wait} seconds and try again.",
+                _honeypot_form(query, token, name),
+            )
+        else:
+            page = _honeypot_page("sent", f"Your message has been sent, {name}.", "")
+        self._send(200, "text/html; charset=utf-8", page)
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/honeypot-form.html":
+            token = secrets.token_hex(8)
+            with _HONEYPOT_LOCK:
+                _HONEYPOT_TOKENS[token] = time.time()
+            form = _honeypot_form(parse_qs(parsed.query), token, "")
+            self._send(200, "text/html; charset=utf-8", _honeypot_page("idle", "", form))
+            return
         if parsed.path == "/ajax-form.html":
             self._send(200, "text/html; charset=utf-8", _AJAX_FORM_HTML)
             return

@@ -29,6 +29,13 @@ SELECT_OPTION = "select_option"
 
 INTERACT_ACTIONS = (CLICK, CHECK, UNCHECK, SELECT_OPTION)
 
+HONEYPOT = "honeypot"
+
+SPAM_PASSED_ON_RETRY = "passed_on_retry"
+SPAM_REJECTED_AGAIN = "rejected_again"
+SPAM_OVER_CAP = "over_cap"
+SPAM_OUTCOMES = (SPAM_PASSED_ON_RETRY, SPAM_REJECTED_AGAIN, SPAM_OVER_CAP)
+
 
 @dataclass(frozen=True)
 class Viewport:
@@ -93,6 +100,23 @@ class Test:
 
 
 @dataclass(frozen=True)
+class SpamCheck:
+    """A spam-protection rejection met after a click, and what the runner did.
+
+    `wait_seconds` is the delay the site asked for. `outcome` is one of
+    `SPAM_OUTCOMES`: the single retry after that delay passed, the retry was
+    rejected again, or the delay exceeded the runner's cap so no retry ran.
+    """
+
+    step_index: int
+    selector: str
+    source: str
+    wait_seconds: int
+    outcome: str
+    viewport: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class CaptureArtifact:
     """A screenshot produced by a `capture` step."""
 
@@ -123,6 +147,7 @@ class RunResult:
     console_errors: list[ConsoleMessage] = field(default_factory=list)
     page_errors: list[str] = field(default_factory=list)
     failed_requests: list[FailedRequest] = field(default_factory=list)
+    spam_checks: list[SpamCheck] = field(default_factory=list)
 
     @property
     def has_errors(self) -> bool:
