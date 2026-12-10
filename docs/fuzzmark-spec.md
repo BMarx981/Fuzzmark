@@ -314,6 +314,7 @@ The MVP bar is **catch, not classify**. Correctly distinguishing size-shift from
 6. **Component coverage** — widen passive extraction beyond native `input/select/textarea`: ARIA-role widgets (`combobox`, `listbox`, `textbox`, `switch`, `checkbox`, `radio`, `spinbutton`), `contenteditable` editors, shadow-DOM piercing, and same-origin iframe recursion. Closes the gap for component-library and web-component sites (Radix, Headless UI, MUI, Stencil, Lit).
 7. **Interaction discovery** — active extraction pass that clicks reveal-triggers (elements toggling `aria-expanded`, dialog openers, "Add another" buttons, multi-step wizards) and re-extracts, plus first-class CTA/button modeling for click-driven flows. Bounded and idempotent so a scan stays deterministic.
 8. **Mobile** — simulator-driven capture and comparison for native apps.
+9. **Agent interface** — a Claude agent runs tests through the engine while the user chats with it, and the desktop app shows that work live. Steps: engine discovery file + bearer token + job listing; an MCP bridge (`fuzzmark mcp`) with read-only tools; run/report/view-capture tools; authoring tools (save test, scan, approve baseline behind a user prompt); a workflow skill; the app attaching to agent-started jobs. An in-app chat panel is deferred until these prove useful.
 
 ---
 

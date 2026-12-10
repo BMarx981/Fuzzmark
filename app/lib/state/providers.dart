@@ -6,7 +6,7 @@ import 'recents.dart';
 
 final apiProvider = Provider<FuzzmarkApi>((ref) {
   final engine = ref.watch(engineProvider);
-  final api = FuzzmarkApi(baseUri: engine.baseUri);
+  final api = FuzzmarkApi(baseUri: engine.baseUri, token: engine.token);
   ref.onDispose(api.close);
   return api;
 });

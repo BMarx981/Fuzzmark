@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
+
+const _tokenEnv = 'FUZZMARK_ENGINE_TOKEN';
 
 class EngineStartupException implements Exception {
   EngineStartupException(this.message);
@@ -22,6 +26,11 @@ class EngineProcess {
   Process? _proc;
   bool _ownsProcess = false;
   Uri? _baseUri;
+  String? _token;
+
+  /// Bearer token the engine requires on every route except `/api/health`.
+  /// Null only for an externally started engine whose token couldn't be found.
+  String? get token => _token;
 
   Uri get baseUri {
     final b = _baseUri;
@@ -42,6 +51,7 @@ class EngineProcess {
         );
       }
       _baseUri = uri;
+      _token = _externalToken(uri);
       _ownsProcess = false;
       return;
     }
@@ -56,14 +66,17 @@ class EngineProcess {
 
     final port = await _pickFreePort();
     final uri = Uri.parse('http://$host:$port');
+    final token = _generateToken();
 
     _proc = await Process.start(
       bin,
       ['serve', '--host', host, '--port', '$port'],
+      environment: {_tokenEnv: token},
       mode: ProcessStartMode.normal,
     );
     _ownsProcess = true;
     _baseUri = uri;
+    _token = token;
     _proc!.stdout.listen(stdout.add);
     _proc!.stderr.listen(stderr.add);
 
@@ -93,6 +106,41 @@ class EngineProcess {
     _proc = null;
     _ownsProcess = false;
     _baseUri = null;
+    _token = null;
+  }
+
+  String _generateToken() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(32, (_) => rng.nextInt(256));
+    return base64Url.encode(bytes).replaceAll('=', '');
+  }
+
+  /// Token for an engine started outside the app: `FUZZMARK_ENGINE_TOKEN` if
+  /// set, else the discovery file the engine wrote, if it advertises [uri].
+  String? _externalToken(Uri uri) {
+    final fromEnv = Platform.environment[_tokenEnv];
+    if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+    try {
+      final raw = jsonDecode(File(_discoveryPath()).readAsStringSync());
+      if (raw is Map<String, dynamic> &&
+          raw['port'] == uri.port &&
+          raw['token'] is String) {
+        return raw['token'] as String;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  String _discoveryPath() {
+    final override = Platform.environment['FUZZMARK_DISCOVERY_FILE'];
+    if (override != null && override.isNotEmpty) return override;
+    final home = Platform.environment['HOME'] ?? '';
+    if (Platform.isMacOS) {
+      return '$home/Library/Application Support/fuzzmark/engine.json';
+    }
+    final state = Platform.environment['XDG_STATE_HOME'];
+    final base = (state != null && state.isNotEmpty) ? state : '$home/.local/state';
+    return '$base/fuzzmark/engine.json';
   }
 
   Future<int> _pickFreePort() async {

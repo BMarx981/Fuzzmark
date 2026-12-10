@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from ..baselines import ApprovalResult, apply_approval, plan_approval
 from ..compare import DEFAULT_THRESHOLD, MaskRegion
-from ..driver import RunResult, load_test, parse_test, run_flow as _real_run_flow
+from ..driver import CAPTURE, RunResult, load_test, parse_test, run_flow as _real_run_flow
 from ..extractor import (
     CTA,
     Field,
@@ -25,7 +25,7 @@ from ..extractor import (
     extract_ctas as _real_extract_ctas,
     extract_fields as _real_extract_fields,
 )
-from ..jobs import Job, JobCancelled, create_job, get_job, spawn
+from ..jobs import ORIGINS, TERMINAL_STATES, Job, JobCancelled, create_job, get_job, list_jobs, spawn
 from ..project import (
     Project,
     ProjectError,
@@ -135,7 +135,7 @@ def _jobs_scan_start(payload: dict) -> dict:
     headed = bool(payload.get("headed", False))
     session = project.session_resolved
     session_arg = str(session) if session is not None else None
-    job = create_job("scan")
+    job = _create_job("scan", payload, path, label=project.base_url)
     spawn(
         job,
         _scan_worker,
@@ -250,7 +250,7 @@ def _jobs_extract_start(payload: dict) -> dict:
     url = _require_str(payload, "url")
     project = _load_project(path)
     session = project.session_resolved
-    job = create_job("extract")
+    job = _create_job("extract", payload, path, label=url)
     spawn(
         job,
         _extract_worker,
@@ -283,7 +283,7 @@ def _jobs_ctas_start(payload: dict) -> dict:
     url = _require_str(payload, "url")
     project = _load_project(path)
     session = project.session_resolved
-    job = create_job("ctas")
+    job = _create_job("ctas", payload, path, label=url)
     spawn(
         job,
         _ctas_worker,
@@ -328,7 +328,7 @@ def _jobs_suggest_start(payload: dict) -> dict:
             raise RouteError(400, f"custom tables load failed: {exc}") from exc
     else:
         tables = None
-    job = create_job("suggest")
+    job = _create_job("suggest", payload, path, label=None)
     spawn(job, _suggest_worker, fields=fields, tables=tables)
     return _job_handle(job)
 
@@ -434,7 +434,7 @@ def _jobs_run_start(payload: dict) -> dict:
         except (TypeError, ValueError) as exc:
             raise RouteError(400, f"'slow_mo_ms' must be an integer: {exc}") from exc
 
-    job = create_job("run")
+    job = _create_job("run", payload, path, label=test.name)
     spawn(
         job,
         _run_worker,
@@ -753,6 +753,39 @@ def _load_project(path: str) -> Project:
         raise RouteError(400, str(exc)) from exc
 
 
+def _projects_tests_list(payload: dict) -> dict:
+    """List the project's tests with enough detail to pick one to run.
+
+    Each entry's `path` is the project-relative value `/api/jobs/run` takes as
+    `test`. A test that fails to load is still listed, with `error` set.
+    """
+    path = _require_str(payload, "path")
+    project = _load_project(path)
+    tests = []
+    for rel, resolved in zip(project.tests, project.tests_resolved):
+        entry: dict = {
+            "path": rel,
+            "abs_path": str(resolved),
+            "name": None,
+            "steps": None,
+            "captures": [],
+            "error": None,
+        }
+        if not resolved.exists():
+            entry["error"] = f"test file not found: {resolved}"
+        else:
+            try:
+                test = load_test(resolved)
+            except (ValueError, OSError) as exc:
+                entry["error"] = f"invalid test: {exc}"
+            else:
+                entry["name"] = test.name
+                entry["steps"] = len(test.flow)
+                entry["captures"] = [s.name for s in test.flow if s.kind == CAPTURE]
+        tests.append(entry)
+    return {"path": str(Path(path).resolve()), "tests": tests}
+
+
 def _project_payload(path: str, project: Project) -> dict:
     out = project.to_dict()
     out["path"] = str(Path(path).resolve())
@@ -774,6 +807,43 @@ def _path_or_none(p: Path | None) -> str | None:
 def _job_handle(job: Job) -> dict:
     """Compact response a job-start route returns to the caller."""
     return {"job_id": job.id, "kind": job.kind}
+
+
+def _create_job(kind: str, payload: dict, project_path: str, *, label: Optional[str]) -> Job:
+    """Register a job tagged with its origin, project, and a display label."""
+    origin = payload.get("origin", "app")
+    if origin not in ORIGINS:
+        raise RouteError(400, f"'origin' must be one of {sorted(ORIGINS)}")
+    return create_job(
+        kind,
+        origin=origin,
+        project=str(Path(project_path).resolve()),
+        label=label,
+    )
+
+
+def _jobs_list(payload: dict) -> dict:
+    """List jobs newest first, without result payloads.
+
+    Optional filters (query string on GET): `project` (project-file path),
+    `origin` (`app` | `agent`), `active` (`true` for unfinished jobs only).
+    """
+    project = payload.get("project")
+    project_abs = str(Path(project).resolve()) if isinstance(project, str) and project else None
+    origin = payload.get("origin")
+    if origin is not None and origin not in ORIGINS:
+        raise RouteError(400, f"'origin' must be one of {sorted(ORIGINS)}")
+    active = str(payload.get("active", "")).lower() in ("1", "true", "yes")
+    jobs = []
+    for job in list_jobs():
+        if project_abs is not None and job.project != project_abs:
+            continue
+        if origin is not None and job.origin != origin:
+            continue
+        if active and job.state in TERMINAL_STATES:
+            continue
+        jobs.append(job.snapshot(include_result=False))
+    return {"jobs": jobs}
 
 
 def _jobs_get(job_id: str, _payload: dict) -> dict:
@@ -804,8 +874,10 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/scan/save"): _projects_scan_save,
     ("POST", "/api/projects/pages"): _projects_pages,
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
+    ("POST", "/api/projects/tests/list"): _projects_tests_list,
     ("POST", "/api/projects/tests/report"): _projects_tests_report,
     ("POST", "/api/projects/baselines/approve"): _projects_baselines_approve,
+    ("GET", "/api/jobs"): _jobs_list,
     ("POST", "/api/jobs/run"): _jobs_run_start,
     ("POST", "/api/jobs/scan"): _jobs_scan_start,
     ("POST", "/api/jobs/extract"): _jobs_extract_start,

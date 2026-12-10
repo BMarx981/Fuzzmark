@@ -750,12 +750,19 @@ class ScanUnknownEvent extends ScanEvent {
 }
 
 class FuzzmarkApi {
-  FuzzmarkApi({Uri? baseUri, http.Client? client})
+  FuzzmarkApi({Uri? baseUri, this.token, http.Client? client})
       : baseUri = baseUri ?? Uri.parse('http://127.0.0.1:8765'),
         _client = client ?? http.Client();
 
   final Uri baseUri;
+
+  /// Bearer token sent on every request; the engine rejects routes other
+  /// than `/api/health` without it.
+  final String? token;
   final http.Client _client;
+
+  Map<String, String> get _authHeaders =>
+      token == null ? const {} : {'Authorization': 'Bearer $token'};
 
   void close() => _client.close();
 
@@ -1001,7 +1008,8 @@ class FuzzmarkApi {
   Stream<Map<String, dynamic>> _streamJobEvents(String jobId) async* {
     final uri = baseUri.replace(path: '/api/jobs/$jobId/events');
     final request = http.Request('GET', uri)
-      ..headers['Accept'] = 'text/event-stream';
+      ..headers['Accept'] = 'text/event-stream'
+      ..headers.addAll(_authHeaders);
     final response = await _client.send(request);
     if (response.statusCode >= 400) {
       final body = await response.stream.bytesToString();
@@ -1180,14 +1188,14 @@ class FuzzmarkApi {
   }
 
   Future<Map<String, dynamic>> _get(String path) async {
-    final res = await _client.get(baseUri.replace(path: path));
+    final res = await _client.get(baseUri.replace(path: path), headers: _authHeaders);
     return _decode(res);
   }
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
     final res = await _client.post(
       baseUri.replace(path: path),
-      headers: const {'Content-Type': 'application/json'},
+      headers: {'Content-Type': 'application/json', ..._authHeaders},
       body: jsonEncode(body),
     );
     return _decode(res);

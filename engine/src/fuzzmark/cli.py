@@ -281,7 +281,12 @@ def _cmd_serve(args: argparse.Namespace) -> None:
     _configure_serve_logging(log_path)
     logging.getLogger(__name__).info("fuzzmark serve logging to %s", log_path)
     print(f"fuzzmark serve logging to {log_path}", file=sys.stderr, flush=True)
-    serve_forever(host=args.host, port=args.port)
+    serve_forever(
+        host=args.host,
+        port=args.port,
+        discovery_path=Path(args.discovery_file) if args.discovery_file else None,
+        advertise=not args.no_discovery,
+    )
 
 
 def _cmd_session(args: argparse.Namespace) -> None:
@@ -946,6 +951,18 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Engine log file path (default ~/Library/Logs/fuzzmark/engine.log on macOS, "
         "~/.local/state/fuzzmark/engine.log otherwise)",
+    )
+    serve_p.add_argument(
+        "--discovery-file",
+        default=None,
+        help="Where to advertise the engine URL and token for other local clients "
+        "(default $FUZZMARK_DISCOVERY_FILE, else ~/Library/Application Support/fuzzmark/engine.json "
+        "on macOS, ~/.local/state/fuzzmark/engine.json otherwise)",
+    )
+    serve_p.add_argument(
+        "--no-discovery",
+        action="store_true",
+        help="Do not write a discovery file; only clients given the token can connect",
     )
     serve_p.set_defaults(func=_cmd_serve)
 

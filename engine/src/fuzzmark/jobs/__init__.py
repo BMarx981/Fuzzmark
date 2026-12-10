@@ -35,6 +35,10 @@ STATE_CANCELLED = "cancelled"
 
 TERMINAL_STATES = frozenset({STATE_FINISHED, STATE_ERROR, STATE_CANCELLED})
 
+ORIGIN_APP = "app"
+ORIGIN_AGENT = "agent"
+ORIGINS = frozenset({ORIGIN_APP, ORIGIN_AGENT})
+
 
 class JobCancelled(Exception):
     """Raised inside a worker when `check_cancel` sees the cancel flag set."""
@@ -47,7 +51,11 @@ class Job:
     state: str = STATE_PENDING
     events: list[dict] = field(default_factory=list)
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    origin: str = ORIGIN_APP
+    project: Optional[str] = None
+    label: Optional[str] = None
     started_at: float = field(default_factory=time.time)
+    finished_at: Optional[float] = None
     result: Optional[dict] = None
     error: Optional[str] = None
     _cond: threading.Condition = field(default_factory=threading.Condition)
@@ -58,6 +66,7 @@ class Job:
             self.events.append(event)
             if final_state is not None:
                 self.state = final_state
+                self.finished_at = time.time()
             self._cond.notify_all()
 
     def stream(self, *, keepalive_interval: float = 30.0) -> Iterator[Optional[dict]]:
@@ -85,15 +94,23 @@ class Job:
                     idx += 1
             yield evt
 
-    def snapshot(self) -> dict:
-        """Return a JSON-safe view of the job's terminal state."""
+    def snapshot(self, *, include_result: bool = True) -> dict:
+        """Return a JSON-safe view of the job's current state.
+
+        `include_result=False` drops the result payload, which can be large
+        (a full site map or run result); job listings use that form.
+        """
         out: dict[str, Any] = {
             "job_id": self.id,
             "kind": self.kind,
             "state": self.state,
+            "origin": self.origin,
+            "project": self.project,
+            "label": self.label,
             "started_at": self.started_at,
+            "finished_at": self.finished_at,
         }
-        if self.result is not None:
+        if include_result and self.result is not None:
             out["result"] = self.result
         if self.error is not None:
             out["error"] = self.error
@@ -104,9 +121,22 @@ _jobs: dict[str, Job] = {}
 _lock = threading.Lock()
 
 
-def create_job(kind: str) -> Job:
-    """Allocate a new `Job` and register it under a fresh uuid4."""
-    job = Job(id=uuid.uuid4().hex, kind=kind)
+def create_job(
+    kind: str,
+    *,
+    origin: str = ORIGIN_APP,
+    project: Optional[str] = None,
+    label: Optional[str] = None,
+) -> Job:
+    """Allocate a new `Job` and register it under a fresh uuid4.
+
+    `origin` records which client started the job (`app` or `agent`) so a
+    client can show work another client started. `project` is the absolute
+    project-file path and `label` a short human description (test name, URL).
+    """
+    if origin not in ORIGINS:
+        raise ValueError(f"unknown job origin {origin!r}; expected one of {sorted(ORIGINS)}")
+    job = Job(id=uuid.uuid4().hex, kind=kind, origin=origin, project=project, label=label)
     with _lock:
         _jobs[job.id] = job
     return job
@@ -116,6 +146,14 @@ def get_job(job_id: str) -> Optional[Job]:
     """Return the registered job, or `None` if no such id."""
     with _lock:
         return _jobs.get(job_id)
+
+
+def list_jobs() -> list[Job]:
+    """Return every registered job, newest first."""
+    with _lock:
+        jobs = list(_jobs.values())
+    jobs.sort(key=lambda j: j.started_at, reverse=True)
+    return jobs
 
 
 def check_cancel(job: Job) -> None:
