@@ -73,13 +73,21 @@ def _resolve_expect(s: Suggestion, field: Field) -> Suggestion:
     return s.with_expect(expect)
 
 
+_STRIPS_WHITESPACE = ("email", "url")
+
+
 def _empty_required(field: Field) -> list[Suggestion]:
+    """Blank and whitespace-only rows for a required field.
+
+    Browsers strip the whitespace from an email or URL field's value, so a
+    whitespace-only row there would send a blank, the same as the blank row.
+    """
     if not field.validation.required:
         return []
-    return [
-        Suggestion(EMPTY, "", "blank"),
-        Suggestion(EMPTY, "   ", "whitespace only"),
-    ]
+    out = [Suggestion(EMPTY, "", "blank")]
+    if field.type not in _STRIPS_WHITESPACE:
+        out.append(Suggestion(EMPTY, "   ", "whitespace only"))
+    return out
 
 
 def _length_boundaries(field: Field) -> list[Suggestion]:

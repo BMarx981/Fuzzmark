@@ -31,6 +31,7 @@ from fuzzmark.driver.outcomes import (
     REASON_NO_SIGNAL,
     REASON_OTHER_FIELD,
     REASON_SPAM,
+    REASON_VALUE_CHANGED,
     REASON_VALUE_TRUNCATED,
     SNAPSHOT_JS,
     snapshot_arg,
@@ -223,6 +224,16 @@ class TestOtherPages:
         ))
         assert o.browser_value == "abcde"
         assert (o.outcome, o.verdict, o.reason) == (ACCEPTED, VERDICT_UNDETERMINED, REASON_VALUE_TRUNCATED)
+
+    def test_whitespace_emptied_by_an_email_field_is_held_back(
+        self, tmp_path: Path, fixture_http_url: str
+    ) -> None:
+        o = _only(_run(
+            tmp_path, f"{fixture_http_url}/outcome/native",
+            _fill("#email", "   ", REJECTED), {"kind": "submit", "selector": "#go"},
+        ))
+        assert o.browser_value == ""
+        assert (o.verdict, o.reason) == (VERDICT_UNDETERMINED, REASON_VALUE_CHANGED)
 
     def test_an_unknown_page_is_undetermined(self, tmp_path: Path, fixture_http_url: str) -> None:
         o = _only(_run(

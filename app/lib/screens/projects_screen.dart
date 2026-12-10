@@ -171,27 +171,30 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                               Divider(height: 1, color: c.border),
                           itemBuilder: (_, i) {
                             final path = paths[i];
-                            return ListTile(
-                              leading: Icon(Icons.description_outlined,
-                                  color: c.textSecondary),
-                              title: Text(
-                                _basename(path),
-                                style: FuzzText.body
-                                    .copyWith(color: c.textPrimary),
+                            return Material(
+                              type: MaterialType.transparency,
+                              child: ListTile(
+                                leading: Icon(Icons.description_outlined,
+                                    color: c.textSecondary),
+                                title: Text(
+                                  _basename(path),
+                                  style: FuzzText.body
+                                      .copyWith(color: c.textPrimary),
+                                ),
+                                subtitle: Text(
+                                  path,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: FuzzText.mono
+                                      .copyWith(color: c.textMuted),
+                                ),
+                                trailing: IconButton(
+                                  icon: Icon(Icons.close, color: c.textMuted),
+                                  tooltip: 'Forget',
+                                  onPressed: _busy ? null : () => _forget(path),
+                                ),
+                                onTap: _busy ? null : () => _load(path),
                               ),
-                              subtitle: Text(
-                                path,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: FuzzText.mono
-                                    .copyWith(color: c.textMuted),
-                              ),
-                              trailing: IconButton(
-                                icon: Icon(Icons.close, color: c.textMuted),
-                                tooltip: 'Forget',
-                                onPressed: _busy ? null : () => _forget(path),
-                              ),
-                              onTap: _busy ? null : () => _load(path),
                             );
                           },
                         ),

@@ -35,6 +35,7 @@ def _flow(url: str, *steps: dict) -> dict:
 
 
 SUBMIT = {"kind": "submit", "selector": "button[type=submit]"}
+CLICK = {"kind": "interact", "selector": "button.send", "action": "click"}
 
 
 def _fill(value: str) -> dict:
@@ -82,6 +83,35 @@ class TestPreflight:
 
     def test_ordinary_fill_and_capture_pass_on_production(self) -> None:
         Guard().preflight(parse_test(_flow("https://client-site.com/", _fill("Ada Lovelace"))))
+
+    def test_click_after_an_expect_fill_is_refused_as_a_submit(self) -> None:
+        exc = _refusal(
+            Guard(),
+            _flow("https://client-site.com/contact", {**_fill("x@example.com"), "expect": "accepted"}, CLICK),
+        )
+        assert exc.action == "submit"
+        assert exc.step_index == 2
+        assert "clicks a submit button" in str(exc)
+
+    def test_click_after_an_expect_fill_passes_with_allow_submit(self) -> None:
+        Guard(allow_submit=True).preflight(
+            parse_test(
+                _flow("https://client-site.com/", {**_fill("x@example.com"), "expect": "accepted"}, CLICK)
+            )
+        )
+
+    def test_plain_click_is_left_to_the_live_check(self) -> None:
+        Guard().preflight(parse_test(_flow("https://client-site.com/", _fill("Ada Lovelace"), CLICK)))
+
+    def test_a_visit_ends_the_wait_for_a_submit(self) -> None:
+        raw = _flow(
+            "https://staging.client-site.com/",
+            {**_fill("x@example.com"), "expect": "accepted"},
+            SUBMIT,
+            {"kind": "visit", "url": "https://client-site.com/"},
+            CLICK,
+        )
+        Guard().preflight(parse_test(raw))
 
     def test_allow_submit_does_not_allow_security(self) -> None:
         guard = Guard(allow_submit=True)

@@ -50,6 +50,7 @@ REASON_SEND_FAILED = "send-failed"
 REASON_NO_SUBMIT = "no-submit"
 REASON_SEVERAL = "several-expectations"
 REASON_VALUE_TRUNCATED = "value-truncated"
+REASON_VALUE_CHANGED = "value-changed"
 REASON_OTHER_FIELD = "other-field-rejected"
 REASON_UNREADABLE = "page-unreadable"
 
@@ -454,24 +455,43 @@ def _blocked_reason(before: dict, after: dict, spam: bool) -> Optional[str]:
     return None
 
 
+def value_change(wanted: str, held: Optional[str]) -> Optional[str]:
+    """Why the browser's copy of a filled value can't stand for it, or None.
+
+    `value-truncated` when the browser cut characters off the end (a
+    `maxlength`), `value-changed` when it emptied a non-empty value (an email
+    or URL field strips a whitespace-only value). A rewrite that keeps the
+    value's meaning, such as a punycode domain or trimmed spaces around text,
+    is still judged.
+    """
+    if held is None or held == wanted:
+        return None
+    if wanted and not held:
+        return REASON_VALUE_CHANGED
+    if wanted.startswith(held) and wanted[len(held):].strip():
+        return REASON_VALUE_TRUNCATED
+    return None
+
+
 def compare(
     expected: str,
     judgement: Judgement,
     *,
-    truncated: bool = False,
+    held_back: Optional[str] = None,
     other_field: Optional[str] = None,
 ) -> tuple[str, Optional[str]]:
     """The verdict for an outcome against its expectation, and why when undetermined.
 
-    The comparison is held back when the browser truncated the value, or when
-    an unattributed rejection came with another field's invalid signal.
+    The comparison is held back when the browser changed the value (the
+    reason from `value_change`), or when an unattributed rejection came with
+    another field's invalid signal.
     """
     if judgement.outcome == OUTCOME_ERROR:
         return VERDICT_ERROR, None
     if judgement.outcome == OUTCOME_UNDETERMINED:
         return VERDICT_UNDETERMINED, judgement.reason
-    if truncated:
-        return VERDICT_UNDETERMINED, REASON_VALUE_TRUNCATED
+    if held_back:
+        return VERDICT_UNDETERMINED, held_back
     if judgement.outcome == REJECTED and not judgement.attributed and other_field:
         return VERDICT_UNDETERMINED, REASON_OTHER_FIELD
     if judgement.outcome == expected:

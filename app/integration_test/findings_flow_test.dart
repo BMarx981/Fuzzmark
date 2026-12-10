@@ -1,0 +1,250 @@
+// Drives the real app against a real engine and a local Drupal contact form:
+// project settings, an expected outcome set from a suggestion chip, a run,
+// and the report. Run from app/ with the Drupal DDEV site up:
+//
+//   flutter test integration_test/findings_flow_test.dart -d macos \
+//     --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark
+//
+// FUZZMARK_SITE overrides the contact page URL, and FUZZMARK_SHOTS names a
+// folder for screenshots of each screen.
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/main.dart';
+import 'package:fuzzmark_app/state/providers.dart';
+import 'package:fuzzmark_app/state/recents.dart';
+
+const _bin = String.fromEnvironment('FUZZMARK_BIN');
+const _site = String.fromEnvironment(
+  'FUZZMARK_SITE',
+  defaultValue: 'http://fuzzmark-drupal.ddev.site/contact',
+);
+const _shots = String.fromEnvironment('FUZZMARK_SHOTS');
+const _successText = 'Your message has been sent.';
+
+final _root = GlobalKey();
+
+Future<void> _shot(WidgetTester tester, String name) async {
+  if (_shots.isEmpty) return;
+  await tester.runAsync(() async {
+    final boundary = _root.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: 1);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await Directory(_shots).create(recursive: true);
+    await File('$_shots/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
+  });
+}
+
+/// Pumps real time until [finder] matches (or, with [gone], stops matching),
+/// so engine jobs and route transitions can finish.
+Future<void> _waitFor(WidgetTester tester, Finder finder,
+    {int seconds = 60, bool gone = false}) async {
+  final end = DateTime.now().add(Duration(seconds: seconds));
+  while (finder.evaluate().isEmpty != gone) {
+    if (DateTime.now().isAfter(end)) {
+      fail('timed out after ${seconds}s waiting for $finder${gone ? ' to go' : ''}');
+    }
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+  }
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// Pumps frames for a moment. A live app never settles while a cursor blinks,
+/// so `pumpAndSettle` is not used.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}
+
+/// The card around a field's selector text in the test builder.
+Finder _card(String selector) =>
+    find.ancestor(of: find.text(selector), matching: find.byType(Column)).first;
+
+Finder _input(String selector) =>
+    find.descendant(of: _card(selector), matching: find.byType(TextField)).first;
+
+Future<(Process, FuzzmarkApi)> _startEngine() async {
+  final token = 'it-${DateTime.now().microsecondsSinceEpoch}';
+  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = socket.port;
+  await socket.close();
+  final proc = await Process.start(
+    _bin,
+    ['serve', '--host', '127.0.0.1', '--port', '$port'],
+    environment: {'FUZZMARK_ENGINE_TOKEN': token},
+  );
+  proc.stdout.drain<void>();
+  proc.stderr.drain<void>();
+  final api = FuzzmarkApi(baseUri: Uri.parse('http://127.0.0.1:$port'), token: token);
+  for (var i = 0; i < 75; i++) {
+    try {
+      await api.health();
+      return (proc, api);
+    } catch (_) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+  proc.kill();
+  throw StateError('fuzzmark serve did not answer on port $port');
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('settings, a chip expectation, a run, and the report', (tester) async {
+    expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('fuzzmark-it-')))!;
+    final projectPath = '${dir.path}/project.json';
+    File(projectPath).writeAsStringSync(jsonEncode({
+      'name': 'findings-flow',
+      'base_url': _site,
+      'scan': 'scan.json',
+    }));
+    File('${dir.path}/scan.json').writeAsStringSync(jsonEncode({
+      'base_url': _site,
+      'pages': [
+        {
+          'url': _site,
+          'depth': 0,
+          'title': 'Contact',
+          'ctas': [
+            {'selector': '#edit-submit', 'kind': 'button', 'label': 'Send message'},
+          ],
+        },
+      ],
+    }));
+
+    final (proc, api) = (await tester.runAsync(_startEngine))!;
+    addTearDown(() {
+      api.close();
+      proc.kill();
+    });
+    SharedPreferences.setMockInitialValues({'recent_projects': [projectPath]});
+    final recents = (await tester.runAsync(RecentProjects.load))!;
+
+    await tester.pumpWidget(RepaintBoundary(
+      key: _root,
+      child: ProviderScope(
+        overrides: [
+          recentsProvider.overrideWithValue(recents),
+          apiProvider.overrideWithValue(api),
+          engineBootProvider.overrideWith((ref) async {}),
+        ],
+        child: const FuzzmarkApp(),
+      ),
+    ));
+    await tester.pump();
+
+    // Projects screen: open the project from recents.
+    await _waitFor(tester, find.text(projectPath));
+    await _tap(tester, find.text(projectPath));
+    await _waitFor(tester, find.text('Success signal'));
+    expect(find.textContaining('local · ${Uri.parse(_site).host} (from the host table)'), findsOneWidget);
+    expect(find.text('(none: CMS rules only)'), findsOneWidget);
+
+    // Project settings: set the success text.
+    await _tap(tester, find.text('Edit'));
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Success text (optional)'), _successText);
+    await _settle(tester);
+    await _shot(tester, '1-settings');
+    await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    await _waitFor(tester, find.text('text "$_successText"'));
+    final saved = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
+    expect(saved['success_text'], _successText);
+    expect(saved.containsKey('environment'), isFalse);
+    await _shot(tester, '2-project');
+
+    // Test builder: known-good values, one fuzzed field, its expectation flipped.
+    await _tap(tester, find.text('New test').first);
+    final page = find.widgetWithText(ListTile, 'Contact');
+    await _waitFor(tester, page);
+    await _tap(tester, page);
+    await _waitFor(tester, find.text('#edit-mail'));
+    await _waitFor(tester, find.text('missing @'));
+    for (final entry in {
+      '#edit-name': 'Ada Lovelace',
+      '#edit-subject-0-value': 'Hello',
+      '#edit-message-0-value': 'Just testing.',
+    }.entries) {
+      await tester.ensureVisible(_input(entry.key));
+      await tester.enterText(_input(entry.key), entry.value);
+      await tester.pump();
+    }
+    final chip = find.descendant(of: _card('#edit-mail'), matching: find.text('missing @'));
+    await _tap(tester, chip);
+    final dropdown = find.descendant(of: _card('#edit-mail'), matching: find.byType(DropdownButton<String?>));
+    expect(find.descendant(of: dropdown, matching: find.text('rejected')), findsOneWidget);
+    await _tap(tester, dropdown);
+    await _settle(tester);
+    await tester.tap(find.text('accepted').last);
+    await _settle(tester);
+    await _tap(tester, find.text('Send message'));
+    await _tap(tester, find.text('Add check'));
+    await tester.enterText(find.widgetWithText(TextField, 'Text that should be visible'), _successText);
+    await tester.pump();
+    await _shot(tester, '3-builder');
+
+    await _tap(tester, find.text('Save test'));
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Test name'), 'findings-flow');
+    await tester.enterText(find.widgetWithText(TextField, 'Wait after filling, in seconds (optional)'), '6');
+    await _tap(tester, find.text('Bypass browser validation'));
+    await _settle(tester);
+    await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    await _waitFor(tester, find.byTooltip('Run test'));
+
+    final test = jsonDecode(File('${dir.path}/tests/findings-flow.json').readAsStringSync())
+        as Map<String, dynamic>;
+    expect(test['novalidate'], isTrue);
+    final flow = (test['flow'] as List).cast<Map<String, dynamic>>();
+    expect(flow.firstWhere((s) => s['selector'] == '#edit-mail'),
+        {'kind': 'fill', 'selector': '#edit-mail', 'value': 'not-an-email', 'expect': 'accepted'});
+
+    // Run: the server rejects the address the test says it should accept.
+    await _tap(tester, find.byTooltip('Run test'));
+    await _waitFor(tester, find.widgetWithText(FilledButton, 'Run test'));
+    await _tap(tester, find.widgetWithText(FilledButton, 'Run test'));
+    await _waitFor(tester, find.text('View report'), seconds: 120);
+    expect(find.text('1 finding'), findsOneWidget);
+    expect(find.text('rejected valid input'), findsOneWidget);
+    expect(find.text('browser validation bypassed'), findsOneWidget);
+    await _shot(tester, '4-run');
+
+    // Report: the same finding, the failed check, and the environment.
+    await _tap(tester, find.text('View report'));
+    await _waitFor(tester, find.text('Re-run'), gone: true);
+    await _waitFor(tester, find.text('Expected outcomes'));
+    expect(find.text('1 finding'), findsOneWidget);
+    expect(find.text('rejected valid input'), findsOneWidget);
+    expect(find.textContaining(Uri.parse(_site).host), findsWidgets);
+    await _shot(tester, '5-report');
+
+    // Unmount while the engine is up: the report sends its closing review state.
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+  });
+}

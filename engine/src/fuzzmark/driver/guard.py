@@ -30,7 +30,7 @@ from ..project.environment import (
     same_host,
 )
 from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
-from .models import FILL, SUBMIT, VISIT, Test
+from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, Test
 
 
 ALLOW_SUBMIT_FLAG = "--allow-submit"
@@ -156,17 +156,29 @@ class Guard:
         )
 
     def preflight(self, test: Test) -> None:
-        """Check every step against the last `visit` URL before any browser starts."""
+        """Check every step against the last `visit` URL before any browser starts.
+
+        A click is checked as a submit when a fill with `expect` waits on it,
+        since that click is what submits the form. Other clicks are checked
+        live, once the page shows whether they hit a submit control.
+        """
         url: Optional[str] = None
+        expecting = False
         for idx, step in enumerate(test.flow):
             if step.kind == VISIT:
                 url = step.url
+                expecting = False
             elif url is None:
                 continue
             elif step.kind == FILL:
                 self.check_fill(url, step.value, step_index=idx, selector=step.selector)
+                expecting = expecting or step.expect is not None
             elif step.kind == SUBMIT:
                 self.check_submit(url, step_index=idx, selector=step.selector)
+                expecting = False
+            elif step.kind == INTERACT and step.action == CLICK and expecting:
+                self.check_submit(url, step_index=idx, selector=step.selector, clicked=True)
+                expecting = False
 
     def describe(self, test: Test) -> dict:
         """The environment of the flow's first page, and the allowances in force."""

@@ -91,6 +91,10 @@ the environment, and how to change it. The project's `environment` only covers
 its own `base_url` host, so a test that visits another host is judged by the
 table. The app and the MCP tools never set the allow flags.
 
+Most refusals come before the browser starts. A click counts as a submit there
+when a `fill` with `expect` comes before it; any other click is refused only
+once the page shows it hit a submit button.
+
 ## Lifecycle
 
 - `fuzzmark project init <path> --name N --base-url URL [--environment ENV] [--viewport NAME:WxH ...]`

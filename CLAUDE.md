@@ -36,6 +36,9 @@ playwright install chromium
   input and submit button are skipped.
 - Tests: run `pytest` from `engine/`.
 - Run the smoke test after any change to `extractor` or `cli`.
+- App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
+  `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.
+  Add `--dart-define=FUZZMARK_SHOTS=<dir>` for screenshots of each screen.
 
 ## Conventions
 

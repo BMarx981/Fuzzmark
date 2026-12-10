@@ -6,6 +6,8 @@ exercised independently of the extractor.
 
 from __future__ import annotations
 
+import pytest
+
 from fuzzmark.extractor import Field, Option, Validation
 from fuzzmark.suggestions import (
     BOUNDARY,
@@ -73,6 +75,11 @@ class TestEmptyRequired:
         empties = [x for x in s if x.category == EMPTY]
         assert any(x.value == "" for x in empties)
         assert any(x.value.strip() == "" and x.value != "" for x in empties)
+
+    @pytest.mark.parametrize("field_type", ["email", "url"])
+    def test_fields_that_strip_whitespace_get_only_blank(self, field_type):
+        s = suggest(_field(type=field_type, required=True))
+        assert [x.value for x in s if x.category == EMPTY] == [""]
 
     def test_non_required_field_skips_empty_category(self):
         s = suggest(_field(required=False))

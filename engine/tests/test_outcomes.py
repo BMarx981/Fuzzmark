@@ -33,11 +33,13 @@ from fuzzmark.driver.outcomes import (
     REASON_OTHER_FIELD,
     REASON_SEND_FAILED,
     REASON_SPAM,
+    REASON_VALUE_CHANGED,
     REASON_VALUE_TRUNCATED,
     Judgement,
     compare,
     judge,
     other_field_rejected,
+    value_change,
 )
 from fuzzmark.project import parse_project
 from fuzzmark.report import render_report
@@ -251,12 +253,36 @@ class TestCompare:
         undetermined = Judgement(OUTCOME_UNDETERMINED, reason=REASON_CAPTCHA)
         assert compare(ACCEPTED, undetermined) == (VERDICT_UNDETERMINED, REASON_CAPTCHA)
 
-    def test_a_truncated_value_is_held_back(self) -> None:
-        got = compare(REJECTED, Judgement(ACCEPTED, "url-changed"), truncated=True)
+    def test_a_changed_value_is_held_back_with_its_reason(self) -> None:
+        got = compare(REJECTED, Judgement(ACCEPTED, "url-changed"), held_back=REASON_VALUE_TRUNCATED)
         assert got == (VERDICT_UNDETERMINED, REASON_VALUE_TRUNCATED)
+        got = compare(REJECTED, Judgement(REJECTED, "aria-invalid", attributed=True), held_back=REASON_VALUE_CHANGED)
+        assert got == (VERDICT_UNDETERMINED, REASON_VALUE_CHANGED)
 
-    def test_truncation_does_not_hide_an_error(self) -> None:
-        assert compare(REJECTED, Judgement(OUTCOME_ERROR, "5xx"), truncated=True)[0] == VERDICT_ERROR
+    def test_a_changed_value_does_not_hide_an_error(self) -> None:
+        got = compare(REJECTED, Judgement(OUTCOME_ERROR, "5xx"), held_back=REASON_VALUE_TRUNCATED)
+        assert got[0] == VERDICT_ERROR
+
+
+class TestValueChange:
+    def test_kept_or_unreadable_values_are_judged(self) -> None:
+        assert value_change("abc", "abc") is None
+        assert value_change("abc", None) is None
+
+    def test_cut_to_maxlength_is_truncated(self) -> None:
+        assert value_change("a" * 401, "a" * 400) == REASON_VALUE_TRUNCATED
+        assert value_change("abc def", "abc") == REASON_VALUE_TRUNCATED
+
+    def test_whitespace_emptied_by_the_browser_is_changed(self) -> None:
+        assert value_change("   ", "") == REASON_VALUE_CHANGED
+
+    def test_any_emptied_value_is_changed(self) -> None:
+        assert value_change("2024-99-99", "") == REASON_VALUE_CHANGED
+
+    def test_meaning_preserving_rewrites_are_judged(self) -> None:
+        assert value_change("user@例え.テスト", "user@xn--r8jz45g.xn--zckzah") is None
+        assert value_change("  user@example.com  ", "user@example.com") is None
+        assert value_change("user@example.com  ", "user@example.com") is None
 
     def test_unattributed_rejection_with_another_field_invalid_is_held_back(self) -> None:
         form_level = Judgement(REJECTED, "drupal-messages-error")

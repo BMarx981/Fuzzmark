@@ -97,7 +97,12 @@ rejection. The signal tables are in
 
 Each result lands in the run's `outcomes` with a verdict: `pass`,
 `accepted-invalid`, `rejected-valid`, `error`, or `undetermined` (with a
-`reason`). `fuzzmark check` fails on the first three. To test the server's validation as well as the browser's, set `novalidate` on the test.
+`reason`). `fuzzmark check` fails on the first three. When the browser
+changed the value before the submit, the site never saw it, and the verdict
+is `undetermined`: `value-truncated` when `maxlength` cut it short,
+`value-changed` when the browser emptied it (an email or URL field strips a
+whitespace-only value). A rewrite that keeps the meaning, such as a punycode
+domain, is still judged. To test the server's validation as well as the browser's, set `novalidate` on the test.
 
 ### `interact`
 

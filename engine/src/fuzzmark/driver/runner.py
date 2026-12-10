@@ -32,6 +32,7 @@ from .outcomes import (
     judge,
     other_field_rejected,
     snapshot_arg,
+    value_change,
 )
 from .models import (
     ASSERTION_FAILED,
@@ -414,7 +415,7 @@ class _Pending:
     step_index: int
     step: FlowStep
     browser_value: Optional[str] = None
-    truncated: bool = False
+    held_back: Optional[str] = None
 
 
 class _ViewportState:
@@ -947,8 +948,9 @@ def _bypass_validation(page) -> None:
 def _pending_fill(locator, step: FlowStep, idx: int, *, timeout_ms: int) -> _Pending:
     """Record a fill with an expectation and the value the browser kept.
 
-    A browser cuts a value down to the field's `maxlength`; the site then
-    never sees the fuzzed value, so the comparison is held back.
+    A browser cuts a value down to the field's `maxlength` and empties a
+    whitespace-only email or URL; the site then never sees the fuzzed value,
+    so `value_change` holds the comparison back.
     """
     from playwright.sync_api import Error as PlaywrightError
 
@@ -959,8 +961,7 @@ def _pending_fill(locator, step: FlowStep, idx: int, *, timeout_ms: int) -> _Pen
         held = None
     if held is None or held == wanted:
         return _Pending(idx, step)
-    truncated = len(held) < len(wanted) and wanted.startswith(held)
-    return _Pending(idx, step, browser_value=held, truncated=truncated)
+    return _Pending(idx, step, browser_value=held, held_back=value_change(wanted, held))
 
 
 def _read_snapshot(page, selector: str, config: OutcomeConfig, *, before: bool, timeout_ms: int) -> Optional[dict]:
@@ -1045,7 +1046,7 @@ def _judge_pending(
         verdict = compare(
             p.step.expect or "",
             judgement,
-            truncated=p.truncated,
+            held_back=p.held_back,
             other_field=other_field_rejected(before, after),
         )
     screenshot = None
