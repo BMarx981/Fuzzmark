@@ -6,11 +6,13 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from .agent import EngineLocator, run_stdio_server
 from .baselines import apply_approval, plan_approval
 from .capture import capture_page
 from .check import check_test
@@ -287,6 +289,38 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         discovery_path=Path(args.discovery_file) if args.discovery_file else None,
         advertise=not args.no_discovery,
     )
+
+
+def _cmd_mcp(args: argparse.Namespace) -> None:
+    log_path = Path(args.log_file) if args.log_file else _default_log_path().with_name("agent.log")
+    _configure_mcp_logging(log_path)
+    locator = EngineLocator(
+        discovery_path=Path(args.discovery_file) if args.discovery_file else None,
+        allow_spawn=not args.no_spawn,
+        log_file=log_path.with_name("engine-agent.log"),
+    )
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    run_stdio_server(locator)
+
+
+def _exit_on_sigterm(signum: int, frame: object) -> None:
+    raise SystemExit(0)
+
+
+def _configure_mcp_logging(log_path: Path) -> None:
+    """Bridge logs go to a file and stderr only; stdout carries the MCP stream."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    handler = RotatingFileHandler(log_path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+    )
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.addHandler(logging.StreamHandler(sys.stderr))
 
 
 def _cmd_session(args: argparse.Namespace) -> None:
@@ -965,6 +999,28 @@ def main(argv: list[str] | None = None) -> None:
         help="Do not write a discovery file; only clients given the token can connect",
     )
     serve_p.set_defaults(func=_cmd_serve)
+
+    mcp_p = sub.add_parser(
+        "mcp",
+        help="Run an MCP server on stdio so an agent such as Claude Code can drive the engine "
+        "(started by the MCP client, not run by hand)",
+    )
+    mcp_p.add_argument(
+        "--discovery-file",
+        default=None,
+        help="Discovery file to find the app's engine in (default: same as `serve`)",
+    )
+    mcp_p.add_argument(
+        "--no-spawn",
+        action="store_true",
+        help="Fail tool calls when no engine is advertised instead of starting a private one",
+    )
+    mcp_p.add_argument(
+        "--log-file",
+        default=None,
+        help="Bridge log file (default agent.log next to the engine log)",
+    )
+    mcp_p.set_defaults(func=_cmd_mcp)
 
     compare = sub.add_parser(
         "compare",
