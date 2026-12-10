@@ -36,7 +36,17 @@
       "Bash(git branch:*)",
       "Bash(git add:*)",
       "Bash(git restore --staged:*)",
-      "Bash(git stash list:*)"
+      "Bash(git stash list:*)",
+      "mcp__fuzzmark__engine_status",
+      "mcp__fuzzmark__open_project",
+      "mcp__fuzzmark__list_tests",
+      "mcp__fuzzmark__list_pages",
+      "mcp__fuzzmark__extract_fields",
+      "mcp__fuzzmark__extract_ctas",
+      "mcp__fuzzmark__suggest_values",
+      "mcp__fuzzmark__wait_job",
+      "mcp__fuzzmark__view_capture",
+      "mcp__fuzzmark__list_jobs"
     ],
     "ask": [
       "Bash(rm:*)",
@@ -44,7 +54,8 @@
       "Bash(git checkout:*)",
       "Bash(git merge:*)",
       "Bash(git rebase:*)",
-      "Bash(git push:*)"
+      "Bash(git push:*)",
+      "mcp__fuzzmark__approve_baseline"
     ],
     "deny": [
       "Bash(rm -rf:*)",

@@ -42,24 +42,25 @@ playwright install chromium
 - Package name is `fuzzmark`; use relative imports within the package.
 - Scripts and the CLI are non-interactive: they take arguments and flags and
   never call `input()` or otherwise block on stdin. An interactive prompt would
-  hang an automated session. Keep it that way.
+  hang an automated session. Keep it that way. The one exception is
+  `fuzzmark mcp`, which reads stdin because stdin is its MCP channel.
 - No suggestion or TODO comments in code.
 - The module folders `scanner`, `suggestions`, `driver`, `capture`, `compare`,
   `baselines`, and `report` are documented placeholders. Implement them in the
   spec's build order; do not jump ahead of the current phase.
 - Keep logic modules importable without a browser. Only `extractor`, `driver`,
   and `capture` should depend on the browser; `suggestions`, `compare`,
-  `baselines`, `report`, and `project` should not.
+  `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: MVP
+## Scope guardrails — current phase: 9 (agent interface)
 
-- In scope: single page. Order: extractor (done) → suggestions → capture →
-  diff → report.
-- Out of scope until later phases: crawling, auth/sessions, viewport matrix,
-  dynamic-content masks, mobile/simulator, and the Flutter UI.
-- Diff definition of done: zero false positives across 20 identical captures of
-  an unchanged page, and 100% catch on the breakage fixtures. Catch, not
-  classify — verdict labeling is a later phase.
+- In scope: Claude Code driving the engine through the `fuzzmark mcp` bridge
+  (`agent/`), the `fuzzmark-qa` skill, and the app showing agent-started jobs.
+  The steps are in the spec's §11, item 9; one step per commit.
+- Out of scope until those prove useful: an in-app chat panel.
+- Diff definition of done still holds: zero false positives across 20
+  identical captures of an unchanged page, and 100% catch on the breakage
+  fixtures.
 
 ## Permissions
 
@@ -67,5 +68,7 @@ Non-destructive commands (inspection, Python and tests, the `fuzzmark` CLI,
 read-only and staging git, in-repo file reads and edits) auto-run via
 `.claude/settings.json`. History-writing git (commit, push, checkout, rebase)
 and `rm` prompt first. Destructive or external-effect commands (`rm -rf`,
-`git reset --hard`, `git clean`, `sudo`, network fetch) are denied. Personal
-overrides belong in `.claude/settings.local.json`, which is gitignored.
+`git reset --hard`, `git clean`, `sudo`, network fetch) are denied. The
+read-only `fuzzmark` MCP tools are allowed by exact name; the write tools
+prompt, and `approve_baseline` is in `ask` so no allow rule can silence it.
+Personal overrides belong in `.claude/settings.local.json`, which is gitignored.

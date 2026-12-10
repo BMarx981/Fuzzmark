@@ -1,0 +1,65 @@
+---
+name: fuzzmark-qa
+description: Load first for any Fuzzmark task, before calling a tool. Use when the user asks to run, write, fuzz, or check a Fuzzmark test, scan a site for pages and form fields, review visual changes against baselines, or approve baselines. Covers the mcp__fuzzmark__* tool order, how to read verdicts, and the safety rules.
+---
+
+# Fuzzmark QA workflow
+
+The `fuzzmark` MCP tools (`mcp__fuzzmark__<name>`) drive the Fuzzmark engine.
+Call them as tools, not as shell commands, and don't fall back to the
+`fuzzmark` CLI. Their descriptions cover parameters; this is the order to use
+them in and the rules that go with them.
+
+## Order
+
+1. `open_project` on the project.json (or its folder). Every later call uses it.
+2. Find the test:
+   - Existing test: `list_tests`.
+   - New test: `scan_site` (if the project has no scan) → `list_pages` →
+     `extract_fields` / `extract_ctas` on the page → `suggest_values` →
+     `save_test`. Fix and resave if the engine rejects it.
+3. `run_test`. If it comes back still running, call `wait_job` with its
+   `job_id` until it finishes.
+4. Read the report. For every capture in `needs_review`, call `view_capture`
+   (the `diff` kind shows what moved, `baseline` shows the approved image)
+   before describing the change. Don't describe a change you haven't looked at.
+
+`engine_status` shows `source=shared` when the desktop app is open: jobs you
+start appear there and the user can watch them live. Say so when it applies.
+
+## Verdicts
+
+- `pass`: matches the baseline.
+- `size-shift`: the whole page shifted or scaled slightly (font metrics, a
+  pixel of padding) but lines up once aligned. Usually benign; still look.
+- `content-change`: layout intact, pixels inside blocks changed (text, color).
+- `layout-break`: blocks moved, appeared, or disappeared. Usually the most
+  serious.
+- `no-baseline`: nothing approved yet. Not a failure; it means the capture is
+  new and can be approved once the user has looked at it.
+
+Console errors, page errors, and failed requests are separate from visual
+verdicts. A run can pass visually and still have them; report them in their
+own section. `spam_checks` means a honeypot made the run wait and resubmit.
+
+## Safety
+
+- **Non-local hosts.** Local means `localhost`, `127.0.0.1`, `*.ddev.site`,
+  and `file://`. For any other host, confirm with the user before running a
+  test that fills fuzz values or submits a form. The payloads are really
+  submitted to that site.
+- **Approving baselines.** Never call `approve_baseline` until the user has
+  seen the captures (show them with `view_capture`) and said yes. Name the
+  captures you are approving, and pass `captures` when approving only some.
+- **Watching.** If the user wants to watch, pass `headed=true` to `run_test`
+  or `scan_site`.
+- **Selectors.** Use only selectors returned by `extract_fields` and
+  `extract_ctas`. Never write CSS selectors yourself.
+
+## Final answer
+
+1. Outcome first: passed, N need review, or errored.
+2. Each capture that needs review, with what changed (from what you saw in
+   `view_capture`).
+3. Console errors, page errors, failed requests, if any.
+4. The `report_html` path.
