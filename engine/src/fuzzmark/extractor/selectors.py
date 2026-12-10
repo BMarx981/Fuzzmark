@@ -8,8 +8,12 @@ and stays valid across page loads.
 Anchor preference: a stable `id`; Drupal's `data-drupal-selector` (the id
 before Drupal de-duplicated or randomized it); a unique `name`; `name` plus
 `value` (Drupal gives every submit button `name="op"`, radio groups share a
-name); any of those scoped under the nearest ancestor with a stable anchor;
-and finally a `:nth-child` chain up to that ancestor.
+name); for button-like elements, `type` plus `value` (Contact Form 7 renders
+`<input type="submit" value="Submit">` with no name or id) and `aria-label`
+(icon buttons); any of those scoped under the nearest ancestor with a stable
+anchor, where a button may also be matched by its bare type
+(`#search button[type="submit"]`); and finally a `:nth-child` chain up to that
+ancestor.
 
 An `id` counts as unstable when the CMS or framework generates it per
 request: Drupal's `--2` de-duplication counters and `--<random>` suffixes on
@@ -49,6 +53,25 @@ SELECTOR_JS = r"""
     return null;
   };
 
+  const BUTTON_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image']);
+
+  // Returns null for anything that is not a button. `typed` is the tag plus
+  // its explicit type attribute, used as a scoped-only fallback because an
+  // unscoped `input[type="submit"]` breaks as soon as the page gains a second.
+  const buttonCandidates = (el, tag) => {
+    const type = el.getAttribute('type');
+    const isButton = tag === 'button'
+      || (tag === 'input' && BUTTON_INPUT_TYPES.has((type || '').toLowerCase()));
+    if (!isButton) return null;
+    const typed = type ? tag + '[type=' + cssString(type) + ']' : tag;
+    const cands = [];
+    const value = el.getAttribute('value');
+    if (tag === 'input' && value) cands.push(typed + '[value=' + cssString(value) + ']');
+    const aria = el.getAttribute('aria-label');
+    if (aria && aria.trim()) cands.push(tag + '[aria-label=' + cssString(aria) + ']');
+    return { cands, typed };
+  };
+
   const anchoredAncestor = (el, root) => {
     for (let cur = el.parentNode; cur && cur !== root && cur.nodeType === 1; cur = cur.parentNode) {
       const a = anchorFor(cur);
@@ -70,11 +93,14 @@ SELECTOR_JS = r"""
       if (value !== null) cands.push(byName + '[value=' + cssString(value) + ']');
     }
     if (own && own[0] === '#') return own;
+    const button = buttonCandidates(el, tag);
+    if (button) cands.push(...button.cands);
     for (const c of cands) {
       if (matchesOnly(root, c, el)) return c;
     }
     const anc = anchoredAncestor(el, root);
     if (anc) {
+      if (button) cands.push(button.typed);
       for (const c of cands) {
         const scoped = anc.sel + ' ' + c;
         if (matchesOnly(root, scoped, el)) return scoped;

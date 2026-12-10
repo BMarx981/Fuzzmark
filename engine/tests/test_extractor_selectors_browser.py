@@ -82,3 +82,61 @@ def test_selectors_resolve_uniquely_on_a_fresh_load(
                 assert page.locator(item.selector).count() == 1, item.selector
         finally:
             browser.close()
+
+
+def _cta_selector(ctas, label: str) -> str:
+    return next(c.selector for c in ctas if c.label == label)
+
+
+def test_nameless_submit_input_uses_type_and_value(ctas) -> None:
+    assert _cta_selector(ctas, "Submit") == 'input[type="submit"][value="Submit"]'
+
+
+def test_icon_button_uses_aria_label(ctas) -> None:
+    assert _cta_selector(ctas, "Open menu") == 'button[aria-label="Open menu"]'
+
+
+def test_text_only_buttons_scope_their_type_under_a_stable_ancestor(ctas) -> None:
+    assert _cta_selector(ctas, "Go") == '#header-search button[type="submit"]'
+    assert _cta_selector(ctas, "Find") == '#footer-search button[type="submit"]'
+
+
+def test_repeated_submit_values_scope_under_a_stable_ancestor(ctas) -> None:
+    subscribe = sorted(c.selector for c in ctas if c.label == "Subscribe")
+    assert subscribe == [
+        '#newsletter-bottom input[type="submit"][value="Subscribe"]',
+        '#newsletter-top input[type="submit"][value="Subscribe"]',
+    ]
+
+
+def test_button_selectors_survive_siblings_inserted_after_load(
+    fixture_cms_selectors_url: str, ctas
+) -> None:
+    """CF7 adds a spinner and response box around its submit after load."""
+    from playwright.sync_api import sync_playwright
+
+    labels = ["Submit", "Open menu", "Go", "Find"]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.goto(fixture_cms_selectors_url)
+            for label in labels:
+                page.locator(_cta_selector(ctas, label)).evaluate(
+                    "(el, label) => { el.dataset.probe = label; }", label
+                )
+            page.evaluate(
+                """() => {
+                  document.querySelectorAll('button, input[type=submit]').forEach((b) => {
+                    const p = b.parentElement;
+                    p.insertBefore(document.createElement('span'), b);
+                    p.parentElement.insertBefore(document.createElement('div'), p);
+                  });
+                }"""
+            )
+            for label in labels:
+                locator = page.locator(_cta_selector(ctas, label))
+                assert locator.count() == 1, label
+                assert locator.get_attribute("data-probe") == label
+        finally:
+            browser.close()

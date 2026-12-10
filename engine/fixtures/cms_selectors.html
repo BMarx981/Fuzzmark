@@ -34,6 +34,27 @@
     <input type="submit" id="edit-preview" data-suffix data-drupal-selector="edit-preview" name="op" value="Preview">
   </form>
 
+  <!-- WordPress: Contact Form 7 and theme buttons carry no name or id. -->
+  <div class="wpcf7 no-js" id="wpcf7-f5-p6-o1">
+    <form action="/contact/#wpcf7-f5-p6-o1" method="post" class="wpcf7-form init">
+      <p><label>Your email <input type="email" name="your-email"></label></p>
+      <p><input class="wpcf7-form-control wpcf7-submit" type="submit" value="Submit"></p>
+    </form>
+  </div>
+  <header>
+    <nav><button class="menu-open" aria-label="Open menu">&#9776;</button></nav>
+  </header>
+  <form id="header-search" role="search">
+    <input type="search" name="s" aria-label="Search posts">
+    <button type="submit">Go</button>
+  </form>
+  <form id="footer-search" role="search">
+    <input type="search" name="s2" aria-label="Search archive">
+    <button type="submit">Find</button>
+  </form>
+  <section id="newsletter-top"><input type="email" name="nl1" aria-label="Email top"><input type="submit" value="Subscribe"></section>
+  <section id="newsletter-bottom"><input type="email" name="nl2" aria-label="Email bottom"><input type="submit" value="Subscribe"></section>
+
   <div id="react-root">
     <label for=":r1:">Search</label>
     <input id=":r1:" type="search">
