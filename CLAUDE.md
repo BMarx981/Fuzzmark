@@ -52,12 +52,17 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: 9 (agent interface)
+## Scope guardrails — current phase: 10 (findings)
 
-- In scope: Claude Code driving the engine through the `fuzzmark mcp` bridge
-  (`agent/`), the `fuzzmark-qa` skill, and the app showing agent-started jobs.
-  The steps are in the spec's §11, item 9; one step per commit.
-- Out of scope until those prove useful: an in-app chat panel.
+- In scope: the environment guard, layout-breaking payloads, `expect` steps,
+  expected outcomes with the ordered rejection rule, the `novalidate` bypass,
+  and their app and agent surfaces. The steps are in the spec's §11, item 10;
+  build them in order, one step per commit. The guard comes first: nothing
+  that makes fuzzing more aggressive lands before it.
+- Out of scope until expected outcomes prove useful: data-driven variants
+  (build step 4 so they fit later, as the spec describes), blocking
+  third-party form endpoints, security oracles, and an in-app chat panel.
+- `file://` targets count as `local`; fixtures and the smoke test use them.
 - Diff definition of done still holds: zero false positives across 20
   identical captures of an unchanged page, and 100% catch on the breakage
   fixtures.
