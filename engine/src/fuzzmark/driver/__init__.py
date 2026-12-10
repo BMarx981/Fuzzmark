@@ -1,6 +1,7 @@
 """Drive a real browser through a flow: visit, fill, interact, submit, wait, capture."""
 
 from .flow import load_test, parse_test
+from .guard import ALLOW_SECURITY_FLAG, ALLOW_SUBMIT_FLAG, Guard, GuardRefused
 from .models import (
     CAPTURE,
     CLICK,
@@ -27,6 +28,10 @@ from .runner import run_flow
 
 __all__ = [
     "run_flow",
+    "Guard",
+    "GuardRefused",
+    "ALLOW_SUBMIT_FLAG",
+    "ALLOW_SECURITY_FLAG",
     "load_test",
     "parse_test",
     "Test",

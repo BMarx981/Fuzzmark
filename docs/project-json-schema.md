@@ -19,6 +19,7 @@ folder, the project still works.
 {
   "name": "contact-form",
   "base_url": "http://localhost:8000/",
+  "environment": "local",
   "viewports": [
     { "name": "desktop", "width": 1280, "height": 800 },
     { "name": "mobile", "width": 375, "height": 667 }
@@ -38,6 +39,7 @@ folder, the project still works.
 |---|---|---|---|
 | `name` | string | yes | Non-empty after trimming. |
 | `base_url` | string | yes | Non-empty after trimming. Supplies the URL when a command's positional URL is omitted. |
+| `environment` | string | no | `local`, `staging`, or `production`. Applies to the host of `base_url` only. When absent, the host table classifies `base_url`; see [Environment guard](#environment-guard). |
 | `viewports` | array | no | Non-empty list of `{name, width, height}`. Names must be unique within the project. The first entry is the default viewport for `capture` and `run`. |
 | `session` | string | no | Path to a Playwright `storage_state` JSON (produced by `fuzzmark session …`). |
 | `tables` | string | no | Path to a custom suggestion-tables JSON (see [`engine/src/fuzzmark/suggestions/custom.py`](../engine/src/fuzzmark/suggestions/custom.py)). |
@@ -59,13 +61,34 @@ uses it as a defaults provider. Explicit flags still win.
 | `extract` | `url` ← `base_url`; `--scan` ← `scan`; `--session` ← `session` |
 | `suggest` | `url` ← `base_url`; `--scan` ← `scan`; `--tables` ← `tables`; `--session` ← `session` |
 | `capture` | `--width`/`--height` ← first viewport; `--session` ← `session` |
-| `run` | `--width`/`--height` ← first viewport; `--session` ← `session` (Test JSON `session` still wins) |
+| `run` | `--width`/`--height` ← first viewport; `--session` ← `session` (Test JSON `session` still wins); `environment` for the guard |
+| `check` | as `run`, plus `--baselines` ← `baselines` |
 | `report` | `--baselines` ← `baselines` |
 | `approve` | `--baselines` ← `baselines` |
 
+## Environment guard
+
+Every run is judged against the environment of the host it acts on. The host
+table in
+[`engine/src/fuzzmark/project/environment.py`](../engine/src/fuzzmark/project/environment.py)
+classifies hosts the project file does not cover:
+
+- `local`: `file://`, `localhost`, loopback addresses, `*.ddev.site`, `*.test`, `*.local`.
+- `staging`: a leftmost `staging.`, `stage.`, or `dev.` label; Pantheon `dev-` and
+  `test-` `*.pantheonsite.io` hosts (`live-` stays production); `*.flywheelstaging.com`.
+- `production`: every other host.
+
+On `production`, `run` and `check` refuse a `submit` step, an `interact` click on a
+form's submit button, and a `fill` with a security-category value (from the
+built-in or the project's custom tables). `--allow-submit` and `--allow-security`
+lift those refusals separately. A refusal exits with status 2 and names the host,
+the environment, and how to change it. The project's `environment` only covers
+its own `base_url` host, so a test that visits another host is judged by the
+table. The app and the MCP tools never set the allow flags.
+
 ## Lifecycle
 
-- `fuzzmark project init <path> --name N --base-url URL [--viewport NAME:WxH ...]`
+- `fuzzmark project init <path> --name N --base-url URL [--environment ENV] [--viewport NAME:WxH ...]`
   writes a starter file. Refuses to overwrite an existing file unless `--force`
   is passed.
 - `fuzzmark project show <path>` loads the file and prints it with absolute

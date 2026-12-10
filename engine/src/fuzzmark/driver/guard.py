@@ -1,0 +1,230 @@
+"""Environment guard: refuse submits and security payloads on production.
+
+Spec §11, item 10, step 1. On a `production` host the driver refuses to
+submit a form unless the run allows submits, and refuses to fill a
+security-category value unless the run allows security payloads. The two
+allowances are separate decisions and are only ever set by flags.
+
+The guard judges the host of the page where the action happens. `preflight`
+walks the flow before a browser starts and judges each step by the last
+`visit` URL; the runner checks again against the live page URL, which also
+catches a click that navigated to another host and a click on a form's
+submit button made through an `interact` step.
+
+Browser-free: the runner hands this module URLs and values, never a page.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+from ..project import Project
+from ..project.environment import (
+    PRODUCTION,
+    SOURCE_DEFAULT,
+    SOURCE_NO_HOST,
+    SOURCE_PROJECT,
+    HostEnvironment,
+    resolve_environment,
+    same_host,
+)
+from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
+from .models import FILL, SUBMIT, VISIT, Test
+
+
+ALLOW_SUBMIT_FLAG = "--allow-submit"
+ALLOW_SECURITY_FLAG = "--allow-security"
+
+ACTION_SUBMIT = "submit"
+ACTION_SECURITY = "security"
+
+_VALUE_PREVIEW = 60
+
+
+class GuardRefused(Exception):
+    """The guard refused a step. `str(exc)` is the full message for the user."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        action: str,
+        host: str,
+        environment: str,
+        step_index: int,
+    ) -> None:
+        super().__init__(message)
+        self.action = action
+        self.host = host
+        self.environment = environment
+        self.step_index = step_index
+
+
+def _builtin_security_values() -> frozenset[str]:
+    return security_values()
+
+
+@dataclass(frozen=True)
+class Guard:
+    """What a run may do on production, and the project facts it judges hosts by.
+
+    `base_url` and `environment` come from the project; with no project the
+    host table alone decides. `security_values` is the set of fill values
+    that count as security payloads.
+    """
+
+    base_url: Optional[str] = None
+    environment: Optional[str] = None
+    project_file: Optional[str] = None
+    allow_submit: bool = False
+    allow_security: bool = False
+    security_values: frozenset[str] = field(default_factory=_builtin_security_values)
+
+    @classmethod
+    def for_project(
+        cls,
+        project: Project,
+        *,
+        project_file: Optional[str] = None,
+        allow_submit: bool = False,
+        allow_security: bool = False,
+    ) -> "Guard":
+        """A guard for `project`, counting its custom tables' security rows too.
+
+        A custom tables file that fails to load leaves the built-in set in
+        place; the suggest step reports that file's error.
+        """
+        tables = None
+        path = project.tables_resolved
+        if path is not None and path.exists():
+            try:
+                tables = merge_tables(load_custom_tables(path))
+            except (CustomTablesError, OSError, ValueError):
+                tables = None
+        return cls(
+            base_url=project.base_url,
+            environment=project.environment,
+            project_file=project_file,
+            allow_submit=allow_submit,
+            allow_security=allow_security,
+            security_values=security_values(tables),
+        )
+
+    def classify(self, url: str) -> HostEnvironment:
+        return resolve_environment(url, base_url=self.base_url, environment=self.environment)
+
+    def blocks_submit(self, url: str) -> bool:
+        """True when a submit on `url` would be refused."""
+        return not self.allow_submit and self.classify(url).environment == PRODUCTION
+
+    def is_security_value(self, value: Optional[str]) -> bool:
+        return value is not None and value in self.security_values
+
+    def check_submit(
+        self, url: str, *, step_index: int, selector: Optional[str], clicked: bool = False
+    ) -> None:
+        """Raise `GuardRefused` if submitting on `url` is not allowed."""
+        if not self.blocks_submit(url):
+            return
+        what = "clicks a submit button" if clicked else "submits a form"
+        self._refuse(
+            url,
+            ACTION_SUBMIT,
+            f"step {step_index} {what} ({selector})",
+            ALLOW_SUBMIT_FLAG,
+            "submit forms",
+            step_index,
+        )
+
+    def check_fill(
+        self, url: str, value: Optional[str], *, step_index: int, selector: Optional[str]
+    ) -> None:
+        """Raise `GuardRefused` if `value` is a security payload not allowed on `url`."""
+        if self.allow_security or not self.is_security_value(value):
+            return
+        if self.classify(url).environment != PRODUCTION:
+            return
+        preview = value if len(value) <= _VALUE_PREVIEW else value[:_VALUE_PREVIEW] + "..."
+        self._refuse(
+            url,
+            ACTION_SECURITY,
+            f"step {step_index} fills the security payload {preview!r} into {selector}",
+            ALLOW_SECURITY_FLAG,
+            "send security payloads",
+            step_index,
+        )
+
+    def preflight(self, test: Test) -> None:
+        """Check every step against the last `visit` URL before any browser starts."""
+        url: Optional[str] = None
+        for idx, step in enumerate(test.flow):
+            if step.kind == VISIT:
+                url = step.url
+            elif url is None:
+                continue
+            elif step.kind == FILL:
+                self.check_fill(url, step.value, step_index=idx, selector=step.selector)
+            elif step.kind == SUBMIT:
+                self.check_submit(url, step_index=idx, selector=step.selector)
+
+    def describe(self, test: Test) -> dict:
+        """The environment of the flow's first page, and the allowances in force."""
+        first = next((s.url for s in test.flow if s.kind == VISIT and s.url), None)
+        out = self.classify(first).to_dict() if first else {"environment": None}
+        out["allow_submit"] = self.allow_submit
+        out["allow_security"] = self.allow_security
+        return out
+
+    def _refuse(
+        self,
+        url: str,
+        action: str,
+        did: str,
+        flag: str,
+        verb: str,
+        step_index: int,
+    ) -> None:
+        env = self.classify(url)
+        raise GuardRefused(
+            f"Refused: {did} on {env.host}, which is a production environment "
+            f"({_why(env)}). {self._how_to_change(url, env, flag, verb)}",
+            action=action,
+            host=env.host,
+            environment=env.environment,
+            step_index=step_index,
+        )
+
+    def _how_to_change(self, url: str, env: HostEnvironment, flag: str, verb: str) -> str:
+        on_purpose = (
+            f"To {verb} on production on purpose, run it from the CLI "
+            f"(fuzzmark run or fuzzmark check) with {flag}."
+        )
+        where = self.project_file or "the project file"
+        if env.source == SOURCE_PROJECT or (
+            self.base_url is not None and same_host(url, self.base_url)
+        ):
+            return (
+                f"If {env.host} is not production, set \"environment\" to \"staging\" "
+                f"or \"local\" in {where}. {on_purpose}"
+            )
+        if self.base_url is not None:
+            return (
+                f"{env.host} is not the host of the project's base_url ({self.base_url}), "
+                f"so the project's \"environment\" setting does not apply to it. {on_purpose}"
+            )
+        return (
+            f"If {env.host} is not production, run with --project pointing at a project "
+            f"file whose base_url is on {env.host} and whose \"environment\" is "
+            f"\"staging\" or \"local\". {on_purpose}"
+        )
+
+
+def _why(env: HostEnvironment) -> str:
+    if env.source == SOURCE_PROJECT:
+        return "the project file sets it"
+    if env.source == SOURCE_NO_HOST:
+        return "the URL has no host to check"
+    if env.source == SOURCE_DEFAULT:
+        return "no local or staging host rule matches it, so it defaults to production"
+    return f"host rule {env.rule!r}"

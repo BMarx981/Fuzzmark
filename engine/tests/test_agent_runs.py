@@ -67,6 +67,7 @@ def project(tmp_path: Path) -> Path:
             {
                 "name": "demo",
                 "base_url": "http://x/",
+                "environment": "staging",
                 "baselines": "baselines",
                 "tests": ["tests/signup.json"],
             }
@@ -85,7 +86,7 @@ class FakeRunner:
         self.calls: list[dict] = []
 
     def __call__(self, test, output_dir, *, viewport, headless, session, slow_mo_ms=0,
-                 on_event=None, cancel=None):
+                 on_event=None, cancel=None, guard=None):
         self.calls.append({"headless": headless, "slow_mo_ms": slow_mo_ms})
         emit = on_event or (lambda e: None)
         emit({"event": "started", "test_name": test.name, "total_steps": len(test.flow),

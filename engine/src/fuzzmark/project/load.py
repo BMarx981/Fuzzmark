@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .environment import ENVIRONMENTS
 from .models import Project, ProjectViewport
 
 
@@ -57,6 +58,7 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
 
     tests = _parse_tests(raw.get("tests"))
     viewports = _parse_viewports(raw.get("viewports"))
+    environment = parse_environment(raw.get("environment"))
 
     return Project(
         name=name.strip(),
@@ -64,8 +66,20 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
         source_dir=Path(source_dir),
         viewports=viewports,
         tests=tests,
+        environment=environment,
         **optional,
     )
+
+
+def parse_environment(raw: object) -> str | None:
+    """Validate an optional `environment` value: one of `ENVIRONMENTS`, or absent."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw.strip() not in ENVIRONMENTS:
+        raise ProjectError(
+            f"'environment' must be one of {list(ENVIRONMENTS)} when present"
+        )
+    return raw.strip()
 
 
 def _parse_tests(raw: object) -> tuple[str, ...]:

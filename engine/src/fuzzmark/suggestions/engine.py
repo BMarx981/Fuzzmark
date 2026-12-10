@@ -10,6 +10,7 @@ from .models import (
     EMPTY,
     FORMAT_INVALID,
     FORMAT_VALID,
+    SECURITY,
     Suggestion,
 )
 from .tables import TEXTAREA_TABLE, TYPE_TABLES
@@ -119,3 +120,19 @@ def suggest_all(
 ) -> dict[str, list[Suggestion]]:
     """Generate suggestions for every field, keyed by selector."""
     return {f.selector: suggest(f, tables=tables) for f in fields}
+
+
+def security_values(
+    tables: Optional[Mapping[str, tuple[Suggestion, ...]]] = None,
+) -> frozenset[str]:
+    """Every security-category value in the built-in tables, plus those in `tables`.
+
+    The environment guard matches fill values against this set, since a saved
+    `fill` step keeps only its value, not the category it came from.
+    """
+    rows: list[Suggestion] = list(TEXTAREA_TABLE)
+    for table in TYPE_TABLES.values():
+        rows.extend(table)
+    for table in (tables or {}).values():
+        rows.extend(table)
+    return frozenset(s.value for s in rows if s.category == SECURITY)

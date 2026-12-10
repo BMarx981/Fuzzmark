@@ -16,7 +16,15 @@ from typing import Callable, Optional
 
 from ..baselines import ApprovalResult, apply_approval, plan_approval
 from ..compare import DEFAULT_THRESHOLD, MaskRegion
-from ..driver import CAPTURE, RunResult, load_test, parse_test, run_flow as _real_run_flow
+from ..driver import (
+    CAPTURE,
+    Guard,
+    GuardRefused,
+    RunResult,
+    load_test,
+    parse_test,
+    run_flow as _real_run_flow,
+)
 from ..extractor import (
     CTA,
     Field,
@@ -408,6 +416,11 @@ def _jobs_run_start(payload: dict) -> dict:
     Screenshots and a `result.json` are written to `<source_dir>/runs/
     <test-stem>/`, overwritten on each run. The injection seam for the
     flow itself stays `_run_flow`; tests stub it to skip Playwright.
+
+    The environment guard checks the flow first and answers 403 with its
+    message when the test would submit or send security payloads to a
+    production host. The route takes no allow flags: overriding the guard
+    is a CLI decision.
     """
     path = _require_str(payload, "path")
     test_rel = _require_str(payload, "test")
@@ -420,6 +433,12 @@ def _jobs_run_start(payload: dict) -> dict:
         test = load_test(test_path)
     except (ValueError, OSError) as exc:
         raise RouteError(400, f"invalid test: {exc}") from exc
+
+    guard = Guard.for_project(project, project_file=str(Path(path).resolve()))
+    try:
+        guard.preflight(test)
+    except GuardRefused as exc:
+        raise RouteError(403, str(exc)) from exc
 
     run_dir = project.source_dir / DEFAULT_RUNS_DIR / _safe_name(test_path.stem)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -447,6 +466,7 @@ def _jobs_run_start(payload: dict) -> dict:
         headed=headed,
         slow_mo_ms=slow_mo_ms,
         session=str(session) if session is not None else None,
+        guard=guard,
     )
     return _job_handle(job)
 
@@ -462,6 +482,7 @@ def _run_worker(
     headed: bool,
     slow_mo_ms: int,
     session: Optional[str],
+    guard: Guard,
 ) -> dict:
     try:
         result = _run_flow(
@@ -473,6 +494,7 @@ def _run_worker(
             session=session,
             on_event=on_event,
             cancel=cancel,
+            guard=guard,
         )
     except Exception:
         # Re-raise as-is so JobCancelled stays JobCancelled.
@@ -849,6 +871,7 @@ def _project_payload(path: str, project: Project) -> dict:
         "scan": _path_or_none(project.scan_resolved),
         "baselines": _path_or_none(project.baselines_resolved),
         "tests": [str(p) for p in project.tests_resolved],
+        "environment": project.environment_resolved.to_dict(),
     }
     return out
 

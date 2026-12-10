@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from .environment import HostEnvironment, resolve_environment
+
 
 @dataclass(frozen=True)
 class ProjectViewport:
@@ -43,6 +45,18 @@ class Project:
     scan: Optional[str] = None
     baselines: Optional[str] = None
     tests: tuple[str, ...] = ()
+    environment: Optional[str] = None
+
+    @property
+    def environment_resolved(self) -> HostEnvironment:
+        """The environment of `base_url`: the project's setting, else the host table."""
+        return self.environment_for(self.base_url)
+
+    def environment_for(self, url: str) -> HostEnvironment:
+        """The environment of `url`; the project's setting applies only to its own host."""
+        return resolve_environment(
+            url, base_url=self.base_url, environment=self.environment
+        )
 
     @property
     def session_resolved(self) -> Optional[Path]:
@@ -73,6 +87,8 @@ class Project:
 
     def to_dict(self) -> dict:
         out: dict = {"name": self.name, "base_url": self.base_url}
+        if self.environment is not None:
+            out["environment"] = self.environment
         if self.viewports:
             out["viewports"] = [v.to_dict() for v in self.viewports]
         if self.session is not None:

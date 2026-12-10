@@ -91,6 +91,7 @@ def render_report(
         page_errors=list(run_result.get("page_errors", [])),
         failed_requests=list(run_result.get("failed_requests", [])),
         spam_checks=list(run_result.get("spam_checks", [])),
+        environment=run_result.get("environment"),
         output_dir=str(out_dir),
     )
 
@@ -229,6 +230,7 @@ def _render_html(report: Report) -> str:
     return _PAGE.format(
         title=title,
         summary=overall_chips,
+        environment=_render_environment(report),
         sections=sections or '<p class="empty">No captures in this run.</p>',
         errors=errors_html,
     )
@@ -325,6 +327,23 @@ _SPAM_OUTCOME_TEXT = {
 }
 
 
+def _render_environment(report: Report) -> str:
+    env = report.environment
+    if not env or not env.get("environment"):
+        return ""
+    allowed = [
+        label
+        for key, label in (("allow_submit", "submits"), ("allow_security", "security payloads"))
+        if env.get(key)
+    ]
+    allowed_text = f" &middot; allowed: {html.escape(', '.join(allowed))}" if allowed else ""
+    return (
+        f'<p class="environment">environment <b>{html.escape(str(env["environment"]))}</b>'
+        f' &middot; {html.escape(str(env.get("host") or ""))}'
+        f' ({html.escape(str(env.get("source") or ""))}){allowed_text}</p>'
+    )
+
+
 def _render_spam_checks(report: Report) -> str:
     if not report.spam_checks:
         return ""
@@ -394,12 +413,15 @@ _PAGE = """<!doctype html>
   .errors table {{ width: 100%; border-collapse: collapse; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }}
   .errors th, .errors td {{ text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }}
   .empty {{ color: var(--muted); }}
+  .environment {{ margin: 8px 0 0; color: var(--muted); font-family: ui-monospace, Menlo, monospace; }}
+  .environment b {{ color: var(--fg); }}
 </style>
 </head>
 <body>
 <header class="top">
   <h1>{title}</h1>
   <div class="summary">{summary}</div>
+{environment}
 </header>
 <main>
 {sections}

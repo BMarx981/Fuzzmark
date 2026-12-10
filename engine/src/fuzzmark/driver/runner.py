@@ -17,6 +17,7 @@ from typing import Callable, Optional
 from ..capture import ConsoleMessage, FailedRequest
 from ..compare import MaskRegion
 from ..jobs import JobCancelled
+from .guard import Guard
 from .models import (
     CAPTURE,
     CLICK,
@@ -307,6 +308,7 @@ def run_flow(
     session: str | None = None,
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
+    guard: Optional[Guard] = None,
 ) -> RunResult:
     """Drive `test` against a fresh browser and return a `RunResult`.
 
@@ -323,8 +325,17 @@ def run_flow(
     `event=...` strings below. `cancel` (optional) is a `threading.Event`
     polled between steps; setting it makes the next step raise `JobCancelled`,
     which propagates out of `run_flow` after the browser is closed.
+
+    `guard` (optional) decides what the run may do on a production host; with
+    none, a default guard with no allowances judges hosts by the host table
+    alone. It checks the whole flow before the browser starts, then each
+    submit, submit-button click, and security fill against the live page URL,
+    raising `GuardRefused` on a refusal.
     """
     from playwright.sync_api import sync_playwright
+
+    guard = guard if guard is not None else Guard()
+    guard.preflight(test)
 
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -376,6 +387,7 @@ def run_flow(
                     on_event=on_event,
                     cancel=cancel,
                     spam_checks=spam_checks,
+                    guard=guard,
                 )
         finally:
             browser.close()
@@ -387,6 +399,7 @@ def run_flow(
         page_errors=page_errors,
         failed_requests=failed_requests,
         spam_checks=spam_checks,
+        environment=guard.describe(test),
     )
 
 
@@ -407,6 +420,7 @@ def _run_one_viewport(
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
     spam_checks: Optional[list[SpamCheck]] = None,
+    guard: Optional[Guard] = None,
 ) -> None:
     context = browser.new_context(
         viewport={"width": vp.width, "height": vp.height},
@@ -508,6 +522,7 @@ def _run_one_viewport(
                 cancel=cancel,
                 tracker=tracker,
                 spam_checks=spam_checks,
+                guard=guard,
             )
             _emit(
                 on_event,
@@ -536,13 +551,18 @@ def _execute_step(
     cancel: Optional[threading.Event] = None,
     tracker: Optional[_ActionRequestTracker] = None,
     spam_checks: Optional[list[SpamCheck]] = None,
+    guard: Optional[Guard] = None,
 ) -> None:
+    guard = guard if guard is not None else Guard()
+
     if step.kind == VISIT:
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
         _settle(page, timeout_ms=timeout_ms)
         return
 
     if step.kind == FILL:
+        if guard.is_security_value(step.value):
+            guard.check_fill(page.url, step.value, step_index=idx, selector=step.selector)
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         locator.fill(step.value or "", timeout=timeout_ms)
@@ -565,6 +585,12 @@ def _execute_step(
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         if step.action == CLICK:
+            if guard.blocks_submit(page.url) and _is_submit_control(
+                locator, timeout_ms=timeout_ms
+            ):
+                guard.check_submit(
+                    page.url, step_index=idx, selector=step.selector, clicked=True
+                )
             action = lambda: locator.click(timeout=timeout_ms)
         elif step.action == SELECT_OPTION:
             action = lambda: locator.select_option(step.value, timeout=timeout_ms)
@@ -586,6 +612,7 @@ def _execute_step(
         return
 
     if step.kind == SUBMIT:
+        guard.check_submit(page.url, step_index=idx, selector=step.selector)
         _click_again(settle=True)
         _honor_spam_wait(
             page,
@@ -633,6 +660,18 @@ def _execute_step(
         return
 
     raise AssertionError(f"unreachable: unknown step kind {step.kind!r}")
+
+
+def _is_submit_control(locator, *, timeout_ms: int) -> bool:
+    """True when the element submits its form when clicked.
+
+    A `<button>` with no `type` defaults to submit, so `el.type` covers it.
+    Only asked when the guard would refuse a submit on the current host.
+    """
+    return bool(locator.evaluate(_SUBMIT_CONTROL_JS, timeout=timeout_ms))
+
+
+_SUBMIT_CONTROL_JS = r"""(el) => !!(el.form && (el.type === 'submit' || el.type === 'image'))"""
 
 
 def _resolve_selector_masks(

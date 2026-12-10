@@ -78,6 +78,7 @@ class Report:
     page_errors: list[str] = field(default_factory=list)
     failed_requests: list[dict] = field(default_factory=list)
     spam_checks: list[dict] = field(default_factory=list)
+    environment: Optional[dict] = None
     output_dir: str = ""
     index_path: str = ""
 
@@ -100,6 +101,7 @@ class Report:
             "page_errors": list(self.page_errors),
             "failed_requests": list(self.failed_requests),
             "spam_checks": list(self.spam_checks),
+            "environment": self.environment,
             "verdict_counts": self.verdict_counts,
             "output_dir": self.output_dir,
             "index_path": self.index_path,

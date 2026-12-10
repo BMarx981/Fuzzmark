@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import sys
+from typing import NoReturn
 
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -17,7 +18,14 @@ from .baselines import apply_approval, plan_approval
 from .capture import capture_page
 from .check import check_test
 from .compare import DEFAULT_THRESHOLD, MaskRegion, compare_images, parse_mask_spec
-from .driver import load_test, run_flow
+from .driver import (
+    ALLOW_SECURITY_FLAG,
+    ALLOW_SUBMIT_FLAG,
+    Guard,
+    GuardRefused,
+    load_test,
+    run_flow,
+)
 from .extractor import extract_ctas, extract_fields, extract_site
 from .mobile import (
     SimctlError,
@@ -28,7 +36,14 @@ from .mobile import (
     run_mobile_flow,
     simctl_available,
 )
-from .project import Project, ProjectError, ProjectViewport, init_project, load_project
+from .project import (
+    ENVIRONMENTS,
+    Project,
+    ProjectError,
+    ProjectViewport,
+    init_project,
+    load_project,
+)
 from .report import render_report
 from .scanner import CrawlBounds, crawl
 from .server import serve_forever
@@ -37,6 +52,8 @@ from .suggestions import load_custom_tables, merge_tables, suggest, suggest_site
 
 
 DEFAULT_VIEWPORT = (1280, 800)
+
+GUARD_REFUSED_EXIT = 2
 
 
 def _cmd_extract(args: argparse.Namespace) -> None:
@@ -144,13 +161,17 @@ def _cmd_run(args: argparse.Namespace) -> None:
     project = _load_project_arg(args)
     test = load_test(args.test)
     session = _resolve_session_arg(args, project)
-    result = run_flow(
-        test,
-        args.out,
-        viewport=_resolve_viewport(args, project),
-        headless=not args.headed,
-        session=session,
-    )
+    try:
+        result = run_flow(
+            test,
+            args.out,
+            viewport=_resolve_viewport(args, project),
+            headless=not args.headed,
+            session=session,
+            guard=_guard_from_args(args, project),
+        )
+    except GuardRefused as exc:
+        _exit_refused(exc)
     json.dump(result.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
 
@@ -162,20 +183,59 @@ def _cmd_check(args: argparse.Namespace) -> None:
     masks = _parse_named_masks(args.mask or [])
     baselines = _resolve_baselines_arg(args.baselines, project)
     report_dir = Path(args.report_out) if args.report_out else Path(args.out) / "report"
-    check = check_test(
-        test,
-        args.out,
-        report_dir=report_dir,
-        baselines_dir=baselines,
-        threshold=args.threshold,
-        masks=masks or None,
-        viewport=_resolve_viewport(args, project),
-        headless=not args.headed,
-        session=session,
-    )
+    try:
+        check = check_test(
+            test,
+            args.out,
+            report_dir=report_dir,
+            baselines_dir=baselines,
+            threshold=args.threshold,
+            masks=masks or None,
+            viewport=_resolve_viewport(args, project),
+            headless=not args.headed,
+            session=session,
+            guard=_guard_from_args(args, project),
+        )
+    except GuardRefused as exc:
+        _exit_refused(exc)
     json.dump(check.report.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     sys.exit(0 if check.passed else 1)
+
+
+def _guard_from_args(args: argparse.Namespace, project: Project | None) -> Guard:
+    """Build the run's environment guard from the project and the allow flags."""
+    allow_submit = bool(getattr(args, "allow_submit", False))
+    allow_security = bool(getattr(args, "allow_security", False))
+    if project is not None:
+        return Guard.for_project(
+            project,
+            project_file=str(Path(args.project).resolve()),
+            allow_submit=allow_submit,
+            allow_security=allow_security,
+        )
+    return Guard(allow_submit=allow_submit, allow_security=allow_security)
+
+
+def _exit_refused(exc: GuardRefused) -> NoReturn:
+    """Print the guard's refusal and exit with `GUARD_REFUSED_EXIT`."""
+    sys.stderr.write(f"{exc}\n")
+    sys.exit(GUARD_REFUSED_EXIT)
+
+
+def _add_guard_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        ALLOW_SUBMIT_FLAG,
+        dest="allow_submit",
+        action="store_true",
+        help="Allow submit steps on a production host (refused otherwise)",
+    )
+    parser.add_argument(
+        ALLOW_SECURITY_FLAG,
+        dest="allow_security",
+        action="store_true",
+        help="Allow security-category fill values on a production host (refused otherwise)",
+    )
 
 
 def _resolve_session_arg(
@@ -416,6 +476,7 @@ def _cmd_project_init(args: argparse.Namespace) -> None:
             base_url=args.base_url,
             viewports=viewports,
             overwrite=args.force,
+            environment=args.environment,
         )
     except ProjectError as exc:
         raise SystemExit(f"project init: {exc}") from exc
@@ -440,6 +501,7 @@ def _cmd_project_show(args: argparse.Namespace) -> None:
         "scan": _path_or_none(project.scan_resolved),
         "baselines": _path_or_none(project.baselines_resolved),
         "tests": [str(p) for p in project.tests_resolved],
+        "environment": project.environment_resolved.to_dict(),
     }
     json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
@@ -752,6 +814,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Replay a Playwright storage_state JSON for an authenticated run (Test JSON 'session' wins when set)",
     )
     _add_project_arg(run_p)
+    _add_guard_args(run_p)
     run_p.set_defaults(func=_cmd_run)
 
     check_p = sub.add_parser(
@@ -807,6 +870,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Replay a Playwright storage_state JSON for an authenticated run (Test JSON 'session' wins when set)",
     )
     _add_project_arg(check_p)
+    _add_guard_args(check_p)
     check_p.set_defaults(func=_cmd_check)
 
     report_p = sub.add_parser(
@@ -927,6 +991,13 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         metavar="NAME:WIDTHxHEIGHT",
         help="Add a viewport entry (e.g. 'desktop:1280x800'); repeatable",
+    )
+    project_init.add_argument(
+        "--environment",
+        choices=ENVIRONMENTS,
+        default=None,
+        help="Mark the target's environment; omit to classify base_url by the host table "
+        "(unknown hosts count as production)",
     )
     project_init.add_argument(
         "--force",

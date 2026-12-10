@@ -222,7 +222,9 @@ class Toolset:
                 "report: a verdict per capture (pass, size-shift, content-change, "
                 "layout-break, no-baseline) plus console errors, page errors, and "
                 "failed requests. Forms are really submitted to the target site. Set "
-                "headed to show the browser window to the user.",
+                "headed to show the browser window to the user. On a production host "
+                "the engine refuses tests that submit forms or fill security payloads; "
+                "the refusal says how the user can change that.",
                 _schema(
                     {
                         "test": _TEST_ARG,
@@ -476,6 +478,7 @@ class Toolset:
                 "session": resolved.get("session"),
                 "scan_saved": bool(resolved.get("scan")),
                 "baselines_dir": resolved.get("baselines"),
+                "environment": resolved.get("environment"),
                 "tests": [_test_summary(t) for t in tests["tests"]],
             }
         )
@@ -597,10 +600,15 @@ class Toolset:
     def _run_test(self, args: dict) -> dict:
         project = self._project(args)
         test = self._resolve_test(project, _require_str(args, "test"))
-        job_id = self.locator.client().start_job(
-            "run",
-            {"path": project, "test": test["path"], "headed": bool(args.get("headed", False))},
-        )
+        try:
+            job_id = self.locator.client().start_job(
+                "run",
+                {"path": project, "test": test["path"], "headed": bool(args.get("headed", False))},
+            )
+        except EngineError as exc:
+            if exc.status == GUARD_REFUSED_STATUS:
+                raise ToolError(f"{exc.message} {_GUARD_NOTE}") from None
+            raise
         return self._job_status(job_id, _wait_seconds(args))
 
     def _save_test(self, args: dict) -> dict:
@@ -749,6 +757,8 @@ class Toolset:
                 out["result"] = snap.get("result")
         elif state == "error":
             out["error"] = snap.get("error")
+            if str(out["error"] or "").startswith(GUARD_REFUSED_PREFIX):
+                out["note"] = _GUARD_NOTE
         elif state not in TERMINAL_STATES:
             out["hint"] = "still running: call wait_job with this job_id"
         return out
@@ -841,6 +851,16 @@ class Toolset:
         if self.project is None:
             raise ToolError("no project open: call open_project first or pass `project`")
         return self.project
+
+
+GUARD_REFUSED_STATUS = 403
+GUARD_REFUSED_PREFIX = "Refused: "
+
+_GUARD_NOTE = (
+    "Tell the user this refusal as written. Do not change the project's "
+    "environment or run the CLI with an allow flag yourself; those are the "
+    "user's decisions."
+)
 
 
 def _resolve_project_path(raw: str) -> str:

@@ -140,7 +140,11 @@ class CaptureArtifact:
 
 @dataclass
 class RunResult:
-    """The output of running one test: per-capture artifacts plus run-wide errors."""
+    """The output of running one test: per-capture artifacts plus run-wide errors.
+
+    `environment` is the guard's view of the run: the first page's
+    environment, host, and how it was decided, plus the allowances in force.
+    """
 
     test_name: str
     captures: list[CaptureArtifact] = field(default_factory=list)
@@ -148,6 +152,7 @@ class RunResult:
     page_errors: list[str] = field(default_factory=list)
     failed_requests: list[FailedRequest] = field(default_factory=list)
     spam_checks: list[SpamCheck] = field(default_factory=list)
+    environment: Optional[dict] = None
 
     @property
     def has_errors(self) -> bool:

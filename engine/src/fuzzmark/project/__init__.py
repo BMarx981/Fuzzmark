@@ -4,12 +4,32 @@ session, custom tables, cached scan, baselines directory, and test paths.
 See `docs/project-json-schema.md` for the user-facing schema reference.
 """
 
+from .environment import (
+    DEFAULT_HOST_RULES,
+    ENVIRONMENTS,
+    LOCAL,
+    PRODUCTION,
+    STAGING,
+    HostEnvironment,
+    HostRule,
+    classify_url,
+    resolve_environment,
+)
 from .init import init_project
 from .load import ProjectError, load_project, parse_project
 from .models import Project, ProjectViewport
 from .update import add_test_path, set_base_url, set_baselines_path, set_scan_path
 
 __all__ = [
+    "DEFAULT_HOST_RULES",
+    "ENVIRONMENTS",
+    "LOCAL",
+    "PRODUCTION",
+    "STAGING",
+    "HostEnvironment",
+    "HostRule",
+    "classify_url",
+    "resolve_environment",
     "Project",
     "ProjectError",
     "ProjectViewport",

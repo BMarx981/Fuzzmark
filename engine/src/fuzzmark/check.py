@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .compare import DEFAULT_THRESHOLD, MaskRegion, PASS
-from .driver import RunResult, Test, run_flow as _real_run_flow
+from .driver import Guard, RunResult, Test, run_flow as _real_run_flow
 from .report import Report, render_report
 
 
@@ -44,6 +44,7 @@ def check_test(
     headless: bool = True,
     slow_mo_ms: int = 0,
     session: str | None = None,
+    guard: Guard | None = None,
 ) -> CheckResult:
     """Run `test`, render the HTML report, return the gate result.
 
@@ -60,6 +61,8 @@ def check_test(
         headless: Passed to `run_flow`.
         slow_mo_ms: Passed to `run_flow`.
         session: Playwright storage_state path; `test.session` still wins.
+        guard: Passed to `run_flow`; it raises `GuardRefused` before any
+            capture when the run may not submit or fuzz on the target.
 
     Returns:
         A `CheckResult`. `passed` is True iff every report entry is `pass`.
@@ -72,6 +75,7 @@ def check_test(
         headless=headless,
         slow_mo_ms=slow_mo_ms,
         session=session,
+        guard=guard,
     )
     report = render_report(
         run.to_dict(),

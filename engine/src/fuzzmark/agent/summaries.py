@@ -79,6 +79,7 @@ def report_summary(body: dict) -> dict:
     counts = report.get("verdict_counts") or {}
     out: dict[str, Any] = {
         "test": report.get("test_name"),
+        "environment": _environment(report.get("environment")),
         "verdict_counts": counts,
         "needs_review": needs_review,
     }
@@ -98,6 +99,17 @@ def report_summary(body: dict) -> dict:
     if body.get("baselines_dir"):
         out["baselines_dir"] = body["baselines_dir"]
     return _prune(out, keep=("needs_review", "verdict_counts"))
+
+
+def _environment(env: Any) -> Any:
+    """The run's environment, host, and any allowances that were in force."""
+    if not isinstance(env, dict) or not env.get("environment"):
+        return None
+    out = {k: env.get(k) for k in ("environment", "host", "source")}
+    allowed = [k for k in ("allow_submit", "allow_security") if env.get(k)]
+    if allowed:
+        out["allowed"] = allowed
+    return out
 
 
 def _step_label(e: dict) -> str:

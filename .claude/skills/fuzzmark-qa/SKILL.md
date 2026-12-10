@@ -47,10 +47,18 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
 
 ## Safety
 
-- **Non-local hosts.** Local means `localhost`, `127.0.0.1`, `*.ddev.site`,
-  and `file://`. For any other host, confirm with the user before running a
-  test that fills fuzz values or submits a form. The payloads are really
-  submitted to that site.
+- **Non-local hosts.** Local means `file://`, `localhost`, loopback
+  addresses (`127.0.0.1`, `::1`), `*.ddev.site`, `*.test`, and `*.local`.
+  For any other host, confirm with the user before running a test that
+  fills fuzz values or submits a form. The payloads are really submitted to
+  that site.
+- **Environment guard.** `open_project` and each report show the target's
+  `environment` (`local`, `staging`, `production`). Unknown hosts count as
+  production, and on production the engine refuses tests that submit forms
+  or fill security payloads. When `run_test` is refused, tell the user the
+  refusal as written. Never change the project's `environment`, and never
+  run the `fuzzmark` CLI with `--allow-submit` or `--allow-security`
+  yourself: whether to fuzz a production site is the user's decision.
 - **Approving baselines.** Never call `approve_baseline` until the user has
   seen the captures (show them with `view_capture`) and said yes. Name the
   captures you are approving, and pass `captures` when approving only some.

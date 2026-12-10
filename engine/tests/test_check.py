@@ -48,7 +48,7 @@ def _fake_flow_factory(
 ):
     """Build a fake `run_flow` that writes the captures it returns."""
 
-    def fake_run(test: Test, output_dir, *, viewport, headless, slow_mo_ms, session):
+    def fake_run(test: Test, output_dir, *, viewport, headless, slow_mo_ms, session, guard=None):
         out = Path(output_dir)
         home_path = _solid_png(out / "home.png", home_color)
         detail_path = _solid_png(out / "detail.png", detail_color)
@@ -141,7 +141,7 @@ def test_check_forwards_viewport_headless_session_slow_mo(
 ) -> None:
     captured: dict = {}
 
-    def spy(test, output_dir, *, viewport, headless, slow_mo_ms, session):
+    def spy(test, output_dir, *, viewport, headless, slow_mo_ms, session, guard=None):
         captured["test_name"] = test.name
         captured["output_dir"] = Path(output_dir)
         captured["viewport"] = viewport
@@ -187,7 +187,7 @@ def test_check_forwards_masks_to_render_report(
     out = tmp_path / "shots"
     baselines = tmp_path / "baselines"
 
-    def fake_run(test, output_dir, *, viewport, headless, slow_mo_ms, session):
+    def fake_run(test, output_dir, *, viewport, headless, slow_mo_ms, session, guard=None):
         target = Path(output_dir)
         cap = _solid_png(target / "home.png", (10, 20, 30), size=(40, 60))
         img = cv2.imread(str(cap))
