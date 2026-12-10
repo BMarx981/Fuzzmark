@@ -262,10 +262,20 @@ class TestMcpProtocol:
             "cancel_job",
             "render_report",
             "view_capture",
+            "save_test",
+            "scan_site",
+            "approve_baseline",
             "list_jobs",
         ]
         writers = {t["name"] for t in tools if not t["annotations"]["readOnlyHint"]}
-        assert writers == {"run_test", "cancel_job", "render_report"}
+        assert writers == {
+            "run_test",
+            "cancel_job",
+            "render_report",
+            "save_test",
+            "scan_site",
+            "approve_baseline",
+        }
         for tool in tools:
             assert tool["inputSchema"]["type"] == "object"
             assert tool["description"]
@@ -335,7 +345,7 @@ class TestStdioProcess:
         replies = [json.loads(line) for line in stdout.splitlines()]
         assert [r["id"] for r in replies] == [1, 2, 3, 4]
         assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
-        assert len(replies[1]["result"]["tools"]) == 13
+        assert len(replies[1]["result"]["tools"]) == 16
         assert replies[2]["result"]["isError"] is False
         listed = json.loads(replies[3]["result"]["content"][0]["text"])
         assert listed["tests"][0]["path"] == "tests/signup.json"

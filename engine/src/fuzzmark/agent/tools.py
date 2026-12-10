@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
 from .images import ImageError, prepare_image
-from .summaries import report_summary, run_progress
+from .summaries import report_summary, run_progress, scan_progress, scan_summary
 
 
 PROJECT_FILENAME = "project.json"
@@ -30,6 +30,7 @@ DEFAULT_WAIT_S = 45
 MAX_WAIT_S = 240
 CANCEL_SETTLE_S = 10.0
 IMAGE_KINDS = ("capture", "baseline", "diff")
+DEFAULT_BASELINES_DIR = "baselines"
 
 
 class ToolError(Exception):
@@ -53,6 +54,7 @@ class Tool:
     open_world: bool = False
     read_only: bool = True
     idempotent: bool = True
+    destructive: bool = False
 
     def definition(self) -> dict:
         return {
@@ -63,7 +65,7 @@ class Tool:
             "annotations": {
                 "title": self.title,
                 "readOnlyHint": self.read_only,
-                "destructiveHint": False,
+                "destructiveHint": self.destructive,
                 "idempotentHint": self.idempotent,
                 "openWorldHint": self.open_world,
             },
@@ -317,6 +319,106 @@ class Toolset:
                 self._view_capture,
             ),
             Tool(
+                "save_test",
+                "Save test",
+                "Save a test to the project (tests/<name>.json unless filename is "
+                "given) and add it to the project's test list. The engine validates "
+                "it; a validation error comes back word for word, so fix the test and "
+                "call again. Shape: {\"name\": str, \"flow\": [step, ...], "
+                "\"viewports\"?: [{\"name\", \"width\", \"height\"}]}. The flow must start "
+                "with a visit step and contain at least one capture; capture names are "
+                "unique. Steps: {\"kind\": \"visit\", \"url\"}; {\"kind\": \"fill\", "
+                "\"selector\", \"value\"}; {\"kind\": \"interact\", \"selector\", \"action\": "
+                "click|check|uncheck|select_option, \"value\" (select_option only)}; "
+                "{\"kind\": \"submit\", \"selector\"} clicks a submit control and waits for "
+                "the page to settle; {\"kind\": \"wait\", \"seconds\"}; {\"kind\": "
+                "\"capture\", \"name\", \"full_page\"? (default true), \"mask_selectors\"?: "
+                "[css], \"mask_regions\"?: [{\"x\", \"y\", \"width\", \"height\"}]} where "
+                "masks hide dynamic content from the comparison. Take selectors from "
+                "extract_fields and extract_ctas.",
+                _schema(
+                    {
+                        "test": {"type": "object", "description": "The test JSON."},
+                        "filename": {
+                            "type": "string",
+                            "description": "Project-relative path, e.g. tests/checkout.json.",
+                        },
+                        "overwrite": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Replace an existing test file of the same path.",
+                        },
+                        "project": _PROJECT_ARG,
+                    },
+                    ("test",),
+                ),
+                self._save_test,
+                read_only=False,
+                idempotent=False,
+            ),
+            Tool(
+                "scan_site",
+                "Scan site",
+                "Crawl the project's site from its base URL to discover pages "
+                "(same-origin, robots.txt respected, trap-aware limits). Waits up to "
+                "wait_s, then returns progress or the pages found. Saves the result as "
+                "the project's scan when the project has none yet; pass save=true to "
+                "replace an existing scan, or save=false to only look.",
+                _schema(
+                    {
+                        "project": _PROJECT_ARG,
+                        "max_depth": {"type": "integer", "minimum": 0, "description": "Default 3."},
+                        "max_pages": {"type": "integer", "minimum": 1, "description": "Default 50."},
+                        "rate_limit": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "Seconds between page visits.",
+                        },
+                        "ignore_robots": {"type": "boolean", "default": False},
+                        "allow_cross_origin": {"type": "boolean", "default": False},
+                        "headed": {"type": "boolean", "default": False},
+                        "save": {"type": "boolean"},
+                        "wait_s": _WAIT_ARG,
+                    }
+                ),
+                self._scan_site,
+                open_world=True,
+                read_only=False,
+                idempotent=False,
+            ),
+            Tool(
+                "approve_baseline",
+                "Approve baselines",
+                "Promote captures from a test's last run to approved baselines, so "
+                "later runs are compared against them. This replaces any existing "
+                "baseline for those captures. Only call this after the user has seen "
+                "the captures (view_capture) and agreed to approve them. Pass captures "
+                "to approve only some; omit it to approve every capture of the run. "
+                "If the project has no baselines folder yet, one is set first "
+                "(baselines_dir, default 'baselines'). Returns what was written and "
+                "the re-rendered report.",
+                _schema(
+                    {
+                        "test": _TEST_ARG,
+                        "captures": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Capture names to approve.",
+                        },
+                        "baselines_dir": {
+                            "type": "string",
+                            "description": "Folder to use if the project has none, relative "
+                            "to project.json.",
+                        },
+                        "project": _PROJECT_ARG,
+                    },
+                    ("test",),
+                ),
+                self._approve_baseline,
+                read_only=False,
+                destructive=True,
+            ),
+            Tool(
                 "list_jobs",
                 "List jobs",
                 "List engine jobs (runs, scans, extracts) newest first, from both the "
@@ -452,6 +554,81 @@ class Toolset:
         )
         return self._job_status(job_id, _wait_seconds(args))
 
+    def _save_test(self, args: dict) -> dict:
+        project = self._project(args)
+        test = args.get("test")
+        if not isinstance(test, dict):
+            raise ToolError("`test` must be a JSON object")
+        body: dict = {"path": project, "test": test, "force": bool(args.get("overwrite", False))}
+        if isinstance(args.get("filename"), str) and args["filename"].strip():
+            body["filename"] = args["filename"].strip()
+        client = self.locator.client()
+        saved = client.post("/api/projects/tests/save", body)
+        target = Path(saved["test_path"]).resolve()
+        tests = client.post("/api/projects/tests/list", {"path": project})["tests"]
+        entry = next((t for t in tests if Path(t["abs_path"]).resolve() == target), None)
+        if entry is None:
+            raise ToolError(f"saved {target} but it is not in the project's test list")
+        self._reports.pop((project, str(entry.get("name"))), None)
+        return {"saved": _test_summary(entry), "next": "run it with run_test"}
+
+    def _scan_site(self, args: dict) -> dict:
+        project = self._project(args)
+        client = self.locator.client()
+        save = args.get("save")
+        not_saved_reason = None
+        if save is None:
+            loaded = client.post("/api/projects/load", {"path": project})
+            save = not (loaded.get("resolved") or {}).get("scan")
+            if not save:
+                not_saved_reason = (
+                    "the project already has a saved scan; run again with save=true to replace it"
+                )
+        body: dict = {"path": project, "headed": bool(args.get("headed", False))}
+        for key in ("max_depth", "max_pages", "rate_limit", "ignore_robots", "allow_cross_origin"):
+            if args.get(key) is not None:
+                body[key] = args[key]
+        job_id = client.start_job("scan", body)
+        self._job_logs[job_id] = _JobLog(save_scan=bool(save), not_saved_reason=not_saved_reason)
+        return self._job_status(job_id, _wait_seconds(args))
+
+    def _approve_baseline(self, args: dict) -> dict:
+        project = self._project(args)
+        test = self._resolve_test(project, _require_str(args, "test"))
+        client = self.locator.client()
+        out: dict = {}
+        loaded = client.post("/api/projects/load", {"path": project})
+        if not (loaded.get("resolved") or {}).get("baselines"):
+            folder = args.get("baselines_dir")
+            folder = folder.strip() if isinstance(folder, str) and folder.strip() else DEFAULT_BASELINES_DIR
+            client.post("/api/projects/baselines/path", {"path": project, "baselines": folder})
+            out["baselines_dir_set"] = folder
+        body: dict = {"path": project, "test": test["path"]}
+        captures = args.get("captures")
+        if captures is not None:
+            if not isinstance(captures, list) or not captures:
+                raise ToolError("`captures` must be a non-empty list of capture names")
+            body["captures"] = captures
+        result = client.post("/api/projects/baselines/approve", body)
+        out["baselines_dir"] = result.get("baselines_dir")
+        out["approved"] = [
+            {"capture": w.get("capture_name"), "action": w.get("action")}
+            for w in result.get("written") or []
+        ]
+        skipped = result.get("skipped") or []
+        unknown = [s.get("capture_name") for s in skipped if s.get("reason") == "unknown"]
+        if unknown:
+            out["unknown_captures"] = unknown
+        problems = [
+            {"capture": s.get("capture_name"), "reason": s.get("reason")}
+            for s in skipped
+            if s.get("reason") not in ("unknown", "not-selected")
+        ]
+        if problems:
+            out["skipped"] = problems
+        out["report"] = self._render_report({"project": project, "test": test["path"]})
+        return out
+
     def _wait_job(self, args: dict) -> dict:
         return self._job_status(_require_str(args, "job_id"), _wait_seconds(args))
 
@@ -509,17 +686,37 @@ class Toolset:
             "label": snap.get("label"),
             "origin": snap.get("origin"),
         }
-        if snap.get("kind") == "run":
+        kind = snap.get("kind")
+        if kind == "run":
             out["progress"] = run_progress(log.events)
+        elif kind == "scan":
+            out["progress"] = scan_progress(log.events)
         if state == "finished":
-            if snap.get("kind") == "run":
+            if kind == "run":
                 out["report"] = self._report_for_job(job_id, snap)
+            elif kind == "scan":
+                out.update(self._finish_scan(job_id, snap))
             else:
                 out["result"] = snap.get("result")
         elif state == "error":
             out["error"] = snap.get("error")
         elif state not in TERMINAL_STATES:
             out["hint"] = "still running: call wait_job with this job_id"
+        return out
+
+    def _finish_scan(self, job_id: str, snap: dict) -> dict:
+        log = self._job_logs[job_id]
+        site_map = (snap.get("result") or {}).get("site_map") or {}
+        out: dict = {"scan": scan_summary(site_map)}
+        if log.save_scan and log.saved_to is None:
+            saved = self.locator.client().post(
+                "/api/projects/scan/save", {"path": snap.get("project"), "site_map": site_map}
+            )
+            log.saved_to = saved.get("scan_path")
+        if log.saved_to:
+            out["saved_to"] = log.saved_to
+        elif log.not_saved_reason:
+            out["not_saved"] = log.not_saved_reason
         return out
 
     def _report_for_job(self, job_id: str, snap: dict) -> dict:
@@ -608,11 +805,14 @@ def _resolve_project_path(raw: str) -> str:
 
 @dataclass
 class _JobLog:
-    """Events fetched so far for one job, and its report once rendered."""
+    """Events fetched so far for one job, its report once rendered, and scan-save state."""
 
     events: list[dict] = field(default_factory=list)
     next: int = 0
     report: Optional[dict] = None
+    save_scan: Optional[bool] = None
+    saved_to: Optional[str] = None
+    not_saved_reason: Optional[str] = None
 
 
 def _wait_seconds(args: dict) -> float:

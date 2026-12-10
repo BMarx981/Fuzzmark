@@ -37,6 +37,25 @@ def set_scan_path(project_file: str | Path, scan: str | None) -> Project:
     return project
 
 
+def set_baselines_path(project_file: str | Path, baselines: str) -> Project:
+    """Set the project's `baselines` directory and rewrite the file.
+
+    Stored as written; a relative path resolves against the project file's
+    directory. Returns the reparsed `Project`.
+    """
+    path = Path(project_file)
+    raw = _read_raw(path)
+    baselines = baselines.strip()
+    if not baselines:
+        raise ProjectError("'baselines' must be a non-empty string")
+    raw["baselines"] = baselines
+    project = parse_project(raw, source_dir=path.parent)
+    path.write_text(
+        json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return project
+
+
 def set_base_url(project_file: str | Path, base_url: str) -> Project:
     """Set the project's `base_url` field and rewrite the file.
 

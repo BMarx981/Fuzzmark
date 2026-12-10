@@ -115,3 +115,48 @@ def _round(value: Any) -> Any:
 
 def _prune(value: dict, keep: tuple[str, ...] = ()) -> dict:
     return {k: v for k, v in value.items() if k in keep or v not in (None, [], {})}
+
+
+def scan_progress(events: Iterable[dict]) -> dict:
+    """Summarize a scan job's events: pages visited and skipped so far."""
+    out: dict[str, Any] = {"pages_found": 0, "pages_skipped": 0}
+    for e in events:
+        kind = e.get("event")
+        if kind == "started":
+            out["max_pages"] = e.get("max_pages")
+            out["max_depth"] = e.get("max_depth")
+        elif kind == "page_found":
+            out["pages_found"] += 1
+            out["last_page"] = e.get("url")
+        elif kind == "page_skipped":
+            out["pages_skipped"] += 1
+    return out
+
+
+def scan_summary(site_map: dict) -> dict:
+    """Summarize a finished scan's site map: every page, and skips grouped by reason."""
+    pages = [
+        _prune(
+            {
+                "url": p.get("url"),
+                "title": p.get("title"),
+                "depth": p.get("depth"),
+                "ctas": len(p.get("ctas") or []),
+                "error": p.get("error"),
+            }
+        )
+        for p in site_map.get("pages") or []
+    ]
+    skipped: dict[str, int] = {}
+    for s in site_map.get("skipped") or []:
+        reason = str(s.get("reason"))
+        skipped[reason] = skipped.get(reason, 0) + 1
+    return _prune(
+        {
+            "base_url": site_map.get("base_url"),
+            "page_count": len(pages),
+            "pages": pages,
+            "skipped_by_reason": skipped,
+        },
+        keep=("pages",),
+    )

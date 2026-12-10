@@ -34,6 +34,7 @@ from ..project import (
     init_project,
     load_project,
     set_base_url,
+    set_baselines_path,
     set_scan_path,
 )
 from ..report import Report, render_report
@@ -552,14 +553,18 @@ def _last_run_result(project: Project, test_rel: str) -> dict:
 def _projects_baselines_approve(payload: dict) -> dict:
     """Promote captures from a run result into the project's baselines directory.
 
-    Requires the project to declare a `baselines` path. Accepts an optional
-    `captures: [name, ...]` whitelist and a `dry_run` flag mirroring the CLI.
+    The run result comes from `result`, or from the last saved run of `test`
+    (a project-relative test path). Requires the project to declare a
+    `baselines` path. Accepts an optional `captures: [name, ...]` whitelist and
+    a `dry_run` flag mirroring the CLI.
     """
     path = _require_str(payload, "path")
-    run_result = payload.get("result")
-    if not isinstance(run_result, dict):
-        raise RouteError(400, "'result' must be a JSON object (a RunResult dict)")
     project = _load_project(path)
+    run_result = payload.get("result")
+    if run_result is None and payload.get("test") is not None:
+        run_result = _last_run_result(project, _require_str(payload, "test"))
+    if not isinstance(run_result, dict):
+        raise RouteError(400, "'result' must be a JSON object (a RunResult dict), or pass 'test'")
 
     baselines = project.baselines_resolved
     if baselines is None:
@@ -584,6 +589,20 @@ def _projects_baselines_approve(payload: dict) -> dict:
     plan = plan_approval(run_result, baselines, capture_names=capture_names)
     result = apply_approval(plan, dry_run=dry_run)
     return result.to_dict()
+
+
+def _projects_baselines_path(payload: dict) -> dict:
+    """Set the project's baselines directory (relative to the project file)."""
+    path = _require_str(payload, "path")
+    baselines = _require_str(payload, "baselines")
+    project_file = Path(path)
+    if not project_file.exists():
+        raise RouteError(400, f"project file not found: {project_file}")
+    try:
+        project = set_baselines_path(project_file, baselines)
+    except ProjectError as exc:
+        raise RouteError(400, str(exc)) from exc
+    return _project_payload(path, project)
 
 
 def _opt_threshold(value: object) -> float:
@@ -921,6 +940,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/tests/list"): _projects_tests_list,
     ("POST", "/api/projects/tests/report"): _projects_tests_report,
     ("POST", "/api/projects/baselines/approve"): _projects_baselines_approve,
+    ("POST", "/api/projects/baselines/path"): _projects_baselines_path,
     ("GET", "/api/jobs"): _jobs_list,
     ("POST", "/api/jobs/run"): _jobs_run_start,
     ("POST", "/api/jobs/scan"): _jobs_scan_start,
