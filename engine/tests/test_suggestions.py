@@ -14,8 +14,13 @@ from fuzzmark.suggestions import (
     FORMAT_INVALID,
     FORMAT_VALID,
     I18N,
+    LAYOUT,
     SECURITY,
     TYPE_SPECIFIC,
+    Suggestion,
+    load_custom_tables,
+    merge_tables,
+    security_values,
     suggest,
     suggest_all,
 )
@@ -237,3 +242,79 @@ class TestSuggestAll:
         assert set(out.keys()) == {"#a", "#b"}
         assert all(x.field_ref == "#a" for x in out["#a"])
         assert all(x.field_ref == "#b" for x in out["#b"])
+
+
+class TestLayout:
+    """Layout-breaking rows: free-text fields only, trimmed by maxlength."""
+
+    @staticmethod
+    def _layout(field: Field, **kw) -> list:
+        return [x for x in suggest(field, **kw) if x.category == LAYOUT]
+
+    def test_layout_is_a_known_category(self):
+        assert LAYOUT in CATEGORIES
+
+    def test_text_search_and_textarea_get_every_row_without_maxlength(self):
+        for field in (_field(type="text"), _field(type="search"), _field(kind="textarea", type=None)):
+            labels = {x.label for x in self._layout(field)}
+            assert any(l.startswith("long unbroken word") for l in labels)
+            assert any(l.startswith("long text") for l in labels)
+            assert {
+                "long multi-part name",
+                "long surname",
+                "zero-width characters inside text",
+                "only zero-width characters",
+                "stacked combining marks",
+            } <= labels
+
+    def test_unknown_input_type_falls_back_to_text_rows(self):
+        assert self._layout(_field(type="postcode"))
+
+    def test_rows_probe_what_they_claim(self):
+        rows = {x.label.split(" (")[0]: x.value for x in self._layout(_field())}
+        word = rows["long unbroken word"]
+        assert len(word) >= 100 and not any(ch.isspace() for ch in word)
+        assert 4900 <= len(rows["long text"]) <= 5100
+        assert " " in rows["long text"]
+        assert "​" in rows["zero-width characters inside text"]
+        assert rows["only zero-width characters"].strip("​") == ""
+        assert any(0x300 <= ord(ch) <= 0x36F for ch in rows["stacked combining marks"])
+
+    def test_other_types_get_no_layout_rows(self):
+        for input_type in ("email", "tel", "url", "password", "number", "date", "color"):
+            assert not self._layout(_field(type=input_type)), input_type
+        opts = [Option("DE", "Delaware")]
+        assert not self._layout(_field(kind="select", type=None, options=opts))
+
+    def test_maxlength_drops_rows_longer_than_it(self):
+        rows = self._layout(_field(type="text", maxlength=60))
+        assert rows
+        assert all(len(x.value) <= 60 for x in rows)
+        labels = {x.label for x in rows}
+        assert not any(l.startswith("long text") for l in labels)
+        assert not any(l.startswith("long unbroken word") for l in labels)
+        assert "stacked combining marks" in labels
+
+    def test_maxlength_counts_utf16_units(self):
+        emoji = Suggestion(LAYOUT, "\U0001F600" * 30, "emoji run")
+        tables = {"text": (emoji,)}
+        assert not self._layout(_field(maxlength=59), tables=tables)
+        assert self._layout(_field(maxlength=60), tables=tables)
+
+    def test_maxlength_leaves_other_categories_alone(self):
+        s = suggest(_field(type="password", maxlength=10))
+        assert any(x.label == "very long password" for x in s)
+
+    def test_layout_rows_are_not_security_values(self):
+        values = {x.value for x in self._layout(_field())}
+        assert not values & security_values()
+
+    def test_custom_tables_accept_layout_rows(self, tmp_path):
+        path = tmp_path / "tables.json"
+        path.write_text(
+            '{"tables": {"text": {"extend": ['
+            '{"category": "layout", "value": "ﷺﷺﷺ", "label": "wide ligatures"}]}}}',
+            encoding="utf-8",
+        )
+        merged = merge_tables(load_custom_tables(path))
+        assert any(x.label == "wide ligatures" for x in self._layout(_field(), tables=merged))

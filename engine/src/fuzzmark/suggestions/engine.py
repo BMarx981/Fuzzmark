@@ -10,6 +10,7 @@ from .models import (
     EMPTY,
     FORMAT_INVALID,
     FORMAT_VALID,
+    LAYOUT,
     SECURITY,
     Suggestion,
 )
@@ -64,6 +65,18 @@ def _numeric_boundaries(field: Field) -> list[Suggestion]:
     return out
 
 
+def _fits_maxlength(s: Suggestion, field: Field) -> bool:
+    """False for a layout row longer than the field's `maxlength`.
+
+    Length is counted in UTF-16 code units, as the browser counts `maxlength`.
+    The field's own boundary rows already probe that length.
+    """
+    maxlength = field.validation.maxlength
+    if s.category != LAYOUT or maxlength is None:
+        return True
+    return len(s.value.encode("utf-16-le")) // 2 <= maxlength
+
+
 def _select_suggestions(field: Field) -> list[Suggestion]:
     out: list[Suggestion] = []
     for opt in field.options:
@@ -107,7 +120,7 @@ def suggest(
     deduped: list[Suggestion] = []
     for s in suggestions:
         dedup_key = (s.category, s.value)
-        if dedup_key in seen:
+        if dedup_key in seen or not _fits_maxlength(s, field):
             continue
         seen.add(dedup_key)
         deduped.append(s.with_field(field.selector))

@@ -196,7 +196,9 @@ class Toolset:
                 "Suggest fuzz values",
                 "Rule-based fuzzing suggestions per form field, each with a category "
                 "(empty, boundary, format-valid, format-invalid, security, i18n, "
-                "type-specific), a value, and a label. Pass `url` to extract the page's "
+                "type-specific, layout), a value, and a label. Layout values (long "
+                "words and text, invisible and stacked characters, long names) make "
+                "pages break where the input is shown again. Pass `url` to extract the page's "
                 "fields first, or `fields` exactly as extract_fields returned them.",
                 _schema(
                     {

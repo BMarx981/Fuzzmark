@@ -3,6 +3,12 @@
 Pure data: every entry is a fixed (category, value, label) row keyed off a
 field's `type`. Boundary suggestions that depend on a field's own validation
 attributes are computed in `engine.py`, not stored here.
+
+Layout rows are values that make a page's layout break where the input is
+shown again: a word with no break opportunities, about 5,000 characters of
+text, invisible and stacked characters, and long real-world names. They
+belong to free-text fields only. `engine.py` drops any that are longer than a
+field's `maxlength`, since the boundary rows already cover that length.
 """
 
 from __future__ import annotations
@@ -11,9 +17,32 @@ from .models import (
     FORMAT_INVALID,
     FORMAT_VALID,
     I18N,
+    LAYOUT,
     SECURITY,
     TYPE_SPECIFIC,
     Suggestion,
+)
+
+
+_UNBROKEN_WORD = "Pneumonoultramicroscopicsilicovolcanoconiosis" * 3
+
+_LONG_TEXT = ("The quick brown fox jumps over the lazy dog. " * 112).rstrip()
+
+_STACKED_MARKS = "\u0301\u0316\u0327\u0336\u0350\u0363\u0489"
+
+
+_LAYOUT: tuple[Suggestion, ...] = (
+    Suggestion(LAYOUT, _UNBROKEN_WORD, f"long unbroken word ({len(_UNBROKEN_WORD)} characters)"),
+    Suggestion(
+        LAYOUT,
+        "María Guadalupe del Carmen Fernández-Rodríguez de la Santísima Trinidad",
+        "long multi-part name",
+    ),
+    Suggestion(LAYOUT, "Hubert Blaine Wolfeschlegelsteinhausenbergerdorff Sr.", "long surname"),
+    Suggestion(LAYOUT, "zero\u200bwidth\u200cjoin\u200dand\ufeffmarks", "zero-width characters inside text"),
+    Suggestion(LAYOUT, "\u200b\u200b\u200b", "only zero-width characters"),
+    Suggestion(LAYOUT, "".join(c + _STACKED_MARKS for c in "Zalgo"), "stacked combining marks"),
+    Suggestion(LAYOUT, _LONG_TEXT, f"long text ({len(_LONG_TEXT):,} characters)"),
 )
 
 
@@ -30,7 +59,7 @@ _GENERIC_TEXT: tuple[Suggestion, ...] = (
 
 _TEXT: tuple[Suggestion, ...] = _GENERIC_TEXT + (
     Suggestion(FORMAT_VALID, "Quick brown fox", "ordinary text"),
-)
+) + _LAYOUT
 
 
 _EMAIL: tuple[Suggestion, ...] = (

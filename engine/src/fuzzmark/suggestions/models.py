@@ -13,8 +13,18 @@ FORMAT_INVALID = "format-invalid"
 SECURITY = "security"
 I18N = "i18n"
 TYPE_SPECIFIC = "type-specific"
+LAYOUT = "layout"
 
-CATEGORIES = (EMPTY, BOUNDARY, FORMAT_VALID, FORMAT_INVALID, SECURITY, I18N, TYPE_SPECIFIC)
+CATEGORIES = (
+    EMPTY,
+    BOUNDARY,
+    FORMAT_VALID,
+    FORMAT_INVALID,
+    SECURITY,
+    I18N,
+    TYPE_SPECIFIC,
+    LAYOUT,
+)
 
 
 @dataclass(frozen=True)
