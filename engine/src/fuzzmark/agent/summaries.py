@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from .values import is_long, preview
 
 LIST_LIMIT = 10
 
@@ -155,7 +156,7 @@ def _outcome_item(o: dict) -> dict:
             "step": o.get("step_index"),
             "viewport": o.get("viewport"),
             "selector": o.get("selector"),
-            "value": o.get("value"),
+            "value": preview(o["value"]) if is_long(o.get("value")) else o.get("value"),
             "expected": o.get("expected"),
             "outcome": o.get("outcome"),
             "verdict": o.get("verdict"),

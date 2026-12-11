@@ -211,6 +211,41 @@ class TestToolset:
         from_fields = toolset.call("suggest_values", {"fields": extracted})
         assert from_fields == from_url
 
+    def test_long_values_come_as_refs_that_save_test_expands(
+        self, toolset: Toolset, project: Path, stub_browser: dict
+    ) -> None:
+        from fuzzmark.agent import ToolError
+
+        toolset.call("open_project", {"path": str(project)})
+        rows = toolset.call("suggest_values", {"url": "http://x/"})["fields"][0]["suggestions"]
+        long_rows = [s for s in rows if "value_ref" in s]
+        assert long_rows
+        assert all("value" not in s for s in long_rows)
+        assert all(len(s["value"]) <= 80 for s in rows if "value" in s)
+        row = next(s for s in long_rows if s["label"] == "exactly maxlength (120)")
+        assert row["preview"].endswith("… (120 characters)")
+        over = next(s for s in long_rows if s["label"] == "one over maxlength (121)")
+        assert over["expect"] == "rejected"
+
+        def test(fill: dict) -> dict:
+            return {"name": "Long", "flow": [
+                {"kind": "visit", "url": "http://x/"},
+                {"kind": "fill", "selector": "#email", **fill},
+                {"kind": "capture", "name": "filled"},
+            ]}
+
+        toolset.call("save_test", {"test": test({"value_ref": row["value_ref"]})})
+        saved = json.loads((project.parent / "tests" / "Long.json").read_text())
+        fill = saved["flow"][1]
+        assert "value_ref" not in fill
+        assert len(fill["value"]) == 120
+
+        with pytest.raises(ToolError, match="unknown value_ref 'vnope'"):
+            toolset.call("save_test", {"test": test({"value_ref": "vnope"}), "overwrite": True})
+        with pytest.raises(ToolError, match="both value and value_ref"):
+            toolset.call("save_test", {"test": test({"value": "a", "value_ref": row["value_ref"]}),
+                                       "overwrite": True})
+
     def test_suggest_needs_url_or_fields(self, toolset: Toolset, project: Path) -> None:
         from fuzzmark.agent import ToolError
 

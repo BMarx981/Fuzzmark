@@ -393,6 +393,20 @@ class TestSummaries:
         assert summary["failed_requests_total"] == 25
         assert summary["report_html"] == "/r/index.html"
 
+    def test_report_summary_shortens_long_outcome_values(self) -> None:
+        body = {
+            "report": {
+                "test_name": "t",
+                "outcomes": [
+                    {"selector": "#a", "value": "a" * 5039, "verdict": "undetermined"},
+                    {"selector": "#b", "value": "short", "verdict": "rejected-valid"},
+                ],
+            },
+        }
+        summary = report_summary(body)
+        assert summary["undetermined"][0]["value"] == "a" * 40 + "… (5,039 characters)"
+        assert summary["findings"][0]["value"] == "short"
+
 
 class TestJobLogRoute:
     def test_since_pages_through_events(

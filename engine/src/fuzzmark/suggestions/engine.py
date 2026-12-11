@@ -75,6 +75,8 @@ def _resolve_expect(s: Suggestion, field: Field) -> Suggestion:
 
 _STRIPS_WHITESPACE = ("email", "url")
 
+_TOGGLED = frozenset({"checkbox", "radio", "file"})
+
 
 def _empty_required(field: Field) -> list[Suggestion]:
     """Blank and whitespace-only rows for a required field.
@@ -177,11 +179,16 @@ def suggest(
     Each suggestion's `expect` is resolved for this field: the row's own
     expectation, else its category's default (see `_resolve_expect`).
 
+    Checkboxes, radios (ARIA switches included), and file inputs get none:
+    they take a check, uncheck, or file, never a typed value.
+
     The function is pure: same field in, same suggestions out, no I/O. Pass
     `tables` to override the built-in `TYPE_TABLES` map (e.g. with the result
     of `suggestions.custom.merge_tables`).
     """
     type_tables = tables if tables is not None else TYPE_TABLES
+    if field.kind == "input" and field.type in _TOGGLED:
+        return []
     suggestions: list[Suggestion] = []
     suggestions.extend(_empty_required(field))
 

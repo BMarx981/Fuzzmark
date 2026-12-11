@@ -23,6 +23,7 @@ from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
 from .images import ImageError, prepare_image
 from .summaries import report_summary, run_progress, scan_progress, scan_summary
+from .values import LONG_VALUE, is_long, preview, ref_for
 
 
 PROJECT_FILENAME = "project.json"
@@ -107,6 +108,7 @@ class Toolset:
         self._tools = {t.name: t for t in self._build()}
         self._job_logs: dict[str, _JobLog] = {}
         self._reports: dict[tuple[str, str], dict] = {}
+        self._values: dict[str, str] = {}
 
     def definitions(self) -> list[dict]:
         return [t.definition() for t in self._tools.values()]
@@ -201,6 +203,9 @@ class Toolset:
                 "pages break where the input is shown again. A suggestion's `expect` "
                 "(accepted or rejected) is what a correct form does with the value; copy it "
                 "onto the fill step as is, and leave it off where the suggestion has none. "
+                f"A value over {LONG_VALUE} characters comes as a `value_ref` and a `preview` "
+                "instead of `value`: put {\"value_ref\": ...} on the fill step in place of "
+                "`value`, and save_test fills in the full value. "
                 "Pass `url` to extract the page's "
                 "fields first, or `fields` exactly as extract_fields returned them.",
                 _schema(
@@ -340,7 +345,8 @@ class Toolset:
                 "tested, when the user wants that. The flow must start with a visit "
                 "step and contain a capture, an expect step, or a fill with expect; capture "
                 "names are unique. Steps: {\"kind\": \"visit\", \"url\"}; {\"kind\": \"fill\", "
-                "\"selector\", \"value\", \"expect\"?: accepted|rejected} where expect comes "
+                "\"selector\", \"value\" or \"value_ref\", \"expect\"?: accepted|rejected} where "
+                "value_ref and expect come "
                 "from suggest_values, at most one fill with expect per submit, and a submit "
                 "or click must follow it before the next visit; {\"kind\": \"interact\", \"selector\", \"action\": "
                 "click|check|uncheck|select_option, \"value\" (select_option only)}; "
@@ -563,13 +569,52 @@ class Toolset:
                         "name": f.get("name"),
                         "label": f.get("label"),
                         "suggestions": [
-                            _prune({k: v for k, v in s.items() if k != "field_ref"})
-                            for s in by_selector.get(selector) or []
+                            self._agent_suggestion(s) for s in by_selector.get(selector) or []
                         ],
                     }
                 )
             )
         return {"field_count": len(out), "fields": out}
+
+    def _agent_suggestion(self, s: dict) -> dict:
+        """A suggestion as the agent sees it, a long value swapped for a reference."""
+        value = s.get("value")
+        if not is_long(value):
+            return _prune({k: v for k, v in s.items() if k != "field_ref"})
+        ref = ref_for(value)
+        self._values[ref] = value
+        out: dict = {}
+        for k, v in s.items():
+            if k == "value":
+                out["value_ref"] = ref
+                out["preview"] = preview(value)
+            elif k != "field_ref":
+                out[k] = v
+        return _prune(out)
+
+    def _expand_values(self, test: dict) -> dict:
+        """Put the full value back in place of each step's `value_ref`."""
+        flow = test.get("flow")
+        if not isinstance(flow, list):
+            return test
+        steps = []
+        for i, step in enumerate(flow):
+            if isinstance(step, dict) and "value_ref" in step:
+                if "value" in step:
+                    raise ToolError(f"step {i} has both value and value_ref; give one")
+                ref = step["value_ref"]
+                value = self._values.get(ref) if isinstance(ref, str) else None
+                if value is None:
+                    raise ToolError(
+                        f"step {i}: unknown value_ref {ref!r}; call suggest_values for "
+                        "the page again and use a value_ref it returns"
+                    )
+                step = {
+                    ("value" if k == "value_ref" else k): (value if k == "value_ref" else v)
+                    for k, v in step.items()
+                }
+            steps.append(step)
+        return {**test, "flow": steps}
 
     def _get_review_state(self, args: dict) -> dict:
         query = None if args.get("all_projects") else {"project": self._project(args)}
@@ -631,6 +676,7 @@ class Toolset:
         test = args.get("test")
         if not isinstance(test, dict):
             raise ToolError("`test` must be a JSON object")
+        test = self._expand_values(test)
         body: dict = {"path": project, "test": test, "force": bool(args.get("overwrite", False))}
         if isinstance(args.get("filename"), str) and args["filename"].strip():
             body["filename"] = args["filename"].strip()

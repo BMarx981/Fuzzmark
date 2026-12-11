@@ -130,6 +130,10 @@ class TestTypeRoutes:
         s = suggest(_field(type="madeuptype"))
         assert SECURITY in _categories(s)
 
+    @pytest.mark.parametrize("type", ["checkbox", "radio", "file"])
+    def test_controls_that_take_no_typed_value_get_none(self, type):
+        assert suggest(_field(type=type, required=True)) == []
+
     def test_textarea_includes_multiline(self):
         s = suggest(_field(kind="textarea", type=None))
         assert any("\n" in x.value for x in s)

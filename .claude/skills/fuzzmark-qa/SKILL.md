@@ -17,7 +17,8 @@ them in and the rules that go with them.
    - Existing test: `list_tests`.
    - New test: `scan_site` (if the project has no scan) → `list_pages` →
      `extract_fields` / `extract_ctas` on the page → `suggest_values` →
-     `save_test`. Fix and resave if the engine rejects it.
+     `save_test`. Fix and resave if the engine rejects it. A long value
+     comes as a `value_ref`; put that on the fill step in place of `value`.
 3. `run_test`. If it comes back still running, call `wait_job` with its
    `job_id` until it finishes.
 4. Read the report. For every capture in `needs_review`, call `view_capture`
