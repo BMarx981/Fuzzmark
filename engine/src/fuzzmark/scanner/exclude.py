@@ -61,7 +61,8 @@ class ExcludeRule:
         return False
 
 
-_LOGOUT_WORDS = r"(logout|log[-_]out|signout|sign[-_]out)"
+_LOGOUT_WORDS = r"(?:log|sign)[-_]?(?:out|off)"
+_LOGOUT_VALUE = re.compile(rf"(?i)^{_LOGOUT_WORDS}$")
 
 _DESTRUCTIVE_QUERY_ACTION = re.compile(
     r"(?i)^(trash|untrash|delete|delete[-_]\w+|remove|destroy|"
@@ -74,8 +75,14 @@ DEFAULT_EXCLUDE_RULES: tuple[ExcludeRule, ...] = (
     ExcludeRule(
         name="logout",
         description="Session-destroying links",
-        path_pattern=re.compile(r"(?i)(/logout\b|/signout\b|/log[-_]out\b)"),
-        query_values=(("action", re.compile(rf"(?i)^{_LOGOUT_WORDS}$")),),
+        path_pattern=re.compile(
+            r"(?i)[/_.-](?:(?:log|sign)[-_]?out(?![a-z])|(?:log|sign)[-_]?off(?=$|[/.]))"
+        ),
+        query_keys=frozenset({"logout", "signout"}),
+        query_values=tuple(
+            (key, _LOGOUT_VALUE)
+            for key in ("action", "do", "mode", "op", "task", "page", "view")
+        ),
     ),
     ExcludeRule(
         name="admin-destructive",

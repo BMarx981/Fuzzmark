@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from .store import write_session
+
 
 @dataclass(frozen=True)
 class SessionCaptureResult:
@@ -64,7 +66,6 @@ def capture_session(
     from playwright.sync_api import sync_playwright
 
     out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
     width, height = viewport
     timeout_ms = int(timeout_s * 1000)
 
@@ -87,7 +88,8 @@ def capture_session(
                 closed_by = "navigation"
 
             final_url = page.url
-            state = context.storage_state(path=str(out))
+            state = context.storage_state()
+            write_session(out, state)
         finally:
             context.close()
             browser.close()

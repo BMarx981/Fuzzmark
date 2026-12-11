@@ -1,5 +1,6 @@
 """Crawl a target within bounds and produce a selectable site map."""
 
+from .access import ACCESS_DENIED, HAS_PASSWORD_JS, LOGIN_REQUIRED, classify_access
 from .crawler import FetchResult, bfs_crawl, crawl
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
 from .models import CrawlBounds, Page, SiteMap, SkippedUrl
@@ -17,6 +18,10 @@ __all__ = [
     "ExcludeRule",
     "DEFAULT_EXCLUDE_RULES",
     "is_excluded",
+    "ACCESS_DENIED",
+    "HAS_PASSWORD_JS",
+    "LOGIN_REQUIRED",
+    "classify_access",
     "normalize_url",
     "same_origin",
     "is_http_like",

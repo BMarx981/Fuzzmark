@@ -7,6 +7,7 @@ import '../state/providers.dart';
 import '../state/scan_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'login_panel.dart';
 
 class ScanScreen extends ConsumerStatefulWidget {
   const ScanScreen({
@@ -33,6 +34,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   late final TextEditingController _baseUrl =
       TextEditingController(text: widget.project.baseUrl);
   late String _persistedBaseUrl = widget.project.baseUrl;
+  late FuzzmarkProject _project = widget.project;
   bool _ignoreRobots = false;
   bool _allowCrossOrigin = false;
   bool _showBounds = false;
@@ -80,37 +82,72 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     );
   }
 
-  Future<void> _runScan() async {
-    final bounds = _readBounds();
-    if (bounds == null) return;
+  void _projectUpdated(FuzzmarkProject updated) {
+    widget.onProjectUpdated(updated);
+    setState(() => _project = updated);
+  }
+
+  /// Saves an edited base URL to the project; false when that failed.
+  Future<bool> _persistBaseUrl() async {
     final url = _baseUrl.text.trim();
     if (url.isEmpty) {
       _showError('Base URL must not be empty');
-      return;
+      return false;
     }
+    if (url == _persistedBaseUrl) return true;
+    try {
+      final updated = await ref.read(apiProvider).setBaseUrl(
+            projectPath: widget.project.path,
+            baseUrl: url,
+          );
+      if (!mounted) return false;
+      _projectUpdated(updated);
+      setState(() => _persistedBaseUrl = updated.baseUrl);
+      return true;
+    } on EngineApiException catch (e) {
+      _setLocalError(e.message);
+    } catch (e) {
+      _setLocalError(e.toString());
+    }
+    return false;
+  }
+
+  Future<void> _runScan() async {
+    final bounds = _readBounds();
+    if (bounds == null) return;
     setState(() {
       _localError = null;
       _selected.clear();
     });
-    try {
-      if (url != _persistedBaseUrl) {
-        final updated = await ref.read(apiProvider).setBaseUrl(
-              projectPath: widget.project.path,
-              baseUrl: url,
-            );
-        if (!mounted) return;
-        widget.onProjectUpdated(updated);
-        setState(() => _persistedBaseUrl = updated.baseUrl);
-      }
-    } on EngineApiException catch (e) {
-      _setLocalError(e.message);
-      return;
-    } catch (e) {
-      _setLocalError(e.toString());
-      return;
-    }
+    if (!await _persistBaseUrl()) return;
     _controller.reset();
     await _controller.start(bounds);
+  }
+
+  Future<void> _logIn() async {
+    setState(() => _localError = null);
+    if (!await _persistBaseUrl() || !mounted) return;
+    final updated = await showDialog<FuzzmarkProject>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => LoginDialog(project: _project),
+    );
+    if (updated == null || !mounted) return;
+    _projectUpdated(updated);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Login saved. Scan to reach the pages behind it.')));
+  }
+
+  Future<void> _removeLogin() async {
+    setState(() => _localError = null);
+    try {
+      final updated = await ref.read(apiProvider).clearLogin(_projectPath);
+      if (mounted) _projectUpdated(updated);
+    } on EngineApiException catch (e) {
+      _setLocalError(e.message);
+    } catch (e) {
+      _setLocalError(e.toString());
+    }
   }
 
   Future<void> _cancelScan() => _controller.cancel();
@@ -133,7 +170,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             siteMap: filtered,
           );
       if (!mounted) return;
-      widget.onProjectUpdated(updated);
+      _projectUpdated(updated);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Saved ${_selected.length} pages to scan.json')),
       );
@@ -195,7 +232,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       _selected.clear();
       if (value) {
         for (final p in result.pages) {
-          if (p.error == null) _selected.add(p.url);
+          if (p.isReachable) _selected.add(p.url);
         }
       }
     });
@@ -210,7 +247,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           ..clear()
           ..addAll(
             nextResult.pages
-                .where((p) => p.error == null)
+                .where((p) => p.isReachable)
                 .map((p) => p.url),
           );
       });
@@ -263,6 +300,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _header(context, state),
+                const SizedBox(height: 12),
+                LoginPanel(
+                  project: _project,
+                  enabled: !busy,
+                  onLogIn: _logIn,
+                  onRemove: _removeLogin,
+                ),
                 const SizedBox(height: 12),
                 _boundsPanel(context, busy),
                 const SizedBox(height: 12),
@@ -368,9 +412,10 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
         border: Border.all(color: c.border, width: 0.5),
       ),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: Material(
+        type: MaterialType.transparency,
         child: ExpansionTile(
+          shape: const Border(),
           initiallyExpanded: _showBounds,
           onExpansionChanged: (v) => setState(() => _showBounds = v),
           tilePadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -485,7 +530,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       );
     }
     final allSelected = result.pages
-        .where((p) => p.error == null)
+        .where((p) => p.isReachable)
         .every((p) => _selected.contains(p.url));
     final anySelected = _selected.isNotEmpty;
     return Column(
@@ -517,6 +562,10 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           ],
         ),
         const SizedBox(height: FuzzSpace.md),
+        if (_loginNotice(result) case final notice?) ...[
+          _statusBanner(context, icon: Icons.lock_outline, text: notice),
+          const SizedBox(height: FuzzSpace.md),
+        ],
         Expanded(
           child: Container(
             decoration: BoxDecoration(
@@ -524,7 +573,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
               borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
               border: Border.all(color: c.border, width: 0.5),
             ),
-            child: ClipRRect(
+            child: Material(
+              type: MaterialType.transparency,
+              clipBehavior: Clip.antiAlias,
               borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
               child: ListView.separated(
                 itemCount: result.pages.length + result.skipped.length,
@@ -544,6 +595,22 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         ),
       ],
     );
+  }
+
+  /// What a login kept this scan from reaching, or null when nothing did.
+  String? _loginNotice(ScanResult result) {
+    if (result.loginExpired) {
+      return 'The saved login no longer works, so this scan saw only public '
+          'pages. Log in again, then re-scan.';
+    }
+    final n = result.loginRequiredCount;
+    if (n == 0) return null;
+    final pages = n == 1 ? '1 page' : '$n pages';
+    return result.loggedIn
+        ? '$pages asked for a login even though the scan was logged in. The '
+            'account may not have access, or the site ended the session.'
+        : '$pages asked for a login. Log in above, then re-scan to see what '
+            'is behind it.';
   }
 
   Widget _liveScanBody(BuildContext context, ScanState state) {
@@ -579,7 +646,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                     borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
                     border: Border.all(color: c.border, width: 0.5),
                   ),
-                  child: ClipRRect(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    clipBehavior: Clip.antiAlias,
                     borderRadius:
                         const BorderRadius.all(FuzzSpace.cardRadius),
                     child: ListView.separated(
@@ -613,7 +682,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         style: FuzzText.body.copyWith(color: c.textPrimary),
       ),
       subtitle: Text(
-        hasError ? 'error: ${page.error}' : page.url,
+        hasError ? 'error: ${page.error}' : _pageLine(page.url, page.access),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: FuzzText.mono
@@ -649,7 +718,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         style: FuzzText.body.copyWith(color: c.textPrimary),
       ),
       subtitle: Text(
-        hasError ? 'error: ${page.error}' : page.url,
+        hasError ? 'error: ${page.error}' : _pageLine(page.url, page.access),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: FuzzText.mono
@@ -681,6 +750,12 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 }
 
+String _pageLine(String url, String? access) => switch (access) {
+      'login-required' => 'needs a login: $url',
+      'access-denied' => 'access denied: $url',
+      _ => url,
+    };
+
 Widget _statusBanner(BuildContext context,
     {required IconData icon, required String text}) {
   final c = context.fuzz;
@@ -696,7 +771,10 @@ Widget _statusBanner(BuildContext context,
       children: [
         Icon(icon, size: 18, color: c.textSecondary),
         const SizedBox(width: 8),
-        Text(text, style: FuzzText.body.copyWith(color: c.textPrimary)),
+        Expanded(
+          child: Text(text,
+              style: FuzzText.body.copyWith(color: c.textPrimary)),
+        ),
       ],
     ),
   );

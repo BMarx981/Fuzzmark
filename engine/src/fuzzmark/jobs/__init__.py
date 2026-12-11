@@ -8,7 +8,8 @@ arrive. Multiple SSE subscribers can read the same job concurrently —
 each holds its own index into the list.
 
 A `threading.Event` cancel flag is checked by the worker between steps
-via `check_cancel`. The registry is a module-level `dict` guarded by a
+via `check_cancel`. `Job.done_event` is the opposite signal, for a job that
+waits on the user (a login): finish with what you have. The registry is a module-level `dict` guarded by a
 lock for read-modify-write. The engine is a single process; completed
 jobs stay in memory for the process lifetime, which is fine at desktop
 scale.
@@ -51,6 +52,7 @@ class Job:
     state: str = STATE_PENDING
     events: list[dict] = field(default_factory=list)
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    done_event: threading.Event = field(default_factory=threading.Event)
     origin: str = ORIGIN_APP
     project: Optional[str] = None
     label: Optional[str] = None

@@ -25,6 +25,8 @@ _OPTIONAL_STR_FIELDS = (
     "baselines",
     "success_selector",
     "success_text",
+    "login_url",
+    "login_landing",
 )
 
 

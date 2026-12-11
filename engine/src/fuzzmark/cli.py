@@ -45,11 +45,18 @@ from .project import (
     ProjectViewport,
     init_project,
     load_project,
+    set_login,
 )
 from .report import render_report
 from .scanner import CrawlBounds, crawl
 from .server import serve_forever
-from .sessions import SessionError, capture_session, validate_session
+from .sessions import (
+    SessionError,
+    capture_login,
+    capture_session,
+    validate_session,
+    write_project_session,
+)
 from .suggestions import load_custom_tables, merge_tables, suggest, suggest_site
 
 
@@ -406,6 +413,14 @@ def _configure_mcp_logging(log_path: Path) -> None:
 
 
 def _cmd_session(args: argparse.Namespace) -> None:
+    project = _load_project_arg(args)
+    if project is not None:
+        _login_project(args, project)
+        return
+    if not args.url:
+        raise SystemExit("session: pass a login URL or --project <project.json>")
+    if not args.out:
+        raise SystemExit("session: pass --out, or --project to save the login to a project")
     result = capture_session(
         args.url,
         args.out,
@@ -414,6 +429,31 @@ def _cmd_session(args: argparse.Namespace) -> None:
         headless=args.headless,
     )
     json.dump(result.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
+
+
+def _login_project(args: argparse.Namespace, project: Project) -> None:
+    """Log in, check that the login replays, and wire it into the project."""
+    if args.out:
+        raise SystemExit("session: --project chooses where the login is saved; drop --out")
+    try:
+        result = capture_login(
+            args.url or project.login_url or project.base_url,
+            site_url=project.base_url,
+            wait_for_url=args.wait_for_url,
+            timeout_s=args.timeout,
+            headless=args.headless,
+        )
+    except SessionError as exc:
+        raise SystemExit(f"session: {exc}") from exc
+    session = write_project_session(args.project, result.state)
+    set_login(
+        args.project,
+        session=session,
+        login_url=result.login_url,
+        login_landing=result.landing_url,
+    )
+    json.dump(result.to_dict() | {"session": session}, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
 
 
@@ -484,9 +524,22 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         rate_limit_seconds=args.rate_limit,
     )
     session = _resolve_session_arg(args, project)
-    site = crawl(url, bounds, headless=not args.headed, session=session)
+    uses_project_login = project is not None and not args.session
+    site = crawl(
+        url,
+        bounds,
+        headless=not args.headed,
+        session=session,
+        landing_url=project.login_landing if uses_project_login else None,
+    )
     json.dump(site.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
+    if site.login_expired:
+        print(
+            "scan: the saved login has expired, so pages behind it were not scanned; "
+            "log in again with `fuzzmark session --project`",
+            file=sys.stderr,
+        )
 
 
 def _cmd_project_init(args: argparse.Namespace) -> None:
@@ -1038,11 +1091,22 @@ def main(argv: list[str] | None = None) -> None:
         "session",
         help="Open a headed browser at a login URL and save the resulting session",
     )
-    session_p.add_argument("url", help="Login page URL to open")
+    session_p.add_argument(
+        "url",
+        nargs="?",
+        default=None,
+        help="Login page URL to open (with --project, defaults to the project's login_url or base_url)",
+    )
     session_p.add_argument(
         "--out",
-        required=True,
+        default=None,
         help="Path to write the Playwright storage_state JSON to",
+    )
+    session_p.add_argument(
+        "--project",
+        default=None,
+        metavar="PATH",
+        help="Check that the login replays and save it to this project, which then scans and runs logged in",
     )
     session_p.add_argument(
         "--wait-for-url",

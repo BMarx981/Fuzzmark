@@ -42,7 +42,9 @@ folder, the project still works.
 | `base_url` | string | yes | Non-empty after trimming. Supplies the URL when a command's positional URL is omitted. |
 | `environment` | string | no | `local`, `staging`, or `production`. Applies to the host of `base_url` only. When absent, the host table classifies `base_url`; see [Environment guard](#environment-guard). |
 | `viewports` | array | no | Non-empty list of `{name, width, height}`. Names must be unique within the project. The first entry is the default viewport for `capture` and `run`. |
-| `session` | string | no | Path to a Playwright `storage_state` JSON (produced by `fuzzmark session …`). |
+| `session` | string | no | Path to a Playwright `storage_state` JSON, replayed by every scan, extract, and run so they see the site logged in. Set by logging in; see [Logging in](#logging-in). |
+| `login_url` | string | no | The page the user last logged in on; the default for the next login. |
+| `login_landing` | string | no | The page that login led to, without its query string. A logged-in scan starts here as well as at `base_url`, and reports the login as expired when this page asks for one again. |
 | `tables` | string | no | Path to a custom suggestion-tables JSON (see [`engine/src/fuzzmark/suggestions/custom.py`](../engine/src/fuzzmark/suggestions/custom.py)). |
 | `scan` | string | no | Path to a cached site map produced by `fuzzmark scan`. |
 | `baselines` | string | no | Directory of approved baseline PNGs keyed by capture name. |
@@ -54,6 +56,32 @@ The app's project screen sets `environment`, `success_selector`, and `success_te
 
 All path fields may be relative (resolved against the project file's
 directory) or absolute. Unknown top-level fields are ignored.
+
+## Logging in
+
+Log in from the app's scan screen, or with
+`fuzzmark session [<login url>] --project project.json`. Both open a browser
+window, wait while the user logs in by hand, replay the login once in a fresh
+browser to prove it works, and only then save it. A login that doesn't replay
+leaves the previous one in place. In the app the user confirms when they are
+done; the CLI takes the first navigation away from the login page, or a URL
+matching `--wait-for-url`.
+
+The login is saved to `.fuzzmark/<project file name>-session.json`. It holds
+live cookies, so treat it like a password: it is readable by its owner only,
+and the folder carries a `.gitignore` that keeps it out of version control. A
+fresh checkout therefore has no login, and commands say so until the user logs
+in again. Passwords are never asked for or stored.
+
+- Tests run logged in too. Baselines approved before the login may differ, for
+  example by a toolbar or an account menu.
+- Use a test account with few permissions: a scan follows links, and tests
+  submit forms, as that account. The crawl's exclude list still skips logout,
+  delete, and token-carrying links.
+- Scanned pages carry `access`: `login-required` when the URL led to a login,
+  `access-denied` on a 403, null otherwise.
+- Not captured: logins a site keeps only in `sessionStorage`, and HTTP basic
+  auth. The replay check reports the first kind instead of saving it.
 
 ## CLI integration
 

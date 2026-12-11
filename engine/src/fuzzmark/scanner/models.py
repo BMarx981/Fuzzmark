@@ -25,7 +25,11 @@ class CrawlBounds:
 
 @dataclass
 class Page:
-    """A page reached during the crawl."""
+    """A page reached during the crawl.
+
+    `access` is `login-required` when the URL led to a login instead of the
+    page, `access-denied` when the server refused it, and None otherwise.
+    """
 
     url: str
     depth: int
@@ -34,6 +38,7 @@ class Page:
     links: list[str] = field(default_factory=list)
     ctas: list[CTA] = field(default_factory=list)
     error: Optional[str] = None
+    access: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,12 +58,19 @@ class SkippedUrl:
 
 @dataclass
 class SiteMap:
-    """Result of a single scan: visited pages and skipped URLs."""
+    """Result of a single scan: visited pages and skipped URLs.
+
+    `logged_in` records that a saved session was replayed. `login_expired` is
+    set when the page the user landed on after logging in asked for a login
+    again, so the rest of the scan saw only what an anonymous visitor sees.
+    """
 
     base_url: str
     bounds: CrawlBounds
     pages: list[Page] = field(default_factory=list)
     skipped: list[SkippedUrl] = field(default_factory=list)
+    logged_in: bool = False
+    login_expired: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -66,6 +78,8 @@ class SiteMap:
             "bounds": self.bounds.to_dict(),
             "page_count": len(self.pages),
             "skipped_count": len(self.skipped),
+            "logged_in": self.logged_in,
+            "login_expired": self.login_expired,
             "pages": [p.to_dict() for p in self.pages],
             "skipped": [s.to_dict() for s in self.skipped],
         }

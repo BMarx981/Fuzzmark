@@ -143,6 +143,14 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                       const SizedBox(height: FuzzSpace.md),
                       _row(context, 'Scan', scan ?? '(not saved yet)'),
                       const SizedBox(height: FuzzSpace.md),
+                      _row(
+                        context,
+                        'Login',
+                        _project.hasLogin
+                            ? 'saved: scans and tests run logged in'
+                            : '(none: log in from the scan screen)',
+                      ),
+                      const SizedBox(height: FuzzSpace.md),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

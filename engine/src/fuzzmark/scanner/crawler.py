@@ -20,6 +20,7 @@ from urllib.robotparser import RobotFileParser
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
 from ..extractor.models import CTA
 from ..jobs import JobCancelled
+from .access import HAS_PASSWORD_JS, LOGIN_REQUIRED, classify_access
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
 from .models import CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import absolutize, is_http_like, normalize_url, same_origin
@@ -41,12 +42,17 @@ def _check_cancel(cancel: Optional[threading.Event]) -> None:
 
 @dataclass
 class FetchResult:
-    """What a fetcher returns for one URL."""
+    """What a fetcher returns for one URL.
+
+    `final_url` is where redirects ended, which relative links resolve against.
+    """
 
     title: str | None = None
     links: list[str] = field(default_factory=list)
     ctas: list[CTA] = field(default_factory=list)
     error: str | None = None
+    final_url: str | None = None
+    access: str | None = None
 
 
 FetchPage = Callable[[str], FetchResult]
@@ -62,6 +68,7 @@ def bfs_crawl(
     sleep: Callable[[float], None] = time.sleep,
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
+    landing_url: str | None = None,
 ) -> SiteMap:
     """Walk `start_url` in BFS order subject to `bounds`.
 
@@ -71,12 +78,21 @@ def bfs_crawl(
     `on_event` (optional) receives `started`, `page_found`, and `page_skipped`
     events as the crawl progresses. `cancel` (optional) is polled before each
     frontier dequeue; setting it raises `JobCancelled`.
+
+    `landing_url` (optional) is the page a login led to. It is a second start
+    at depth 0, since a public home page often has no link to the account
+    area, and the probe for an expired login. It is ignored on another origin
+    when the crawl is bound to one.
     """
     start_norm = normalize_url(start_url)
     site = SiteMap(base_url=start_norm, bounds=bounds)
 
     frontier: deque[tuple[str, int, str | None]] = deque([(start_norm, 0, None)])
     seen: set[str] = {start_norm}
+    landing = _prepare_child(landing_url or "", start_norm, start_norm, bounds)
+    if landing is not None and landing not in seen:
+        seen.add(landing)
+        frontier.append((landing, 0, None))
     visit_idx = 0
 
     _emit(
@@ -126,12 +142,17 @@ def bfs_crawl(
             title=result.title,
             ctas=list(result.ctas),
             error=result.error,
+            access=result.access,
         )
+        if url == landing and result.access == LOGIN_REQUIRED:
+            site.login_expired = True
 
         if depth < bounds.max_depth and result.error is None:
             child_links: list[str] = []
             for raw in result.links:
-                child = _prepare_child(raw, url, start_norm, bounds)
+                child = _prepare_child(
+                    raw, result.final_url or url, start_norm, bounds
+                )
                 if child is None:
                     continue
                 child_links.append(child)
@@ -151,6 +172,7 @@ def bfs_crawl(
                 "title": result.title,
                 "error": result.error,
                 "cta_count": len(result.ctas),
+                "access": result.access,
             },
         )
 
@@ -198,7 +220,12 @@ _LINK_JS = r"""
 def _browser_fetcher(
     timeout_ms: int, headless: bool, session: str | None = None
 ) -> FetchPage:
-    """Build a Chromium-backed fetcher in its own Playwright context."""
+    """Build a Chromium-backed fetcher in its own Playwright context.
+
+    Account areas are often client-rendered, so a fetch with a session also
+    waits briefly for the network to go idle: links drawn late are found, and
+    a script that sends an expired session to the login page is noticed.
+    """
     from playwright.sync_api import (
         TimeoutError as PlaywrightTimeoutError,
         sync_playwright,
@@ -211,9 +238,13 @@ def _browser_fetcher(
     def fetch(url: str) -> FetchResult:
         page = context.new_page()
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            response = page.goto(
+                url, wait_until="domcontentloaded", timeout=timeout_ms
+            )
             try:
                 page.wait_for_load_state("load", timeout=3000)
+                if session is not None:
+                    page.wait_for_load_state("networkidle", timeout=2000)
             except PlaywrightTimeoutError:
                 pass
             data = page.evaluate(_LINK_JS)
@@ -222,6 +253,13 @@ def _browser_fetcher(
                 title=data.get("title"),
                 links=list(data.get("links") or []),
                 ctas=[_to_cta(item) for item in (raw_ctas or [])],
+                final_url=page.url,
+                access=classify_access(
+                    url,
+                    page.url,
+                    status=response.status if response is not None else None,
+                    has_password=bool(page.evaluate(HAS_PASSWORD_JS)),
+                ),
             )
         except Exception as exc:
             return FetchResult(error=str(exc))
@@ -245,6 +283,7 @@ def crawl(
     headless: bool = True,
     robots: RobotFileParser | None = None,
     session: str | None = None,
+    landing_url: str | None = None,
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
 ) -> SiteMap:
@@ -252,7 +291,8 @@ def crawl(
 
     When `bounds.respect_robots` is on and no `robots` parser is supplied,
     robots.txt is fetched and parsed before the crawl begins. When `session`
-    is a path to a Playwright storage_state file, the crawl runs authenticated.
+    is a path to a Playwright storage_state file, the crawl runs authenticated
+    and also starts from `landing_url`, the page that login led to.
     `on_event` / `cancel` are forwarded to `bfs_crawl`.
     """
     bounds = bounds or CrawlBounds()
@@ -263,13 +303,16 @@ def crawl(
         timeout_ms=timeout_ms, headless=headless, session=session
     )
     try:
-        return bfs_crawl(
+        site = bfs_crawl(
             base_url,
             bounds,
             fetcher,
             robots=robots,
             on_event=on_event,
             cancel=cancel,
+            landing_url=landing_url if session is not None else None,
         )
+        site.logged_in = session is not None
+        return site
     finally:
         fetcher.close()

@@ -40,16 +40,26 @@ from ..project import (
     ProjectError,
     ProjectViewport,
     add_test_path,
+    clear_login,
     init_project,
     load_project,
     set_base_url,
     set_baselines_path,
+    set_login,
     set_scan_path,
     set_settings,
 )
 from ..project.update import SETTINGS
 from ..report import Report, render_report
 from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl
+from ..sessions import (
+    LoginResult,
+    SessionError,
+    capture_login as _real_capture_login,
+    delete_project_session,
+    validate_session,
+    write_project_session,
+)
 from ..suggestions import (
     CustomTablesError,
     Suggestion,
@@ -87,6 +97,9 @@ _extract_ctas: Callable[..., list[CTA]] = _real_extract_ctas
 """Injection seam: tests monkeypatch this to skip the browser."""
 
 _run_flow: Callable[..., RunResult] = _real_run_flow
+"""Injection seam: tests monkeypatch this to skip the browser."""
+
+_capture_login: Callable[..., LoginResult] = _real_capture_login
 """Injection seam: tests monkeypatch this to skip the browser."""
 
 
@@ -161,14 +174,98 @@ def _projects_set_base_url(payload: dict) -> dict:
     return _project_payload(path, project)
 
 
+def _jobs_login_start(payload: dict) -> dict:
+    """Open a browser window for the user to log in to the project's site.
+
+    The job waits until `POST /api/jobs/{id}/done`, then checks that the login
+    replays, saves it, and points the project at it. Passwords never reach the
+    engine: the user types them into the site. The MCP tools never call this,
+    since logging in is the user's to do.
+    """
+    path = _require_str(payload, "path")
+    project = _load_project(path)
+    login_url = payload.get("login_url") or project.login_url or project.base_url
+    if not isinstance(login_url, str) or not re.match(r"(?i)^https?://[^/]", login_url.strip()):
+        raise RouteError(400, "'login_url' must be an http:// or https:// address")
+    login_url = login_url.strip()
+    job = _create_job("login", payload, path, label=login_url)
+    spawn(
+        job,
+        _login_worker,
+        project_path=path,
+        login_url=login_url,
+        site_url=project.base_url,
+    )
+    return _job_handle(job)
+
+
+def _login_worker(
+    job: Job,
+    on_event: Callable[[dict], None],
+    cancel: threading.Event,
+    *,
+    project_path: str,
+    login_url: str,
+    site_url: str,
+) -> dict:
+    result = _capture_login(
+        login_url,
+        site_url=site_url,
+        done=job.done_event,
+        cancel=cancel,
+        on_event=on_event,
+    )
+    if cancel.is_set():
+        raise JobCancelled()
+    session = write_project_session(project_path, result.state)
+    project = set_login(
+        project_path,
+        session=session,
+        login_url=result.login_url,
+        login_landing=result.landing_url,
+    )
+    return {
+        "project": _project_payload(project_path, project),
+        "login": result.to_dict(),
+    }
+
+
+def _projects_login_clear(payload: dict) -> dict:
+    """Forget the project's login and delete the file the login job saved.
+
+    A session file the user wired in by hand is left on disk.
+    """
+    path = _require_str(payload, "path")
+    _load_project(path)
+    project = clear_login(path)
+    delete_project_session(path)
+    return _project_payload(path, project)
+
+
+def _session_arg(project: Project) -> Optional[str]:
+    """The project's session path for the browser, or None when it has none.
+
+    The file is ignored by git, so a fresh checkout names one that is not there.
+    """
+    session = project.session_resolved
+    if session is None:
+        return None
+    try:
+        validate_session(session)
+    except SessionError as exc:
+        raise RouteError(
+            400, f"the project's saved login can't be used ({exc}); log in again or remove it"
+        ) from exc
+    return str(session)
+
+
 def _jobs_scan_start(payload: dict) -> dict:
     """Validate a scan request, spawn a background scan job, return its id."""
     path = _require_str(payload, "path")
     project = _load_project(path)
     bounds = _parse_bounds(payload)
     headed = bool(payload.get("headed", False))
-    session = project.session_resolved
-    session_arg = str(session) if session is not None else None
+    session = _session_arg(project)
     job = _create_job("scan", payload, path, label=project.base_url)
     spawn(
         job,
@@ -176,7 +273,8 @@ def _jobs_scan_start(payload: dict) -> dict:
         base_url=project.base_url,
         bounds=bounds,
         headed=headed,
-        session=session_arg,
+        session=session,
+        landing_url=project.login_landing,
     )
     return _job_handle(job)
 
@@ -190,6 +288,7 @@ def _scan_worker(
     bounds: CrawlBounds,
     headed: bool,
     session: Optional[str],
+    landing_url: Optional[str],
 ) -> dict:
     try:
         site = _crawl(
@@ -197,6 +296,7 @@ def _scan_worker(
             bounds,
             headless=not headed,
             session=session,
+            landing_url=landing_url,
             on_event=on_event,
             cancel=cancel,
         )
@@ -283,13 +383,13 @@ def _jobs_extract_start(payload: dict) -> dict:
     path = _require_str(payload, "path")
     url = _require_str(payload, "url")
     project = _load_project(path)
-    session = project.session_resolved
+    session = _session_arg(project)
     job = _create_job("extract", payload, path, label=url)
     spawn(
         job,
         _extract_worker,
         url=url,
-        session=str(session) if session is not None else None,
+        session=session,
     )
     return _job_handle(job)
 
@@ -316,13 +416,13 @@ def _jobs_ctas_start(payload: dict) -> dict:
     path = _require_str(payload, "path")
     url = _require_str(payload, "url")
     project = _load_project(path)
-    session = project.session_resolved
+    session = _session_arg(project)
     job = _create_job("ctas", payload, path, label=url)
     spawn(
         job,
         _ctas_worker,
         url=url,
-        session=str(session) if session is not None else None,
+        session=session,
     )
     return _job_handle(job)
 
@@ -467,7 +567,7 @@ def _jobs_run_start(payload: dict) -> dict:
     run_dir = project.source_dir / DEFAULT_RUNS_DIR / _safe_name(test_path.stem)
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    session = project.session_resolved
+    session = _session_arg(project)
     viewport = _resolve_viewport(project)
     headed = bool(payload.get("headed", False))
     slow_mo_raw = payload.get("slow_mo_ms")
@@ -489,7 +589,7 @@ def _jobs_run_start(payload: dict) -> dict:
         viewport=viewport,
         headed=headed,
         slow_mo_ms=slow_mo_ms,
-        session=str(session) if session is not None else None,
+        session=session,
         guard=guard,
         outcome_config=OutcomeConfig.for_project(project),
     )
@@ -1006,6 +1106,17 @@ def _jobs_log(job_id: str, payload: dict) -> dict:
     }
 
 
+def _jobs_done(job_id: str, _payload: dict) -> dict:
+    """Tell a login job that the user has finished logging in."""
+    job = get_job(job_id)
+    if job is None:
+        raise RouteError(404, f"job not found: {job_id}")
+    if job.kind != "login":
+        raise RouteError(400, f"a {job.kind} job finishes on its own")
+    job.done_event.set()
+    return {"ok": True, "job_id": job_id}
+
+
 def _jobs_cancel(job_id: str, _payload: dict) -> dict:
     """Set the cancel flag on a job; the worker stops at the next checkpoint."""
     job = get_job(job_id)
@@ -1024,6 +1135,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/init"): _projects_init,
     ("POST", "/api/projects/base_url"): _projects_set_base_url,
     ("POST", "/api/projects/settings"): _projects_settings,
+    ("POST", "/api/projects/login/clear"): _projects_login_clear,
     ("POST", "/api/projects/scan/save"): _projects_scan_save,
     ("POST", "/api/projects/pages"): _projects_pages,
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
@@ -1035,6 +1147,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/review/state"): _review_state_update,
     ("GET", "/api/jobs"): _jobs_list,
     ("POST", "/api/jobs/run"): _jobs_run_start,
+    ("POST", "/api/jobs/login"): _jobs_login_start,
     ("POST", "/api/jobs/scan"): _jobs_scan_start,
     ("POST", "/api/jobs/extract"): _jobs_extract_start,
     ("POST", "/api/jobs/ctas"): _jobs_ctas_start,
@@ -1044,6 +1157,7 @@ ROUTES: dict[tuple[str, str], Route] = {
 
 _JOB_GET_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)$")
 _JOB_CANCEL_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/cancel$")
+_JOB_DONE_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/done$")
 _JOB_EVENTS_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/events$")
 _JOB_LOG_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/log$")
 
@@ -1051,6 +1165,7 @@ TEMPLATED_ROUTES: list[tuple[str, "re.Pattern[str]", TemplatedRoute]] = [
     ("GET", _JOB_GET_RE, _jobs_get),
     ("GET", _JOB_LOG_RE, _jobs_log),
     ("POST", _JOB_CANCEL_RE, _jobs_cancel),
+    ("POST", _JOB_DONE_RE, _jobs_done),
 ]
 
 

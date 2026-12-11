@@ -103,6 +103,37 @@ def set_settings(project_file: str | Path, changes: dict) -> Project:
     return project
 
 
+def set_login(
+    project_file: str | Path, *, session: str, login_url: str, login_landing: str | None
+) -> Project:
+    """Point the project at a saved login and rewrite the file."""
+    path = Path(project_file)
+    raw = _read_raw(path)
+    raw["session"] = session
+    raw["login_url"] = login_url
+    raw.pop("login_landing", None)
+    if login_landing is not None:
+        raw["login_landing"] = login_landing
+    return _write(path, raw)
+
+
+def clear_login(project_file: str | Path) -> Project:
+    """Drop the project's saved login; `login_url` stays for the next one."""
+    path = Path(project_file)
+    raw = _read_raw(path)
+    raw.pop("session", None)
+    raw.pop("login_landing", None)
+    return _write(path, raw)
+
+
+def _write(path: Path, raw: dict) -> Project:
+    project = parse_project(raw, source_dir=path.parent)
+    path.write_text(
+        json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return project
+
+
 def add_test_path(project_file: str | Path, test_path: str) -> Project:
     """Append `test_path` to the project's `tests` list and rewrite the file.
 

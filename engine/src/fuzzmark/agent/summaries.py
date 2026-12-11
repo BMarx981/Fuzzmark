@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 from .values import is_long, preview
 
@@ -222,6 +222,24 @@ def scan_progress(events: Iterable[dict]) -> dict:
     return out
 
 
+def _login_note(site_map: dict, pages: list[dict]) -> Optional[str]:
+    """Say what a login kept the scan from reaching, or None when nothing did."""
+    if site_map.get("login_expired"):
+        return (
+            "the project's saved login has expired, so this scan saw only public pages; "
+            "ask the user to log in again on the app's scan screen"
+        )
+    hidden = sum(1 for p in pages if p.get("access") == "login-required")
+    if not hidden:
+        return None
+    if site_map.get("logged_in"):
+        return f"{hidden} page(s) asked for a login although the scan was logged in"
+    return (
+        f"{hidden} page(s) need a login; the user can log in on the app's scan screen "
+        "and scan again"
+    )
+
+
 def scan_summary(site_map: dict) -> dict:
     """Summarize a finished scan's site map: every page, and skips grouped by reason."""
     pages = [
@@ -232,6 +250,7 @@ def scan_summary(site_map: dict) -> dict:
                 "depth": p.get("depth"),
                 "ctas": len(p.get("ctas") or []),
                 "error": p.get("error"),
+                "access": p.get("access"),
             }
         )
         for p in site_map.get("pages") or []
@@ -246,6 +265,8 @@ def scan_summary(site_map: dict) -> dict:
             "page_count": len(pages),
             "pages": pages,
             "skipped_by_reason": skipped,
+            "logged_in": bool(site_map.get("logged_in")),
+            "login_note": _login_note(site_map, pages),
         },
         keep=("pages",),
     )

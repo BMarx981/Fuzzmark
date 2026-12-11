@@ -44,6 +44,12 @@ class FuzzmarkProject {
 
   String? get successText => raw['success_text'] as String?;
 
+  /// Whether scans and tests replay a saved login.
+  bool get hasLogin => raw['session'] is String;
+
+  /// The page the user last logged in on.
+  String? get loginUrl => raw['login_url'] as String?;
+
   /// How the engine classifies `base_url`: the environment, its host, and
   /// whether the project (`project`) or the host table (`default`) decided.
   ResolvedEnvironment? get resolvedEnvironment {
@@ -116,6 +122,7 @@ class ScannedPage {
     required this.title,
     required this.error,
     required this.ctas,
+    this.access,
   });
 
   final String url;
@@ -124,11 +131,19 @@ class ScannedPage {
   final String? error;
   final List<ExtractedCta> ctas;
 
+  /// `login-required` or `access-denied` when the scan saw a login page or a
+  /// refusal instead of this page; null when it saw the page.
+  final String? access;
+
+  /// Whether the scan saw the page itself.
+  bool get isReachable => error == null && access == null;
+
   factory ScannedPage.fromJson(Map<String, dynamic> json) => ScannedPage(
         url: json['url'] as String,
         depth: (json['depth'] as num).toInt(),
         title: json['title'] as String?,
         error: json['error'] as String?,
+        access: json['access'] as String?,
         ctas: (json['ctas'] as List? ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(ExtractedCta.fromJson)
@@ -160,6 +175,15 @@ class ScanResult {
   final List<ScannedPage> pages;
   final List<ScannedSkip> skipped;
   final Map<String, dynamic> raw;
+
+  /// Whether the scan replayed a saved login.
+  bool get loggedIn => raw['logged_in'] == true;
+
+  /// Whether that login no longer worked, so only public pages were seen.
+  bool get loginExpired => raw['login_expired'] == true;
+
+  int get loginRequiredCount =>
+      pages.where((p) => p.access == 'login-required').length;
 
   factory ScanResult.fromJson(Map<String, dynamic> json) {
     final pages = (json['pages'] as List? ?? [])
@@ -1005,6 +1029,7 @@ class ScanPageFound extends ScanEvent {
     required this.title,
     required this.error,
     required this.ctaCount,
+    this.access,
   });
 
   final String url;
@@ -1012,6 +1037,7 @@ class ScanPageFound extends ScanEvent {
   final String? title;
   final String? error;
   final int ctaCount;
+  final String? access;
 }
 
 class ScanPageSkipped extends ScanEvent {
@@ -1042,6 +1068,33 @@ class ScanUnknownEvent extends ScanEvent {
 
   final String kind;
   final Map<String, dynamic> raw;
+}
+
+sealed class LoginEvent {
+  const LoginEvent();
+}
+
+/// The browser window is open and waiting for the user.
+class LoginWindowOpened extends LoginEvent {
+  const LoginWindowOpened();
+}
+
+class LoginSaved extends LoginEvent {
+  const LoginSaved(this.project);
+
+  final FuzzmarkProject project;
+}
+
+class LoginFailed extends LoginEvent {
+  const LoginFailed(this.message);
+
+  final String message;
+}
+
+class LoginProgress extends LoginEvent {
+  const LoginProgress(this.kind);
+
+  final String kind;
 }
 
 class FuzzmarkApi {
@@ -1091,6 +1144,31 @@ class FuzzmarkApi {
   Future<ScanResult> fetchScanResult(JobHandle handle) async {
     final snapshot = await fetchJob(handle.jobId);
     return _scanResultFromSnapshot(snapshot);
+  }
+
+  /// Open a browser window on [loginUrl] for the user to log in. The job waits
+  /// for [finishLogin], checks the login, and saves it to the project.
+  Future<JobHandle> startLogin({
+    required String projectPath,
+    required String loginUrl,
+  }) =>
+      _startJob('login', {'path': projectPath, 'login_url': loginUrl});
+
+  Stream<LoginEvent> streamLoginEvents(JobHandle handle) async* {
+    await for (final raw in _streamJobEvents(handle.jobId)) {
+      yield _parseLoginEvent(raw);
+    }
+  }
+
+  /// Tell a login job that the user has logged in.
+  Future<void> finishLogin(String jobId) async {
+    await _post('/api/jobs/$jobId/done', const {});
+  }
+
+  /// Forget the project's saved login.
+  Future<FuzzmarkProject> clearLogin(String projectPath) async {
+    final res = await _post('/api/projects/login/clear', {'path': projectPath});
+    return FuzzmarkProject.fromJson(res);
   }
 
   Future<JobHandle> startRun({
@@ -1488,6 +1566,7 @@ class FuzzmarkApi {
           title: e['title'] as String?,
           error: e['error'] as String?,
           ctaCount: (e['cta_count'] as num?)?.toInt() ?? 0,
+          access: e['access'] as String?,
         );
       case 'page_skipped':
         return ScanPageSkipped(
@@ -1504,6 +1583,24 @@ class FuzzmarkApi {
         return ScanErrored(e['message'] as String? ?? 'scan job failed');
       default:
         return ScanUnknownEvent(kind, e);
+    }
+  }
+
+  LoginEvent _parseLoginEvent(Map<String, dynamic> e) {
+    final kind = e['event'] as String? ?? '';
+    switch (kind) {
+      case 'login_window_opened':
+        return const LoginWindowOpened();
+      case 'finished':
+        final result = e['result'] as Map<String, dynamic>;
+        return LoginSaved(
+            FuzzmarkProject.fromJson(result['project'] as Map<String, dynamic>));
+      case 'cancelled':
+        return const LoginFailed('The login was cancelled.');
+      case 'error':
+        return LoginFailed(e['message'] as String? ?? 'The login failed.');
+      default:
+        return LoginProgress(kind);
     }
   }
 

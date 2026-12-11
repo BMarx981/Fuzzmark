@@ -18,7 +18,15 @@ from .environment import (
 from .init import init_project
 from .load import ProjectError, load_project, parse_project
 from .models import Project, ProjectViewport
-from .update import add_test_path, set_base_url, set_baselines_path, set_scan_path, set_settings
+from .update import (
+    add_test_path,
+    clear_login,
+    set_base_url,
+    set_baselines_path,
+    set_login,
+    set_scan_path,
+    set_settings,
+)
 
 __all__ = [
     "DEFAULT_HOST_RULES",
@@ -34,11 +42,13 @@ __all__ = [
     "ProjectError",
     "ProjectViewport",
     "add_test_path",
+    "clear_login",
     "init_project",
     "load_project",
     "parse_project",
     "set_base_url",
     "set_settings",
     "set_baselines_path",
+    "set_login",
     "set_scan_path",
 ]

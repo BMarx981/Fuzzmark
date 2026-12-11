@@ -39,6 +39,8 @@ playwright install chromium
 - App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
   `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.
   Add `--dart-define=FUZZMARK_SHOTS=<dir>` for screenshots of each screen.
+  `login_flow_test.dart` runs the same way and needs no site; it opens a
+  browser window.
 
 ## Conventions
 
@@ -64,6 +66,9 @@ playwright install chromium
   that makes fuzzing more aggressive lands before it.
 - Done: the third-party form guard (known vendor endpoints blocked on every
   environment unless `--allow-vendor-submit`), in the engine, agent, and app.
+- Done: project logins (the user logs in by hand, the session is replayed by
+  scans and tests). Session files hold live cookies: never commit, print, or
+  put one in a job result.
 - Now: a small gaps batch, one commit each, in this order: spam checks
   shown in the app, stable selectors for links without an id, a vendor
   allowlist for sandbox portals.
