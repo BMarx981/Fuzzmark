@@ -16,7 +16,7 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit, urlunsplit
 
 from ..jobs import JobCancelled
-from ..scanner.access import HAS_PASSWORD_JS, LOGIN_REQUIRED, classify_access
+from ..scanner.access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access, is_login_url
 from ..scanner.normalize import same_origin
 from .load import SessionError
 
@@ -29,13 +29,15 @@ _POLL_MS = 200
 class LoginResult:
     """A login that was captured and replayed successfully.
 
-    `landing_url` is the page on the site the user ended on, without its query
-    string, which can carry one-time codes. It is None when the user ended on
-    another origin. `state` is the storage state; it holds live cookies and is
+    `login_url` is the page to log in on next time: without its query string,
+    and None when it was a one-time link (a token in the path), since the
+    project file that keeps it is meant to be committed. `landing_url` is the
+    page on the site the user ended on, likewise without its query string, and
+    None when the user ended on another origin. `state` is the storage state; it holds live cookies and is
     left out of `to_dict`.
     """
 
-    login_url: str
+    login_url: Optional[str]
     landing_url: Optional[str]
     cookies_count: int
     origins_count: int
@@ -101,12 +103,22 @@ def capture_login(
         _check_replay(pw, state, end_url)
 
     return LoginResult(
-        login_url=login_url,
+        login_url=reusable_login_url(login_url),
         landing_url=_without_query(end_url) if same_origin(end_url, site_url) else None,
         cookies_count=len(state.get("cookies") or []),
         origins_count=len(state.get("origins") or []),
         state=state,
     )
+
+
+_TOKEN_SEGMENT = re.compile(r"^(?=.*\d)[A-Za-z0-9_-]{20,}$")
+
+
+def reusable_login_url(url: str) -> Optional[str]:
+    """`url` without its query string, or None when its path carries a token."""
+    if any(_TOKEN_SEGMENT.match(seg) for seg in urlsplit(url).path.split("/")):
+        return None
+    return _without_query(url)
 
 
 _WINDOW_CLOSED = "the login window was closed before the login was saved"
@@ -179,24 +191,20 @@ def _storage_state(context) -> dict:
 
 
 def _check_replay(pw, state: dict, url: str) -> None:
-    """Load `url` with `state` in a fresh browser; raise if it asks for a login."""
-    from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
+    """Load `url` with `state` in a fresh browser; raise if it asks for a login.
+
+    A login form alone is ambiguous: an account page may ask for the current
+    password before a change. Off a login address, the page is loaded once more without
+    the login, and the login counts as working when that visit differs.
+    """
+    from playwright.sync_api import Error as PlaywrightError
 
     browser = pw.chromium.launch(headless=True)
     try:
-        page = browser.new_context(storage_state=state).new_page()
         try:
-            response = page.goto(url, wait_until="load", timeout=30000)
-            try:
-                page.wait_for_load_state("networkidle", timeout=3000)
-            except PlaywrightTimeoutError:
-                pass
-            has_password = bool(page.evaluate(HAS_PASSWORD_JS))
-            access = classify_access(
-                url,
-                page.url,
-                status=response.status if response is not None else None,
-                has_password=has_password,
+            replayed = _visit(browser, url, state)
+            asks = replayed[2] == LOGIN_REQUIRED or (
+                replayed[1] and (is_login_url(replayed[0]) or _visit(browser, url, None) == replayed)
             )
         except PlaywrightError as exc:
             raise SessionError(
@@ -204,12 +212,36 @@ def _check_replay(pw, state: dict, url: str) -> None:
             ) from exc
     finally:
         browser.close()
-    if has_password or access == LOGIN_REQUIRED:
+    if asks:
         raise SessionError(
             f"{_without_query(url)} still asks for a login, so nothing was saved. Finish "
-            "logging in and open a page that has no password field before you confirm. If "
+            "logging in and open a page that isn't a login form before you confirm. If "
             "you were logged in, the site keeps its login where it can't be saved."
         )
+
+
+def _visit(browser, url: str, state: Optional[dict]) -> tuple[str, bool, Optional[str]]:
+    """Load `url` in a new context; return where it ended, whether it shows a login form, and access."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    context = browser.new_context(storage_state=state) if state is not None else browser.new_context()
+    try:
+        page = context.new_page()
+        response = page.goto(url, wait_until="load", timeout=30000)
+        try:
+            page.wait_for_load_state("networkidle", timeout=3000)
+        except PlaywrightTimeoutError:
+            pass
+        login_form = bool(page.evaluate(LOGIN_FORM_JS))
+        access = classify_access(
+            url,
+            page.url,
+            status=response.status if response is not None else None,
+            login_form=login_form,
+        )
+        return _without_query(page.url), login_form, access
+    finally:
+        context.close()
 
 
 def _without_query(url: str) -> str:

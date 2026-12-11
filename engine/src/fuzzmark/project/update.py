@@ -104,13 +104,17 @@ def set_settings(project_file: str | Path, changes: dict) -> Project:
 
 
 def set_login(
-    project_file: str | Path, *, session: str, login_url: str, login_landing: str | None
+    project_file: str | Path, *, session: str, login_url: str | None, login_landing: str | None
 ) -> Project:
-    """Point the project at a saved login and rewrite the file."""
+    """Point the project at a saved login and rewrite the file.
+
+    A None `login_url` keeps the one already there.
+    """
     path = Path(project_file)
     raw = _read_raw(path)
     raw["session"] = session
-    raw["login_url"] = login_url
+    if login_url is not None:
+        raw["login_url"] = login_url
     raw.pop("login_landing", None)
     if login_landing is not None:
         raw["login_landing"] = login_landing

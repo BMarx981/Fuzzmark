@@ -78,6 +78,9 @@ in again. Passwords are never asked for or stored.
 - Use a test account with few permissions: a scan follows links, and tests
   submit forms, as that account. The crawl's exclude list still skips logout,
   delete, and token-carrying links.
+- On WordPress, a logged-in scan of `/wp-admin/` adds hidden auto-drafts:
+  WordPress creates one whenever "Add New" or the dashboard's Quick Draft box
+  is opened, and deletes them after a week. Nothing visible changes.
 - Scanned pages carry `access`: `login-required` when the URL led to a login,
   `access-denied` on a 403, null otherwise.
 - Not captured: logins a site keeps only in `sessionStorage`, and HTTP basic

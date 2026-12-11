@@ -35,6 +35,10 @@ _PRIVATE = {
     "/account/orders": "<title>Orders</title><a href=/account/orders/7>Order 7</a>",
     "/account/orders/7": "<title>Order 7</title>",
     "/account/address": "<title>Address</title><form><input name=street></form>",
+    "/account/edit": "<title>Edit</title><form><input name=current type=password></form>",
+    "/account/password": (
+        "<title>Password</title><form><input name=a type=password><input name=b type=password></form>"
+    ),
 }
 
 
@@ -63,9 +67,14 @@ def shop():
         def do_GET(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path
             if path == "/":
-                self._send("<title>Home</title><a href=/about>About</a><a href=/members>Members</a>")
+                self._send(
+                    "<title>Home</title><a href=/about>About</a><a href=/members>Members</a>"
+                    "<a href=/settings>Settings</a>"
+                )
             elif path == "/about":
                 self._send("<title>About</title>")
+            elif path == "/welcome":
+                self._send("<title>Welcome</title>" + _LOGIN.replace("<title>Log in</title>", ""))
             elif path == "/login":
                 self._send(_LOGIN)
             elif path == "/autologin":
@@ -78,6 +87,8 @@ def shop():
             elif path == "/account/customer-logout/":
                 sessions.discard(self._sid())
                 self._send("bye")
+            elif path == "/settings":
+                self._send("", 302, Location="/account/password")
             elif path == "/members":
                 self._send("<title>Members</title>")
             elif path in _PRIVATE:
@@ -135,7 +146,9 @@ def test_cli_login_then_scan_reaches_the_whole_site(shop, tmp_path: Path, capsys
     main(["scan", "--project", str(project), "--ignore-robots"])
     site = json.loads(capsys.readouterr().out)
     titles = {p["title"] for p in site["pages"] if p["access"] is None}
-    assert titles == {"Home", "About", "Members", "Account", "Orders", "Order 7", "Address"}
+    assert titles == {
+        "Home", "About", "Members", "Password", "Account", "Orders", "Order 7", "Address",
+    }
     assert site["logged_in"] is True and site["login_expired"] is False
     assert [s["reason"] for s in site["skipped"]] == ["exclude:logout"]
     assert len(sessions) == 1, "the scan logged itself out"
@@ -153,6 +166,27 @@ def test_done_before_logging_in_is_refused(shop) -> None:
     done.set()
     with pytest.raises(SessionError, match="still asks for a login"):
         capture_login(f"{url}/login", site_url=url, done=done, headless=True)
+
+
+def test_an_account_page_with_a_password_field_is_accepted(shop, monkeypatch) -> None:
+    from fuzzmark.sessions import login
+
+    url, _ = shop
+    real = login._end_url
+    monkeypatch.setattr(login, "_end_url", lambda *a: f"{url}/account/edit")
+    result = capture_login(
+        f"{url}/autologin", site_url=url, wait_for_url="/account", timeout_s=20, headless=True
+    )
+    assert result.landing_url == f"{url}/account/edit"
+    monkeypatch.setattr(login, "_end_url", real)
+
+
+def test_a_public_page_with_a_login_box_is_refused(shop) -> None:
+    url, _ = shop
+    done = threading.Event()
+    done.set()
+    with pytest.raises(SessionError, match="still asks for a login"):
+        capture_login(f"{url}/welcome", site_url=url, done=done, headless=True)
 
 
 def test_cancel_and_timeout_end_the_wait(shop) -> None:

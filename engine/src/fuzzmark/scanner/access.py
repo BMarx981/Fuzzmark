@@ -18,11 +18,16 @@ _LOGIN_PATH = re.compile(
     r"(?i)(^|[/_.-])((log|sign)[-_]?(in|on)|sso|saml2?|oauth2?|authorize|authenticate)(?![a-z])"
 )
 
-HAS_PASSWORD_JS = r"""
-() => Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
-  const box = el.getBoundingClientRect();
-  return box.width > 1 && box.height > 1 && getComputedStyle(el).visibility !== 'hidden';
-})
+# A login form shows one password field. A form to change or set a password
+# shows two or three, or marks the one as a new password.
+LOGIN_FORM_JS = r"""
+() => {
+  const shown = Array.from(document.querySelectorAll('input[type="password"]')).filter((el) => {
+    const box = el.getBoundingClientRect();
+    return box.width > 1 && box.height > 1 && getComputedStyle(el).visibility !== 'hidden';
+  });
+  return shown.length === 1 && shown[0].autocomplete !== 'new-password';
+}
 """
 
 
@@ -31,7 +36,7 @@ def classify_access(
     final_url: str,
     *,
     status: Optional[int] = None,
-    has_password: bool = False,
+    login_form: bool = False,
 ) -> Optional[str]:
     """Return `login-required`, `access-denied`, or None for a reachable page.
 
@@ -41,10 +46,10 @@ def classify_access(
     if status == 401:
         return LOGIN_REQUIRED
     if status == 403:
-        return LOGIN_REQUIRED if has_password else ACCESS_DENIED
+        return LOGIN_REQUIRED if login_form else ACCESS_DENIED
     if not _moved(requested_url, final_url) or is_login_url(requested_url):
         return None
-    if has_password or is_login_url(final_url):
+    if login_form or is_login_url(final_url):
         return LOGIN_REQUIRED
     return None
 

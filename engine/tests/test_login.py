@@ -23,7 +23,7 @@ STATE = {"cookies": [{"name": "sid", "value": "s3cret"}], "origins": []}
 
 class TestClassifyAccess:
     @pytest.mark.parametrize(
-        "requested, final, status, has_password, expected",
+        "requested, final, status, login_form, expected",
         [
             ("http://x/account", "http://x/account", 200, False, None),
             ("http://x/account", "http://x/login?next=/account", 200, True, "login-required"),
@@ -41,10 +41,27 @@ class TestClassifyAccess:
             ("http://x/go", "http://x/blogin-tips", 200, False, None),
         ],
     )
-    def test_cases(self, requested, final, status, has_password, expected) -> None:
+    def test_cases(self, requested, final, status, login_form, expected) -> None:
         assert (
-            classify_access(requested, final, status=status, has_password=has_password) == expected
+            classify_access(requested, final, status=status, login_form=login_form) == expected
         )
+
+
+class TestReusableLoginUrl:
+    @pytest.mark.parametrize(
+        "url, expected",
+        [
+            ("http://x/login?next=/a", "http://x/login"),
+            ("http://x/wp-login.php", "http://x/wp-login.php"),
+            ("http://x/user/reset/2/1797028311/zCWcQsaY3jP7F45YEe-5pr44rNL_nukQ/login", None),
+            ("http://x/magic/eyJhbGciOiJIUzI1NiJ9abc123", None),
+            ("http://x/account/customer-dashboard-login", "http://x/account/customer-dashboard-login"),
+        ],
+    )
+    def test_cases(self, url, expected) -> None:
+        from fuzzmark.sessions.login import reusable_login_url
+
+        assert reusable_login_url(url) == expected
 
 
 class TestLogoutRule:
@@ -194,6 +211,16 @@ class TestLoginJob:
         _log_in(project, monkeypatch, login_url=f"{BASE}signin")
         _, captured = _log_in(project, monkeypatch)
         assert captured["login_url"] == f"{BASE}signin"
+
+    def test_a_one_time_link_keeps_the_login_url_before(self, project, monkeypatch) -> None:
+        _log_in(project, monkeypatch, login_url=f"{BASE}signin")
+        monkeypatch.setattr(
+            server_routes,
+            "_capture_login",
+            lambda *_a, **_kw: LoginResult(None, None, 1, 0, STATE),
+        )
+        assert _wait(dispatch("POST", "/api/jobs/login", {"path": project}))["state"] == "finished"
+        assert load_project(project).login_url == f"{BASE}signin"
 
     def test_a_failed_login_keeps_the_one_before(self, project, monkeypatch) -> None:
         _log_in(project, monkeypatch)

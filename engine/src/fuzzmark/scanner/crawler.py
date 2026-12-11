@@ -20,7 +20,7 @@ from urllib.robotparser import RobotFileParser
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
 from ..extractor.models import CTA
 from ..jobs import JobCancelled
-from .access import HAS_PASSWORD_JS, LOGIN_REQUIRED, classify_access
+from .access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
 from .models import CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import absolutize, is_http_like, normalize_url, same_origin
@@ -258,7 +258,7 @@ def _browser_fetcher(
                     url,
                     page.url,
                     status=response.status if response is not None else None,
-                    has_password=bool(page.evaluate(HAS_PASSWORD_JS)),
+                    login_form=bool(page.evaluate(LOGIN_FORM_JS)),
                 ),
             )
         except Exception as exc:
