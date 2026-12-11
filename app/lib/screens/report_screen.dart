@@ -268,6 +268,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                         assertions: report.assertions,
                         novalidate: report.novalidate,
                       ),
+                    if (report.blockedRequests.isNotEmpty)
+                      BlockedRequestsPanel(requests: report.blockedRequests),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(FuzzSpace.md),
@@ -334,6 +336,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
               text: failedChecks == 1
                   ? '1 check failed'
                   : '$failedChecks checks failed'),
+        if (report.blockedRequests.isNotEmpty)
+          outcomeBadge(context, 'blocked',
+              text: blockedLabel(report.blockedRequests.length)),
         for (final k in keys)
           _verdictToggleChip(
             context,

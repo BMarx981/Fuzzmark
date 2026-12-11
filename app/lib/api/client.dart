@@ -477,6 +477,43 @@ class RunFailedRequest {
       );
 }
 
+/// A request to a known form vendor that the engine's guard stopped before
+/// it left the browser. Not a site error: the guard keeps fuzz values out
+/// of the vendor's CRM unless the run allows vendor submits.
+class RunBlockedRequest {
+  const RunBlockedRequest({
+    required this.stepIndex,
+    required this.vendor,
+    required this.method,
+    required this.url,
+    this.rule,
+    this.viewport,
+  });
+
+  final int stepIndex;
+  final String vendor;
+  final String method;
+  final String url;
+  final String? rule;
+  final String? viewport;
+
+  factory RunBlockedRequest.fromJson(Map<String, dynamic> json) =>
+      RunBlockedRequest(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        vendor: json['vendor'] as String? ?? '',
+        method: json['method'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        rule: json['rule'] as String?,
+        viewport: json['viewport'] as String?,
+      );
+}
+
+List<RunBlockedRequest> _blockedRequests(Object? raw) =>
+    (raw as List? ?? const [])
+        .whereType<Map>()
+        .map((r) => RunBlockedRequest.fromJson(r.cast<String, dynamic>()))
+        .toList(growable: false);
+
 class RunResult {
   RunResult({
     required this.testName,
@@ -489,6 +526,7 @@ class RunResult {
     required this.raw,
     this.outcomes = const [],
     this.assertions = const [],
+    this.blockedRequests = const [],
     this.novalidate = false,
   });
 
@@ -497,6 +535,7 @@ class RunResult {
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
+  final List<RunBlockedRequest> blockedRequests;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
@@ -527,6 +566,7 @@ class RunResult {
           .toList(),
       outcomes: _outcomes(result['outcomes']),
       assertions: _assertions(result['assertions']),
+      blockedRequests: _blockedRequests(result['blocked_requests']),
       novalidate: result['novalidate'] == true,
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
@@ -586,6 +626,7 @@ class RunReport {
     this.assertions = const [],
     this.novalidate = false,
     this.environment,
+    this.blockedRequests = const [],
   });
 
   final String testName;
@@ -594,6 +635,7 @@ class RunReport {
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
+  final List<RunBlockedRequest> blockedRequests;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
@@ -633,6 +675,7 @@ class RunReport {
           .toList(),
       outcomes: _outcomes(report['outcomes']),
       assertions: _assertions(report['assertions']),
+      blockedRequests: _blockedRequests(report['blocked_requests']),
       novalidate: report['novalidate'] == true,
       environment: report['environment'] is Map
           ? ResolvedEnvironment.fromJson(
@@ -843,6 +886,12 @@ class RunFailedRequestEvent extends RunEvent {
 
   final RunFailedRequest request;
   final String? viewport;
+}
+
+class RunBlockedRequestEvent extends RunEvent {
+  const RunBlockedRequestEvent(this.request);
+
+  final RunBlockedRequest request;
 }
 
 class RunOutcomeEvent extends RunEvent {
@@ -1351,6 +1400,8 @@ class FuzzmarkApi {
           ),
           viewport: e['viewport'] as String?,
         );
+      case 'blocked_request':
+        return RunBlockedRequestEvent(RunBlockedRequest.fromJson(e));
       case 'outcome':
         return RunOutcomeEvent(RunOutcome.fromJson(e));
       case 'assertion':

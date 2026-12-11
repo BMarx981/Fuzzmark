@@ -310,6 +310,7 @@ class _LiveResultView extends StatelessWidget {
     final result = state.result;
     final outcomes = result?.outcomes ?? state.outcomes;
     final assertions = result?.assertions ?? state.assertions;
+    final blocked = result?.blockedRequests ?? state.blockedRequests;
     final findings = outcomes.where((o) => o.isFinding).length;
     final failedChecks = assertions.where((a) => !a.passed).length;
     return Column(
@@ -341,6 +342,11 @@ class _LiveResultView extends StatelessWidget {
                   bg: c.dangerBg,
                   fg: c.dangerText),
             ],
+            if (blocked.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              _pill(context, blockedLabel(blocked.length),
+                  bg: c.surface1, fg: c.textSecondary),
+            ],
             const Spacer(),
             if (result != null)
               Flexible(
@@ -363,6 +369,7 @@ class _LiveResultView extends StatelessWidget {
                   assertions: assertions,
                   novalidate: result?.novalidate ?? false,
                 ),
+              if (blocked.isNotEmpty) BlockedRequestsPanel(requests: blocked),
               for (final cap in captures) _CaptureTile(capture: cap),
               if (_hasErrors) ...[
                 const SizedBox(height: 8),

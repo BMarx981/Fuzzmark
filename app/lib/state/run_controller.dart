@@ -24,6 +24,7 @@ class RunState {
     this.consoleErrors = const [],
     this.pageErrors = const [],
     this.failedRequests = const [],
+    this.blockedRequests = const [],
     this.outcomes = const [],
     this.assertions = const [],
     this.result,
@@ -41,6 +42,7 @@ class RunState {
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
+  final List<RunBlockedRequest> blockedRequests;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final RunResult? result;
@@ -67,6 +69,7 @@ class RunState {
     List<RunConsoleMessage>? consoleErrors,
     List<String>? pageErrors,
     List<RunFailedRequest>? failedRequests,
+    List<RunBlockedRequest>? blockedRequests,
     List<RunOutcome>? outcomes,
     List<RunAssertion>? assertions,
     RunResult? result,
@@ -84,6 +87,7 @@ class RunState {
       consoleErrors: consoleErrors ?? this.consoleErrors,
       pageErrors: pageErrors ?? this.pageErrors,
       failedRequests: failedRequests ?? this.failedRequests,
+      blockedRequests: blockedRequests ?? this.blockedRequests,
       outcomes: outcomes ?? this.outcomes,
       assertions: assertions ?? this.assertions,
       result: result ?? this.result,
@@ -106,6 +110,7 @@ class RunController extends StateNotifier<RunState> {
   final List<RunConsoleMessage> _bufConsole = [];
   final List<String> _bufPage = [];
   final List<RunFailedRequest> _bufFailed = [];
+  final List<RunBlockedRequest> _bufBlocked = [];
   final List<RunOutcome> _bufOutcomes = [];
   final List<RunAssertion> _bufAssertions = [];
   int _bufStepsDone = 0;
@@ -225,6 +230,9 @@ class RunController extends StateNotifier<RunState> {
       case RunFailedRequestEvent(:final request):
         _bufFailed.add(request);
         return false;
+      case RunBlockedRequestEvent(:final request):
+        _bufBlocked.add(request);
+        return false;
       case RunOutcomeEvent(:final outcome):
         _bufOutcomes.add(outcome);
         return false;
@@ -253,6 +261,7 @@ class RunController extends StateNotifier<RunState> {
         _bufConsole.isEmpty &&
         _bufPage.isEmpty &&
         _bufFailed.isEmpty &&
+        _bufBlocked.isEmpty &&
         _bufOutcomes.isEmpty &&
         _bufAssertions.isEmpty &&
         _bufStepsDone == 0 &&
@@ -278,6 +287,9 @@ class RunController extends StateNotifier<RunState> {
       failedRequests: _bufFailed.isEmpty
           ? null
           : [...state.failedRequests, ..._bufFailed],
+      blockedRequests: _bufBlocked.isEmpty
+          ? null
+          : [...state.blockedRequests, ..._bufBlocked],
       outcomes: _bufOutcomes.isEmpty
           ? null
           : [...state.outcomes, ..._bufOutcomes],
@@ -295,6 +307,7 @@ class RunController extends StateNotifier<RunState> {
     _bufConsole.clear();
     _bufPage.clear();
     _bufFailed.clear();
+    _bufBlocked.clear();
     _bufOutcomes.clear();
     _bufAssertions.clear();
     _bufStepsDone = 0;

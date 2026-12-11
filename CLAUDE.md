@@ -62,9 +62,8 @@ playwright install chromium
   and their app and agent surfaces. The steps are in the spec's §11, item 10;
   build them in order, one step per commit. The guard comes first: nothing
   that makes fuzzing more aggressive lands before it.
-- Also in scope: the third-party form guard (known vendor endpoints blocked
-  on every environment unless `--allow-vendor-submit`), engine first, then
-  its app surface.
+- Done: the third-party form guard (known vendor endpoints blocked on every
+  environment unless `--allow-vendor-submit`), in the engine, agent, and app.
 - Out of scope until expected outcomes prove useful: data-driven variants
   (build step 4 so they fit later, as the spec describes), security oracles,
   and an in-app chat panel.
