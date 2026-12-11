@@ -100,11 +100,12 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       if (!mounted) return;
       setState(() {
         _report = report;
-        _selected
-          ..clear()
-          ..addAll(report.entries
+        _selected.clear();
+        if (report.baselinesDir != null) {
+          _selected.addAll(report.entries
               .where((e) => e.verdict != 'pass')
               .map((e) => e.name));
+        }
       });
       _pushReviewState();
     } on EngineApiException catch (e) {

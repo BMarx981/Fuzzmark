@@ -241,6 +241,10 @@ void main() {
     expect(find.text('1 finding'), findsOneWidget);
     expect(find.text('rejected valid input'), findsOneWidget);
     expect(find.textContaining(Uri.parse(_site).host), findsWidgets);
+    // No baselines folder: nothing starts selected for approval.
+    expect(find.text('Approve 0'), findsOneWidget);
+    expect(tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Approve')).selected,
+        isFalse);
     await _shot(tester, '5-report');
 
     // Unmount while the engine is up: the report sends its closing review state.

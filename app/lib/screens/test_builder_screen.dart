@@ -34,6 +34,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   Map<String, List<FieldSuggestion>> _suggestions = const {};
   final Map<String, TextEditingController> _values = {};
 
+  /// Checkboxes and radios to set, by selector: `check` or `uncheck`.
+  final Map<String, String> _toggles = {};
+
   List<ExtractedCta> _ctas = const [];
   final Set<String> _selectedCtas = {};
 
@@ -110,6 +113,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _suggestions = const {};
       _ctas = const [];
       _selectedCtas.clear();
+      _toggles.clear();
       _expectSelector = null;
       _error = null;
       for (final c in _values.values) {
@@ -156,7 +160,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     final page = _selectedPage;
     if (page == null) return;
     final filled = _filledFields();
-    if (filled.isEmpty && _selectedCtas.isEmpty) {
+    if (filled.isEmpty && _toggles.isEmpty && _selectedCtas.isEmpty) {
       _showSnack('Fill a field or pick a CTA to click before saving');
       return;
     }
@@ -184,13 +188,16 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       'name': draft.name,
       'flow': [
         {'kind': 'visit', 'url': page.url},
-        for (final entry in filled.entries)
-          {
-            'kind': 'fill',
-            'selector': entry.key,
-            'value': entry.value,
-            if (entry.key == _expectSelector) 'expect': _expectOutcome,
-          },
+        for (final f in _fields)
+          if (_toggles[f.selector] case final action?)
+            {'kind': 'interact', 'selector': f.selector, 'action': action}
+          else if (filled[f.selector] case final value?)
+            {
+              'kind': 'fill',
+              'selector': f.selector,
+              'value': value,
+              if (f.selector == _expectSelector) 'expect': _expectOutcome,
+            },
         if (draft.waitSeconds != null)
           {'kind': 'wait', 'seconds': draft.waitSeconds},
         for (final cta in _ctas)
@@ -616,35 +623,79 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11),
           ),
           const SizedBox(height: 8),
-          TextField(
-            controller: controller,
-            enabled: !_saving,
-            decoration: InputDecoration(
-              isDense: true,
-              border: const OutlineInputBorder(),
-              hintText: field.validation.required ? 'required' : 'value',
-              suffixIcon: controller.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear, size: 18),
-                      onPressed: () => setState(() => controller.clear()),
-                    ),
+          if (_isToggle(field))
+            _toggleControl(field)
+          else if (_isFile(field))
+            Text(
+              'Tests don\'t set file inputs.',
+              style: FuzzText.caption.copyWith(color: c.textMuted),
+            )
+          else ...[
+            TextField(
+              controller: controller,
+              enabled: !_saving,
+              decoration: InputDecoration(
+                isDense: true,
+                border: const OutlineInputBorder(),
+                hintText: field.validation.required ? 'required' : 'value',
+                suffixIcon: controller.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () => setState(() => controller.clear()),
+                      ),
+              ),
+              onChanged: (_) => setState(() => _onValueEdited(field.selector)),
             ),
-            onChanged: (_) => setState(() => _onValueEdited(field.selector)),
-          ),
-          const SizedBox(height: 6),
-          _expectSelectorRow(field),
-          if (suggestions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: suggestions
-                  .map((s) => _chip(s, controller, field))
-                  .toList(growable: false),
-            ),
+            const SizedBox(height: 6),
+            _expectSelectorRow(field),
+            if (suggestions.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: suggestions
+                    .map((s) => _chip(s, controller, field))
+                    .toList(growable: false),
+              ),
+            ],
           ],
         ],
+      ),
+    );
+  }
+
+  static const _toggleTypes = {'checkbox', 'radio'};
+
+  bool _isToggle(ExtractedField f) =>
+      f.kind == 'input' && _toggleTypes.contains(f.type);
+
+  bool _isFile(ExtractedField f) => f.kind == 'input' && f.type == 'file';
+
+  /// Leave, check, or uncheck; a radio can only be selected.
+  Widget _toggleControl(ExtractedField field) {
+    final radio = field.type == 'radio';
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SegmentedButton<String>(
+        segments: [
+          const ButtonSegment(value: '', label: Text('leave')),
+          ButtonSegment(value: 'check', label: Text(radio ? 'select' : 'check')),
+          if (!radio)
+            const ButtonSegment(value: 'uncheck', label: Text('uncheck')),
+        ],
+        selected: {_toggles[field.selector] ?? ''},
+        showSelectedIcon: false,
+        onSelectionChanged: _saving
+            ? null
+            : (s) => setState(() {
+                  final action = s.first;
+                  if (action.isEmpty) {
+                    _toggles.remove(field.selector);
+                  } else {
+                    _toggles[field.selector] = action;
+                  }
+                }),
       ),
     );
   }
@@ -773,7 +824,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   Widget _footer(BuildContext context) {
     final c = context.fuzz;
-    final filledCount = _filledFields().length;
+    final filledCount = _filledFields().length + _toggles.length;
     final ctaCount = _selectedCtas.length;
     final canSave = filledCount > 0 || ctaCount > 0;
     final summary = _selectedPage == null

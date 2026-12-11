@@ -20,10 +20,12 @@ final _projectJson = {
   'base_url': 'https://site.test/',
 };
 
-Map<String, dynamic> _field(String selector, String name, {bool required = false}) => {
+Map<String, dynamic> _field(String selector, String name,
+        {bool required = false, String? type}) =>
+    {
       'selector': selector,
       'kind': 'input',
-      'type': name == 'email' ? 'email' : 'text',
+      'type': type ?? (name == 'email' ? 'email' : 'text'),
       'name': name,
       'label': name,
       'validation': {'required': required},
@@ -31,7 +33,13 @@ Map<String, dynamic> _field(String selector, String name, {bool required = false
 
 final _jobResults = <String, Map<String, dynamic>>{
   'extract': {
-    'fields': [_field('#email', 'email'), _field('#name', 'name', required: true)],
+    'fields': [
+      _field('#email', 'email'),
+      _field('#name', 'name', required: true),
+      _field('#news', 'news', type: 'checkbox'),
+      _field('#plan', 'plan', type: 'radio'),
+      _field('#cv', 'cv', type: 'file'),
+    ],
   },
   'suggest': {
     'suggestions': {
@@ -199,5 +207,27 @@ void main() {
     await tester.pump();
     expect(find.textContaining('judged after a submit'), findsOneWidget);
     expect(engine.saved, isNull);
+  });
+
+  testWidgets('checkboxes and radios are checked, not filled, in field order', (tester) async {
+    final engine = await _open(tester);
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.text("Tests don't set file inputs."), findsOneWidget);
+    expect(find.text('uncheck'), findsOneWidget);
+
+    await tester.tap(find.text('select'));
+    await tester.tap(find.text('check'));
+    await tester.pump();
+    expect(find.textContaining('2 of 5 fields'), findsOneWidget);
+    await tester.tap(find.text('uncheck'));
+    await tester.pump();
+    await _save(tester);
+
+    final flow = (engine.saved!['flow'] as List).cast<Map<String, dynamic>>();
+    expect(flow.where((s) => s['kind'] != 'capture').toList(), [
+      {'kind': 'visit', 'url': _pageUrl},
+      {'kind': 'interact', 'selector': '#news', 'action': 'uncheck'},
+      {'kind': 'interact', 'selector': '#plan', 'action': 'check'},
+    ]);
   });
 }
