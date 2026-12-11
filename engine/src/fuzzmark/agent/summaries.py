@@ -22,7 +22,7 @@ def run_progress(events: Iterable[dict]) -> dict:
     done = 0
     current = None
     captures: list[str] = []
-    counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0}
+    counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0, "blocked_requests": 0}
     spam: list[dict] = []
     assertions_failed = 0
     findings = 0
@@ -50,6 +50,8 @@ def run_progress(events: Iterable[dict]) -> dict:
             findings += 1
         elif kind == "spam_check" and e.get("outcome") != "retrying":
             spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
+        elif kind == "blocked_request":
+            counts["blocked_requests"] += 1
     out: dict[str, Any] = {"steps_done": done, "total_steps": total}
     if viewports:
         out["viewports"] = viewports
@@ -138,12 +140,18 @@ def report_summary(body: dict) -> dict:
                 "undetermined outcomes with reason no-signal need a success selector or "
                 "success text on the project; the user sets it"
             )
-    for key in ("console_errors", "page_errors", "failed_requests", "spam_checks"):
+    for key in ("console_errors", "page_errors", "failed_requests", "spam_checks", "blocked_requests"):
         items = report.get(key) or []
         if items:
             out[key] = items[:LIST_LIMIT]
             if len(items) > LIST_LIMIT:
                 out[f"{key}_total"] = len(items)
+    if report.get("blocked_requests"):
+        out["blocked_note"] = (
+            "requests to a known form vendor were not sent, on any environment, since "
+            "the vendor's portal is production; letting them through is the user's "
+            "decision, made with --allow-vendor-submit on the CLI"
+        )
     out["report_html"] = body.get("index_path") or report.get("index_path")
     if body.get("baselines_dir"):
         out["baselines_dir"] = body["baselines_dir"]
@@ -173,7 +181,9 @@ def _environment(env: Any) -> Any:
     if not isinstance(env, dict) or not env.get("environment"):
         return None
     out = {k: env.get(k) for k in ("environment", "host", "source")}
-    allowed = [k for k in ("allow_submit", "allow_security") if env.get(k)]
+    allowed = [
+        k for k in ("allow_submit", "allow_security", "allow_vendor_submit") if env.get(k)
+    ]
     if allowed:
         out["allowed"] = allowed
     return out

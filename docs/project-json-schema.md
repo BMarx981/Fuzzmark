@@ -91,6 +91,14 @@ the environment, and how to change it. The project's `environment` only covers
 its own `base_url` host, so a test that visits another host is judged by the
 table. The app and the MCP tools never set the allow flags.
 
+Known third-party form vendors (HubSpot, Marketo, Pardot, Salesforce Web-to-Lead,
+Mailchimp, Typeform, Jotform, Google Forms, Formspree, Klaviyo, Zoho, Formstack) are
+guarded on every environment, since an embedded vendor form posts to the vendor's
+production portal from every copy of a site. The driver aborts any request that
+would send them data, lists it under `blocked_requests` in the run and report, and
+goes on. `--allow-vendor-submit` lets those requests through; the project's own
+host is never treated as a vendor.
+
 Most refusals come before the browser starts. A click counts as a submit there
 when a `fill` with `expect` comes before it; any other click is refused only
 once the page shows it hit a submit button.

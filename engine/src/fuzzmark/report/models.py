@@ -93,6 +93,7 @@ class Report:
     page_errors: list[str] = field(default_factory=list)
     failed_requests: list[dict] = field(default_factory=list)
     spam_checks: list[dict] = field(default_factory=list)
+    blocked_requests: list[dict] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[dict] = field(default_factory=list)
     outcomes: list[dict] = field(default_factory=list)
@@ -143,6 +144,7 @@ class Report:
             "page_errors": list(self.page_errors),
             "failed_requests": list(self.failed_requests),
             "spam_checks": list(self.spam_checks),
+            "blocked_requests": list(self.blocked_requests),
             "environment": self.environment,
             "assertions": list(self.assertions),
             "assertion_counts": self.assertion_counts,

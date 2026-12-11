@@ -11,6 +11,10 @@ walks the flow before a browser starts and judges each step by the last
 catches a click that navigated to another host and a click on a form's
 submit button made through an `interact` step.
 
+Known third-party form endpoints are guarded separately, on every
+environment: `vendor_block` names the vendor a request would send data to,
+and the driver aborts that request unless the run allows vendor submits.
+
 Browser-free: the runner hands this module URLs and values, never a page.
 """
 
@@ -29,12 +33,14 @@ from ..project.environment import (
     resolve_environment,
     same_host,
 )
+from ..project.vendors import DEFAULT_VENDOR_RULES, VendorRule, match_vendor
 from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
 from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, Test
 
 
 ALLOW_SUBMIT_FLAG = "--allow-submit"
 ALLOW_SECURITY_FLAG = "--allow-security"
+ALLOW_VENDOR_SUBMIT_FLAG = "--allow-vendor-submit"
 
 ACTION_SUBMIT = "submit"
 ACTION_SECURITY = "security"
@@ -79,7 +85,9 @@ class Guard:
     project_file: Optional[str] = None
     allow_submit: bool = False
     allow_security: bool = False
+    allow_vendor_submit: bool = False
     security_values: frozenset[str] = field(default_factory=_builtin_security_values)
+    vendor_rules: tuple[VendorRule, ...] = DEFAULT_VENDOR_RULES
 
     @classmethod
     def for_project(
@@ -89,6 +97,7 @@ class Guard:
         project_file: Optional[str] = None,
         allow_submit: bool = False,
         allow_security: bool = False,
+        allow_vendor_submit: bool = False,
     ) -> "Guard":
         """A guard for `project`, counting its custom tables' security rows too.
 
@@ -108,6 +117,7 @@ class Guard:
             project_file=project_file,
             allow_submit=allow_submit,
             allow_security=allow_security,
+            allow_vendor_submit=allow_vendor_submit,
             security_values=security_values(tables),
         )
 
@@ -117,6 +127,18 @@ class Guard:
     def blocks_submit(self, url: str) -> bool:
         """True when a submit on `url` would be refused."""
         return not self.allow_submit and self.classify(url).environment == PRODUCTION
+
+    def vendor_block(self, method: str, url: str) -> Optional[VendorRule]:
+        """The vendor a `method` request to `url` would send data to, when blocked.
+
+        The project's own host is never a vendor: a site hosted on a vendor's
+        domain is the site under test.
+        """
+        if self.allow_vendor_submit:
+            return None
+        if self.base_url is not None and same_host(url, self.base_url):
+            return None
+        return match_vendor(method, url, self.vendor_rules)
 
     def is_security_value(self, value: Optional[str]) -> bool:
         return value is not None and value in self.security_values
@@ -186,6 +208,7 @@ class Guard:
         out = self.classify(first).to_dict() if first else {"environment": None}
         out["allow_submit"] = self.allow_submit
         out["allow_security"] = self.allow_security
+        out["allow_vendor_submit"] = self.allow_vendor_submit
         return out
 
     def _refuse(

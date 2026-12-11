@@ -62,9 +62,12 @@ playwright install chromium
   and their app and agent surfaces. The steps are in the spec's §11, item 10;
   build them in order, one step per commit. The guard comes first: nothing
   that makes fuzzing more aggressive lands before it.
+- Also in scope: the third-party form guard (known vendor endpoints blocked
+  on every environment unless `--allow-vendor-submit`), engine first, then
+  its app surface.
 - Out of scope until expected outcomes prove useful: data-driven variants
-  (build step 4 so they fit later, as the spec describes), blocking
-  third-party form endpoints, security oracles, and an in-app chat panel.
+  (build step 4 so they fit later, as the spec describes), security oracles,
+  and an in-app chat panel.
 - `file://` targets count as `local`; fixtures and the smoke test use them.
 - Diff definition of done still holds: zero false positives across 20
   identical captures of an unchanged page, and 100% catch on the breakage

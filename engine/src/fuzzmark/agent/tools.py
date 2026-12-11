@@ -236,7 +236,9 @@ class Toolset:
                 "failed requests. Forms are really submitted to the target site. Set "
                 "headed to show the browser window to the user. On a production host "
                 "the engine refuses tests that submit forms or fill security payloads; "
-                "the refusal says how the user can change that.",
+                "the refusal says how the user can change that. On every environment, "
+                "requests that would send data to a known form vendor (HubSpot, Marketo, "
+                "and similar) are blocked and listed in blocked_requests.",
                 _schema(
                     {
                         "test": _TEST_ARG,

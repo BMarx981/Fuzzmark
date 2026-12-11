@@ -21,6 +21,7 @@ from .compare import DEFAULT_THRESHOLD, MaskRegion, compare_images, parse_mask_s
 from .driver import (
     ALLOW_SECURITY_FLAG,
     ALLOW_SUBMIT_FLAG,
+    ALLOW_VENDOR_SUBMIT_FLAG,
     Guard,
     GuardRefused,
     OutcomeConfig,
@@ -210,14 +211,20 @@ def _guard_from_args(args: argparse.Namespace, project: Project | None) -> Guard
     """Build the run's environment guard from the project and the allow flags."""
     allow_submit = bool(getattr(args, "allow_submit", False))
     allow_security = bool(getattr(args, "allow_security", False))
+    allow_vendor_submit = bool(getattr(args, "allow_vendor_submit", False))
     if project is not None:
         return Guard.for_project(
             project,
             project_file=str(Path(args.project).resolve()),
             allow_submit=allow_submit,
             allow_security=allow_security,
+            allow_vendor_submit=allow_vendor_submit,
         )
-    return Guard(allow_submit=allow_submit, allow_security=allow_security)
+    return Guard(
+        allow_submit=allow_submit,
+        allow_security=allow_security,
+        allow_vendor_submit=allow_vendor_submit,
+    )
 
 
 def _outcome_config(project: Project | None) -> OutcomeConfig:
@@ -243,6 +250,13 @@ def _add_guard_args(parser: argparse.ArgumentParser) -> None:
         dest="allow_security",
         action="store_true",
         help="Allow security-category fill values on a production host (refused otherwise)",
+    )
+    parser.add_argument(
+        ALLOW_VENDOR_SUBMIT_FLAG,
+        dest="allow_vendor_submit",
+        action="store_true",
+        help="Let requests through to known form vendors such as HubSpot or Marketo "
+        "(blocked on every environment otherwise)",
     )
 
 

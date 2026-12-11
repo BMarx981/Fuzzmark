@@ -102,7 +102,9 @@ changed the value before the submit, the site never saw it, and the verdict
 is `undetermined`: `value-truncated` when `maxlength` cut it short,
 `value-changed` when the browser emptied it (an email or URL field strips a
 whitespace-only value). A rewrite that keeps the meaning, such as a punycode
-domain, is still judged. To test the server's validation as well as the browser's, set `novalidate` on the test.
+domain, is still judged. When a request to a known form vendor was blocked
+during the submit (see the vendor guard in `project-json-schema.md`), the
+verdict is `undetermined` with reason `vendor-blocked`. To test the server's validation as well as the browser's, set `novalidate` on the test.
 
 ### `interact`
 

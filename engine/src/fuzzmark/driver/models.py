@@ -193,6 +193,22 @@ class SpamCheck:
     viewport: Optional[str] = None
 
 
+@dataclass
+class BlockedRequest:
+    """A request to a known form vendor that the driver aborted.
+
+    `step_index` is the step running when the page sent it; `vendor` and
+    `rule` name the entry in the vendor table that matched.
+    """
+
+    step_index: int
+    vendor: str
+    rule: str
+    method: str
+    url: str
+    viewport: Optional[str] = None
+
+
 @dataclass(frozen=True)
 class AssertionResult:
     """The outcome of one `expect` step in one viewport.
@@ -286,6 +302,8 @@ class RunResult:
     `assertions` holds one result per `expect` step and viewport, and
     `outcomes` one result per `fill` step with an expectation and viewport.
     `novalidate` is True when the browser's form validation was bypassed.
+    `blocked_requests` are the requests to known form vendors the driver
+    aborted; they are not counted as failed requests.
     """
 
     test_name: str
@@ -294,6 +312,7 @@ class RunResult:
     page_errors: list[str] = field(default_factory=list)
     failed_requests: list[FailedRequest] = field(default_factory=list)
     spam_checks: list[SpamCheck] = field(default_factory=list)
+    blocked_requests: list[BlockedRequest] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[AssertionResult] = field(default_factory=list)
     outcomes: list[OutcomeResult] = field(default_factory=list)

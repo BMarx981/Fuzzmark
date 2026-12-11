@@ -53,6 +53,7 @@ REASON_VALUE_TRUNCATED = "value-truncated"
 REASON_VALUE_CHANGED = "value-changed"
 REASON_OTHER_FIELD = "other-field-rejected"
 REASON_UNREADABLE = "page-unreadable"
+REASON_VENDOR_BLOCKED = "vendor-blocked"
 
 RULE_SERVER_ERROR = "5xx"
 RULE_SUCCESS_SELECTOR = "success-selector"

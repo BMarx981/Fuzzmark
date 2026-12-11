@@ -102,6 +102,7 @@ def render_report(
         page_errors=list(run_result.get("page_errors", [])),
         failed_requests=list(run_result.get("failed_requests", [])),
         spam_checks=list(run_result.get("spam_checks", [])),
+        blocked_requests=list(run_result.get("blocked_requests", [])),
         environment=run_result.get("environment"),
         assertions=list(run_result.get("assertions", [])),
         outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
@@ -255,6 +256,7 @@ def _render_html(report: Report) -> str:
         + _render_assertions(report)
         + _render_errors(report)
         + _render_spam_checks(report)
+        + _render_blocked_requests(report)
     )
 
     return _PAGE.format(
@@ -474,7 +476,11 @@ def _render_environment(report: Report) -> str:
         return bypass
     allowed = [
         label
-        for key, label in (("allow_submit", "submits"), ("allow_security", "security payloads"))
+        for key, label in (
+            ("allow_submit", "submits"),
+            ("allow_security", "security payloads"),
+            ("allow_vendor_submit", "vendor submits"),
+        )
         if env.get(key)
     ]
     allowed_text = f" &middot; allowed: {html.escape(', '.join(allowed))}" if allowed else ""
@@ -503,6 +509,29 @@ def _render_spam_checks(report: Report) -> str:
         '<section class="errors spam-checks"><h2>Spam protection</h2>'
         "<table><thead><tr><th>step</th><th>viewport</th><th>selector</th>"
         "<th>source</th><th>asked to wait</th><th>outcome</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></section>"
+    )
+
+
+def _render_blocked_requests(report: Report) -> str:
+    if not report.blocked_requests:
+        return ""
+    rows = "".join(
+        "<tr><td>{i}</td><td>{v}</td><td>{vendor}</td><td>{m}</td><td>{u}</td></tr>".format(
+            i=html.escape(str(b.get("step_index", ""))),
+            v=html.escape(b.get("viewport") or ""),
+            vendor=html.escape(b.get("vendor") or ""),
+            m=html.escape(b.get("method") or ""),
+            u=html.escape(b.get("url") or ""),
+        )
+        for b in report.blocked_requests
+    )
+    return (
+        '<section class="errors blocked-requests"><h2>Blocked vendor requests</h2>'
+        "<p>Known form vendors receive submissions on their production portal "
+        "from every copy of a site, so these requests were not sent.</p>"
+        "<table><thead><tr><th>step</th><th>viewport</th><th>vendor</th>"
+        "<th>method</th><th>URL</th></tr></thead>"
         f"<tbody>{rows}</tbody></table></section>"
     )
 

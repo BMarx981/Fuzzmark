@@ -88,6 +88,12 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   run the `fuzzmark` CLI with `--allow-submit` or `--allow-security`
   yourself: whether to fuzz a production site is the user's decision. The
   user can mark the environment on the app's project screen.
+- **Form vendors.** On every environment, the engine blocks requests that
+  would send data to a known form vendor (HubSpot, Marketo, Pardot, and
+  similar), since those land in the vendor's production portal. They show
+  up in `blocked_requests`, and an expectation they affected is
+  `undetermined` with reason `vendor-blocked`. Tell the user which vendor was
+  blocked; never run the CLI with `--allow-vendor-submit` yourself.
 - **Approving baselines.** Never call `approve_baseline` until the user has
   seen the captures (show them with `view_capture`) and said yes. Name the
   captures you are approving, and pass `captures` when approving only some.

@@ -208,7 +208,30 @@ def test_describe_reports_first_page_and_allowances() -> None:
         "source": "rule:staging-subdomain",
         "allow_submit": True,
         "allow_security": False,
+        "allow_vendor_submit": False,
     }
+
+
+class TestVendorBlock:
+    POST = "POST"
+
+    def test_a_vendor_submit_is_blocked_on_every_environment(self) -> None:
+        guard = Guard(base_url="http://site.ddev.site/", environment="local")
+        rule = guard.vendor_block(self.POST, "https://forms.hsforms.com/submissions/v3/public/submit")
+        assert rule is not None and rule.vendor == "HubSpot"
+
+    def test_reads_are_let_through(self) -> None:
+        assert Guard().vendor_block("GET", "https://js.hsforms.net/forms/embed/v2.js") is None
+        assert Guard().vendor_block("GET", "https://forms.hsforms.com/embed/v3/form/1/abc") is None
+
+    def test_the_allow_flag_lets_it_through(self) -> None:
+        guard = Guard(allow_vendor_submit=True)
+        assert guard.vendor_block(self.POST, "https://forms.hsforms.com/submit") is None
+
+    def test_the_projects_own_host_is_never_a_vendor(self) -> None:
+        guard = Guard(base_url="https://acme.typeform.com/")
+        assert guard.vendor_block(self.POST, "https://acme.typeform.com/forms/x") is None
+        assert guard.vendor_block(self.POST, "https://api.typeform.com/forms/x") is not None
 
 
 class TestCli:
@@ -245,9 +268,15 @@ class TestCli:
             ["run", str(test), "--out", str(tmp_path / "out"), "--allow-submit", "--allow-security"]
         )
         assert seen["guard"].allow_submit and seen["guard"].allow_security
+        assert not seen["guard"].allow_vendor_submit
         out = json.loads(capsys.readouterr().out)
         assert out["environment"]["environment"] == PRODUCTION
         assert out["environment"]["allow_submit"] is True
+
+        cli.main(["run", str(test), "--out", str(tmp_path / "out"), "--allow-submit",
+                  "--allow-security", "--allow-vendor-submit"])
+        assert seen["guard"].allow_vendor_submit
+        assert json.loads(capsys.readouterr().out)["environment"]["allow_vendor_submit"] is True
 
     def test_project_environment_applies(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -389,6 +418,25 @@ class TestReport:
             "source": "default",
             "allowed": ["allow_submit"],
         }
+
+    def test_blocked_vendor_requests_render_and_summarize(self, tmp_path: Path) -> None:
+        blocked = {
+            "step_index": 3,
+            "vendor": "HubSpot",
+            "rule": "hubspot",
+            "method": "POST",
+            "url": "https://forms.hsforms.com/submissions/v3/public/submit",
+            "viewport": None,
+        }
+        report = render_report(
+            {"test_name": "t", "captures": [], "blocked_requests": [blocked]}, tmp_path / "report"
+        )
+        assert report.to_dict()["blocked_requests"] == [blocked]
+        page = Path(report.index_path).read_text()
+        assert "Blocked vendor requests" in page and "forms.hsforms.com" in page
+        summary = report_summary({"report": report.to_dict()})
+        assert summary["blocked_requests"] == [blocked]
+        assert "--allow-vendor-submit" in summary["blocked_note"]
 
     def test_old_results_without_environment_render(self, tmp_path: Path) -> None:
         report = render_report({"test_name": "t", "captures": []}, tmp_path / "report")

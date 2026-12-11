@@ -1,7 +1,13 @@
 """Drive a real browser through a flow: visit, fill, interact, submit, wait, capture, expect."""
 
 from .flow import check_expectations, load_test, parse_test
-from .guard import ALLOW_SECURITY_FLAG, ALLOW_SUBMIT_FLAG, Guard, GuardRefused
+from .guard import (
+    ALLOW_SECURITY_FLAG,
+    ALLOW_SUBMIT_FLAG,
+    ALLOW_VENDOR_SUBMIT_FLAG,
+    Guard,
+    GuardRefused,
+)
 from .outcomes import OutcomeConfig
 from .models import (
     ACCEPTED,
@@ -44,6 +50,7 @@ from .models import (
     VISIT,
     WAIT,
     AssertionResult,
+    BlockedRequest,
     CaptureArtifact,
     FlowStep,
     RunResult,
@@ -75,6 +82,7 @@ __all__ = [
     "GuardRefused",
     "ALLOW_SUBMIT_FLAG",
     "ALLOW_SECURITY_FLAG",
+    "ALLOW_VENDOR_SUBMIT_FLAG",
     "load_test",
     "parse_test",
     "Test",
@@ -94,6 +102,7 @@ __all__ = [
     "CHECK_RESPONSE_STATUS",
     "CHECK_NO_CONSOLE_ERRORS",
     "SpamCheck",
+    "BlockedRequest",
     "SPAM_OUTCOMES",
     "SPAM_PASSED_ON_RETRY",
     "SPAM_REJECTED_AGAIN",

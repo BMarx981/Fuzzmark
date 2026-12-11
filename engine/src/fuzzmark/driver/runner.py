@@ -19,12 +19,14 @@ from urllib.parse import urlsplit
 from ..capture import ConsoleMessage, FailedRequest
 from ..compare import MaskRegion
 from ..jobs import JobCancelled
+from ..project.vendors import vendor_url_pattern
 from .guard import Guard
 from .outcomes import (
     DOM_QUIET_JS,
     REASON_NO_SUBMIT,
     REASON_SEVERAL,
     REASON_UNREADABLE,
+    REASON_VENDOR_BLOCKED,
     SNAPSHOT_JS,
     Judgement,
     OutcomeConfig,
@@ -60,10 +62,12 @@ from .models import (
     VISIT,
     WAIT,
     AssertionResult,
+    BlockedRequest,
     CaptureArtifact,
     FlowStep,
     OutcomeResult,
     RunResult,
+    VERDICT_ERROR,
     VERDICT_PASS,
     VERDICT_UNDETERMINED,
     SpamCheck,
@@ -447,6 +451,8 @@ class _ViewportState:
         self.submitted = False
         self.response: Optional[tuple[int, str]] = None
         self.responses = _SubmitResponses()
+        self.step_index = 0
+        self.vendor_blocked = False
 
     def mark_visit(self) -> None:
         self.console_mark = len(self.console_errors)
@@ -460,6 +466,7 @@ class _ViewportState:
 
     def begin_submit(self) -> None:
         self.responses.open()
+        self.vendor_blocked = False
 
     def end_submit(self) -> None:
         self.submitted = True
@@ -515,6 +522,12 @@ def run_flow(
     form on the page gets `noValidate` before each submit and interaction, and
     each field loses its `maxlength` before it is filled, so the server's
     validation is what the outcome judges.
+
+    Requests that would send data to a known form vendor are aborted on
+    every environment unless the guard allows vendor submits, and recorded
+    in `RunResult.blocked_requests`. An expectation whose submit had one
+    blocked is undetermined, since the vendor's own error is not the
+    site's answer.
     """
     from playwright.sync_api import sync_playwright
 
@@ -537,6 +550,7 @@ def run_flow(
     spam_checks: list[SpamCheck] = []
     assertions: list[AssertionResult] = []
     outcomes: list[OutcomeResult] = []
+    blocked_requests: list[BlockedRequest] = []
 
     _emit(
         on_event,
@@ -577,6 +591,7 @@ def run_flow(
                     assertions=assertions,
                     outcomes=outcomes,
                     outcome_config=outcome_config,
+                    blocked_requests=blocked_requests,
                 )
         finally:
             browser.close()
@@ -588,6 +603,7 @@ def run_flow(
         page_errors=page_errors,
         failed_requests=failed_requests,
         spam_checks=spam_checks,
+        blocked_requests=blocked_requests,
         environment=guard.describe(test),
         assertions=assertions,
         outcomes=outcomes,
@@ -616,7 +632,11 @@ def _run_one_viewport(
     assertions: Optional[list[AssertionResult]] = None,
     outcomes: Optional[list[OutcomeResult]] = None,
     outcome_config: Optional[OutcomeConfig] = None,
+    blocked_requests: Optional[list[BlockedRequest]] = None,
 ) -> None:
+    guard = guard if guard is not None else Guard()
+    blocked_requests = blocked_requests if blocked_requests is not None else []
+    blocked: set = set()
     context = browser.new_context(
         viewport={"width": vp.width, "height": vp.height},
         storage_state=session,
@@ -646,6 +666,8 @@ def _run_one_viewport(
         )
 
     def _on_requestfailed(request) -> None:
+        if request in blocked:
+            return
         failure = request.failure or ""
         failed_requests.append(
             FailedRequest(
@@ -704,9 +726,44 @@ def _run_one_viewport(
     )
     state.responses.attach(page)
 
+    def _on_vendor_route(route) -> None:
+        request = route.request
+        rule = guard.vendor_block(request.method, request.url)
+        if rule is None:
+            route.fallback()
+            return
+        blocked.add(request)
+        state.vendor_blocked = True
+        blocked_requests.append(
+            BlockedRequest(
+                step_index=state.step_index,
+                vendor=rule.vendor,
+                rule=rule.name,
+                method=request.method,
+                url=request.url,
+                viewport=viewport_tag,
+            )
+        )
+        _emit(
+            on_event,
+            {
+                "event": "blocked_request",
+                "index": state.step_index,
+                "vendor": rule.vendor,
+                "method": request.method,
+                "url": request.url,
+                "viewport": viewport_tag,
+            },
+        )
+        route.abort("blockedbyclient")
+
+    if not guard.allow_vendor_submit:
+        context.route(vendor_url_pattern(guard.vendor_rules), _on_vendor_route)
+
     try:
         for idx, step in enumerate(test.flow):
             _check_cancel(cancel)
+            state.step_index = idx
             _emit(
                 on_event,
                 {
@@ -1049,6 +1106,8 @@ def _judge_pending(
             held_back=p.held_back,
             other_field=other_field_rejected(before, after),
         )
+    if state.vendor_blocked and verdict[0] != VERDICT_ERROR:
+        verdict = (VERDICT_UNDETERMINED, REASON_VENDOR_BLOCKED)
     screenshot = None
     if verdict[0] != VERDICT_PASS:
         screenshot = _outcome_screenshot(page, out_dir, p.step_index)

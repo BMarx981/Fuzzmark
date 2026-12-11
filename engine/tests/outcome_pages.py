@@ -149,9 +149,46 @@ def _strict_form(mail: str, code: str, invalid: set[str], messages: str) -> byte
     )
 
 
+VENDOR_DOMAIN = "vendor.invalid"
+_VENDOR_SUBMIT = f"https://forms.{VENDOR_DOMAIN}/submit"
+
+# An embedded vendor form: it posts by fetch and shows its own error when the
+# request fails, the way HubSpot and Marketo widgets do.
+_VENDOR_XHR_SCRIPT = f"""<script>
+document.getElementById('vf').addEventListener('submit', (e) => {{
+  e.preventDefault();
+  fetch('{_VENDOR_SUBMIT}', {{ method: 'POST', body: new FormData(e.target) }})
+    .then(() => {{ e.target.replaceWith('Thanks!'); }})
+    .catch(() => {{
+      const d = document.createElement('div');
+      d.setAttribute('role', 'alert');
+      d.textContent = 'Something went wrong. Please try again.';
+      document.body.appendChild(d);
+    }});
+}});
+</script>"""
+
+
+def _vendor_form(action: str = "") -> bytes:
+    attrs = f' method="post" action="{action}"' if action else ' id="vf"'
+    script = "" if action else _VENDOR_XHR_SCRIPT
+    return _page(
+        f"""
+<form{attrs} novalidate>
+  <input id="email" name="email" type="email">
+  <input type="submit" id="go" value="Send">
+</form>""",
+        script,
+    )
+
+
 def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
     """Answer a GET under `/outcome/`, or None when the path is not one of ours."""
     q = f"?{query}" if query else ""
+    if path == "/outcome/vendor-xhr":
+        return 200, "text/html; charset=utf-8", _vendor_form(), {}
+    if path == "/outcome/vendor-post":
+        return 200, "text/html; charset=utf-8", _vendor_form(_VENDOR_SUBMIT), {}
     if path == "/outcome/drupal":
         return 200, "text/html; charset=utf-8", _drupal_form(q, "", "", set(), ""), {}
     if path == "/outcome/front":
