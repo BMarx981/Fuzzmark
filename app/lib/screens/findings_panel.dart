@@ -154,6 +154,92 @@ class BlockedRequestsPanel extends StatelessWidget {
   }
 }
 
+const _spamOutcomeText = {
+  'retrying': 'waiting, then retrying',
+  'passed_on_retry': 'passed on retry',
+  'rejected_again': 'rejected again after waiting',
+  'over_cap': "not retried: delay over the runner's cap",
+};
+
+/// Spam-protection time limits the runner met (Drupal Honeypot), shared by
+/// the run and report screens. A check still `retrying` is a wait under way.
+class SpamChecksPanel extends StatelessWidget {
+  const SpamChecksPanel({super.key, required this.checks});
+
+  final List<RunSpamCheck> checks;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final unresolved = checks.any(
+        (s) => s.outcome == 'rejected_again' || s.outcome == 'over_cap');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Spam protection',
+            style: FuzzText.heading.copyWith(color: c.textPrimary),
+          ),
+          const SizedBox(height: FuzzSpace.sm),
+          for (final s in checks)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'step ${s.stepIndex}'
+                    '${s.viewport != null ? " · ${s.viewport}" : ""}',
+                    style: FuzzText.caption.copyWith(color: c.textMuted),
+                  ),
+                  Text(
+                    s.selector,
+                    style: FuzzText.mono.copyWith(
+                      color: c.textPrimary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
+                    'asked to wait ${s.waitSeconds} s',
+                    style: FuzzText.caption.copyWith(color: c.textSecondary),
+                  ),
+                  outcomeBadge(context, 'spam',
+                      text: _spamOutcomeText[s.outcome] ?? s.outcome),
+                ],
+              ),
+            ),
+          if (unresolved)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                "The site's spam protection still refused the click, so "
+                "captures after it show the spam message, not the form's "
+                'result. Honeypot raises its limit after each failed '
+                'attempt: wait a few minutes before running again, or '
+                'lengthen the wait step before the submit.',
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The header pill text for [count] spam checks.
+String spamLabel(int count) =>
+    count == 1 ? '1 spam check' : '$count spam checks';
+
 /// The header pill text for [count] blocked vendor requests.
 String blockedLabel(int count) =>
     count == 1 ? '1 blocked' : '$count blocked';

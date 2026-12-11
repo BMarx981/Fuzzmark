@@ -37,6 +37,14 @@ const _undetermined = {
   'reason': 'no-signal',
 };
 
+const _spam = {
+  'step_index': 6,
+  'selector': '#edit-submit',
+  'source': 'honeypot',
+  'wait_seconds': 7,
+  'outcome': 'passed_on_retry',
+};
+
 const _blocked = {
   'step_index': 3,
   'vendor': 'HubSpot',
@@ -78,6 +86,24 @@ List<Map<String, dynamic>> _events() => [
         'viewport': null,
       },
       {
+        'event': 'spam_check',
+        'index': 6,
+        'selector': '#edit-submit',
+        'source': 'honeypot',
+        'wait_seconds': 7,
+        'outcome': 'retrying',
+        'viewport': null,
+      },
+      {
+        'event': 'spam_check',
+        'index': 6,
+        'selector': '#edit-submit',
+        'source': 'honeypot',
+        'wait_seconds': 7,
+        'outcome': 'passed_on_retry',
+        'viewport': null,
+      },
+      {
         'event': 'blocked_request',
         'index': 3,
         'vendor': 'HubSpot',
@@ -104,6 +130,7 @@ List<Map<String, dynamic>> _events() => [
             'outcomes': [_finding],
             'assertions': [_failedCheck],
             'blocked_requests': [_blocked],
+            'spam_checks': [_spam],
             'novalidate': true,
           },
         },
@@ -159,6 +186,7 @@ void main() {
         'outcomes': [_finding, _undetermined],
         'assertions': [_failedCheck],
         'blocked_requests': [_blocked],
+        'spam_checks': [_spam],
         'novalidate': true,
         'environment': {'environment': 'local', 'host': 'site.ddev.site', 'source': 'default'},
       },
@@ -171,6 +199,8 @@ void main() {
     expect(report.blockedRequests.single.vendor, 'HubSpot');
     expect(report.blockedRequests.single.stepIndex, 3);
     expect(report.blockedRequests.single.rule, 'hubspot');
+    expect(report.spamChecks.single.waitSeconds, 7);
+    expect(report.spamChecks.single.outcome, 'passed_on_retry');
   });
 
   test('project settings post only the changes and read back the result', () async {
@@ -209,6 +239,8 @@ void main() {
     expect(state.blockedRequests.single.stepIndex, 3);
     expect(state.result?.blockedRequests.single.vendor, 'HubSpot');
     expect(state.failedRequests, isEmpty);
+    expect(state.spamChecks.single.outcome, 'passed_on_retry');
+    expect(state.result?.spamChecks.single.selector, '#edit-submit');
   });
 
   testWidgets('the findings panel names each verdict and asks for a success signal',
@@ -229,6 +261,57 @@ void main() {
     expect(find.text('browser validation bypassed'), findsOneWidget);
     expect(find.textContaining('set a success selector'), findsOneWidget);
     expect(find.textContaining('form vendor request was blocked'), findsNothing);
+  });
+
+  test('a final spam check replaces the wait for its step and viewport', () {
+    RunSpamCheck check(int step, String outcome, {String? viewport}) =>
+        RunSpamCheck(
+          stepIndex: step,
+          selector: '#go',
+          waitSeconds: 5,
+          outcome: outcome,
+          viewport: viewport,
+        );
+    final waiting = mergeSpamChecks(const [], [
+      check(2, 'retrying', viewport: 'desktop'),
+      check(2, 'retrying', viewport: 'mobile'),
+    ]);
+    expect(waiting.every((c) => c.isRetrying), isTrue);
+    final merged = mergeSpamChecks(waiting, [
+      check(2, 'rejected_again', viewport: 'mobile'),
+      check(4, 'over_cap', viewport: 'desktop'),
+    ]);
+    expect(merged.map((c) => '${c.stepIndex} ${c.viewport} ${c.outcome}'), [
+      '2 desktop retrying',
+      '2 mobile rejected_again',
+      '4 desktop over_cap',
+    ]);
+  });
+
+  testWidgets('the spam panel names each wait and explains an unresolved one',
+      (tester) async {
+    Future<void> pump(List<Map<String, dynamic>> checks) =>
+        tester.pumpWidget(MaterialApp(
+          theme: buildLightTheme(),
+          home: Scaffold(
+            body: SpamChecksPanel(
+                checks: checks.map(RunSpamCheck.fromJson).toList()),
+          ),
+        ));
+    await pump([_spam]);
+    expect(find.text('Spam protection'), findsOneWidget);
+    expect(find.text('asked to wait 7 s'), findsOneWidget);
+    expect(find.text('passed on retry'), findsOneWidget);
+    expect(find.textContaining('still refused'), findsNothing);
+    await pump([
+      {..._spam, 'outcome': 'retrying'},
+      {..._spam, 'step_index': 9, 'outcome': 'rejected_again'},
+    ]);
+    expect(find.text('waiting, then retrying'), findsOneWidget);
+    expect(find.text('rejected again after waiting'), findsOneWidget);
+    expect(find.textContaining('still refused'), findsOneWidget);
+    expect(spamLabel(1), '1 spam check');
+    expect(spamLabel(3), '3 spam checks');
   });
 
   testWidgets('blocked vendor requests get their own panel and explain the undetermined',

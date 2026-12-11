@@ -25,6 +25,7 @@ class RunState {
     this.pageErrors = const [],
     this.failedRequests = const [],
     this.blockedRequests = const [],
+    this.spamChecks = const [],
     this.outcomes = const [],
     this.assertions = const [],
     this.result,
@@ -43,6 +44,9 @@ class RunState {
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
   final List<RunBlockedRequest> blockedRequests;
+
+  /// Spam checks so far; one still `retrying` is the wait under way.
+  final List<RunSpamCheck> spamChecks;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final RunResult? result;
@@ -70,6 +74,7 @@ class RunState {
     List<String>? pageErrors,
     List<RunFailedRequest>? failedRequests,
     List<RunBlockedRequest>? blockedRequests,
+    List<RunSpamCheck>? spamChecks,
     List<RunOutcome>? outcomes,
     List<RunAssertion>? assertions,
     RunResult? result,
@@ -88,6 +93,7 @@ class RunState {
       pageErrors: pageErrors ?? this.pageErrors,
       failedRequests: failedRequests ?? this.failedRequests,
       blockedRequests: blockedRequests ?? this.blockedRequests,
+      spamChecks: spamChecks ?? this.spamChecks,
       outcomes: outcomes ?? this.outcomes,
       assertions: assertions ?? this.assertions,
       result: result ?? this.result,
@@ -95,6 +101,27 @@ class RunState {
       attached: attached ?? this.attached,
     );
   }
+}
+
+/// Appends [incoming] spam checks to [existing]. A final check replaces the
+/// `retrying` entry for the same step and viewport, so each wait shows once.
+List<RunSpamCheck> mergeSpamChecks(
+    List<RunSpamCheck> existing, List<RunSpamCheck> incoming) {
+  final out = [...existing];
+  for (final check in incoming) {
+    final i = check.isRetrying
+        ? -1
+        : out.lastIndexWhere((c) =>
+            c.isRetrying &&
+            c.stepIndex == check.stepIndex &&
+            c.viewport == check.viewport);
+    if (i >= 0) {
+      out[i] = check;
+    } else {
+      out.add(check);
+    }
+  }
+  return out;
 }
 
 class RunController extends StateNotifier<RunState> {
@@ -111,6 +138,7 @@ class RunController extends StateNotifier<RunState> {
   final List<String> _bufPage = [];
   final List<RunFailedRequest> _bufFailed = [];
   final List<RunBlockedRequest> _bufBlocked = [];
+  final List<RunSpamCheck> _bufSpam = [];
   final List<RunOutcome> _bufOutcomes = [];
   final List<RunAssertion> _bufAssertions = [];
   int _bufStepsDone = 0;
@@ -233,6 +261,9 @@ class RunController extends StateNotifier<RunState> {
       case RunBlockedRequestEvent(:final request):
         _bufBlocked.add(request);
         return false;
+      case RunSpamCheckEvent(:final check):
+        _bufSpam.add(check);
+        return false;
       case RunOutcomeEvent(:final outcome):
         _bufOutcomes.add(outcome);
         return false;
@@ -262,6 +293,7 @@ class RunController extends StateNotifier<RunState> {
         _bufPage.isEmpty &&
         _bufFailed.isEmpty &&
         _bufBlocked.isEmpty &&
+        _bufSpam.isEmpty &&
         _bufOutcomes.isEmpty &&
         _bufAssertions.isEmpty &&
         _bufStepsDone == 0 &&
@@ -290,6 +322,8 @@ class RunController extends StateNotifier<RunState> {
       blockedRequests: _bufBlocked.isEmpty
           ? null
           : [...state.blockedRequests, ..._bufBlocked],
+      spamChecks:
+          _bufSpam.isEmpty ? null : mergeSpamChecks(state.spamChecks, _bufSpam),
       outcomes: _bufOutcomes.isEmpty
           ? null
           : [...state.outcomes, ..._bufOutcomes],
@@ -308,6 +342,7 @@ class RunController extends StateNotifier<RunState> {
     _bufPage.clear();
     _bufFailed.clear();
     _bufBlocked.clear();
+    _bufSpam.clear();
     _bufOutcomes.clear();
     _bufAssertions.clear();
     _bufStepsDone = 0;

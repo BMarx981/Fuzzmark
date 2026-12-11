@@ -268,6 +268,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                         assertions: report.assertions,
                         novalidate: report.novalidate,
                       ),
+                    if (report.spamChecks.isNotEmpty)
+                      SpamChecksPanel(checks: report.spamChecks),
                     if (report.blockedRequests.isNotEmpty)
                       BlockedRequestsPanel(requests: report.blockedRequests),
                     if (entries.isEmpty)
@@ -339,6 +341,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         if (report.blockedRequests.isNotEmpty)
           outcomeBadge(context, 'blocked',
               text: blockedLabel(report.blockedRequests.length)),
+        if (report.spamChecks.isNotEmpty)
+          outcomeBadge(context, 'spam',
+              text: spamLabel(report.spamChecks.length)),
         for (final k in keys)
           _verdictToggleChip(
             context,

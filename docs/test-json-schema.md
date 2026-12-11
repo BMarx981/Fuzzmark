@@ -142,6 +142,9 @@ Pause the flow for a fixed time. Use it before a submit or click on forms
 with time-based spam protection, which reject anything sent too soon after
 the page loaded (Drupal's Honeypot module defaults to 5 seconds). Prefer the
 driver's own auto-waiting for page loads; this step is for deliberate delays.
+When Honeypot still refuses a click and states a longer limit, the driver
+waits that long and clicks once more; each such wait is listed in the run's
+`spam_checks` and in the app's Spam protection panel, live while it waits.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|

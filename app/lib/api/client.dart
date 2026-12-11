@@ -508,6 +508,43 @@ class RunBlockedRequest {
       );
 }
 
+/// A spam-protection rejection the runner met after a click (a Drupal
+/// Honeypot time limit), and what it did: `retrying` while it waits the
+/// stated delay, then `passed_on_retry`, `rejected_again`, or `over_cap`.
+class RunSpamCheck {
+  const RunSpamCheck({
+    required this.stepIndex,
+    required this.selector,
+    required this.waitSeconds,
+    required this.outcome,
+    this.source,
+    this.viewport,
+  });
+
+  final int stepIndex;
+  final String selector;
+  final int waitSeconds;
+  final String outcome;
+  final String? source;
+  final String? viewport;
+
+  bool get isRetrying => outcome == 'retrying';
+
+  factory RunSpamCheck.fromJson(Map<String, dynamic> json) => RunSpamCheck(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        selector: json['selector'] as String? ?? '',
+        waitSeconds: (json['wait_seconds'] as num?)?.toInt() ?? 0,
+        outcome: json['outcome'] as String? ?? '',
+        source: json['source'] as String?,
+        viewport: json['viewport'] as String?,
+      );
+}
+
+List<RunSpamCheck> _spamChecks(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((c) => RunSpamCheck.fromJson(c.cast<String, dynamic>()))
+    .toList(growable: false);
+
 List<RunBlockedRequest> _blockedRequests(Object? raw) =>
     (raw as List? ?? const [])
         .whereType<Map>()
@@ -527,6 +564,7 @@ class RunResult {
     this.outcomes = const [],
     this.assertions = const [],
     this.blockedRequests = const [],
+    this.spamChecks = const [],
     this.novalidate = false,
   });
 
@@ -536,6 +574,7 @@ class RunResult {
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
   final List<RunBlockedRequest> blockedRequests;
+  final List<RunSpamCheck> spamChecks;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
@@ -567,6 +606,7 @@ class RunResult {
       outcomes: _outcomes(result['outcomes']),
       assertions: _assertions(result['assertions']),
       blockedRequests: _blockedRequests(result['blocked_requests']),
+      spamChecks: _spamChecks(result['spam_checks']),
       novalidate: result['novalidate'] == true,
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
@@ -627,6 +667,7 @@ class RunReport {
     this.novalidate = false,
     this.environment,
     this.blockedRequests = const [],
+    this.spamChecks = const [],
   });
 
   final String testName;
@@ -636,6 +677,7 @@ class RunReport {
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
   final List<RunBlockedRequest> blockedRequests;
+  final List<RunSpamCheck> spamChecks;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
@@ -676,6 +718,7 @@ class RunReport {
       outcomes: _outcomes(report['outcomes']),
       assertions: _assertions(report['assertions']),
       blockedRequests: _blockedRequests(report['blocked_requests']),
+      spamChecks: _spamChecks(report['spam_checks']),
       novalidate: report['novalidate'] == true,
       environment: report['environment'] is Map
           ? ResolvedEnvironment.fromJson(
@@ -892,6 +935,12 @@ class RunBlockedRequestEvent extends RunEvent {
   const RunBlockedRequestEvent(this.request);
 
   final RunBlockedRequest request;
+}
+
+class RunSpamCheckEvent extends RunEvent {
+  const RunSpamCheckEvent(this.check);
+
+  final RunSpamCheck check;
 }
 
 class RunOutcomeEvent extends RunEvent {
@@ -1402,6 +1451,8 @@ class FuzzmarkApi {
         );
       case 'blocked_request':
         return RunBlockedRequestEvent(RunBlockedRequest.fromJson(e));
+      case 'spam_check':
+        return RunSpamCheckEvent(RunSpamCheck.fromJson(e));
       case 'outcome':
         return RunOutcomeEvent(RunOutcome.fromJson(e));
       case 'assertion':
