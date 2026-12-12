@@ -70,8 +70,8 @@ playwright install chromium
   scans and tests). Session files hold live cookies: never commit, print, or
   put one in a job result.
 - Now: a small gaps batch, one commit each, in this order: spam checks
-  shown in the app, stable selectors for links without an id, a vendor
-  allowlist for sandbox portals.
+  shown in the app (done), stable selectors for links without an id
+  (done), a vendor allowlist for sandbox portals.
 - Out of scope until expected outcomes prove useful: data-driven variants
   (build step 4 so they fit later, as the spec describes), security oracles,
   and an in-app chat panel.

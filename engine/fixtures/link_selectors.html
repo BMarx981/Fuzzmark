@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Link Selector Fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 40px; }
+    a { display: inline-block; margin: 4px; }
+  </style>
+</head>
+<body>
+  <!-- Links with no id, as WordPress and Drupal themes render them. The same
+       href repeats across the header, footer, and breadcrumb navs. -->
+  <header>
+    <p><a href="/" rel="home">Acme</a></p>
+    <nav aria-label="Primary">
+      <ul>
+        <li><a href="/about/">About</a></li>
+        <li><a href="/contact/" data-drupal-selector="menu-link-has-children">Contact</a></li>
+        <li><a href="/shop/" data-drupal-selector="menu-link-has-children">Shop</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="content">
+    <nav aria-label="Breadcrumb"><a href="/">Home</a></nav>
+    <p><a id="post-link" href="/posts/">All posts</a></p>
+    <p><a data-absolute="posts/hello/" href="posts/hello/">Hello world</a></p>
+    <p><a href="/posts/hello/#comments">2 comments on Hello world</a></p>
+    <div><p><a href="/posts/hello/#comments">Join the conversation</a></p></div>
+    <p><a data-nonce href="/wp-login.php?action=logout&amp;_wpnonce=0">Log out</a></p>
+    <p><a href="/sale/?utm_source=news&amp;utm_medium=email">Sale</a></p>
+    <p><a href="#" aria-label="Close banner">&times;</a></p>
+    <div><div><a href="/promo/">Promo</a></div></div>
+    <section><a href="/promo/">Promo</a></section>
+    <ul>
+      <li><a href="/tag/news/">News</a></li>
+      <li><a href="/tag/news/">News</a></li>
+    </ul>
+  </main>
+
+  <footer>
+    <nav aria-label="Footer">
+      <ul>
+        <li><a href="/about/">About</a></li>
+        <li><a href="/contact/">Contact us</a></li>
+      </ul>
+    </nav>
+    <ul>
+      <li><a href="#"><svg width="12" height="12" aria-hidden="true"></svg><span class="screen-reader-text">LinkedIn</span></a></li>
+      <li><a href="#"><span class="screen-reader-text">Mastodon</span></a></li>
+    </ul>
+  </footer>
+
+  <script>
+    document.querySelectorAll('[data-absolute]').forEach((a) => {
+      a.setAttribute('href', new URL(a.dataset.absolute, location.href).href);
+    });
+    const nonce = Math.random().toString(16).slice(2, 12);
+    document.querySelectorAll('[data-nonce]').forEach((a) => {
+      a.setAttribute('href', a.getAttribute('href').replace(/_wpnonce=[^&]*/, '_wpnonce=' + nonce));
+    });
+  </script>
+</body>
+</html>

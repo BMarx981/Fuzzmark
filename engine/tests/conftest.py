@@ -101,6 +101,13 @@ def fixture_cms_selectors_url() -> str:
     assert path.exists(), f"fixture missing: {path}"
     return path.as_uri()
 
+
+@pytest.fixture(scope="session")
+def fixture_link_selectors_url() -> str:
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "link_selectors.html"
+    assert path.exists(), f"fixture missing: {path}"
+    return path.as_uri()
+
 _AJAX_FORM_HTML = b'''<!doctype html>
 <html>
 <head>
