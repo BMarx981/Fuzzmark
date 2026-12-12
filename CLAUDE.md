@@ -57,25 +57,25 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: 10 (findings)
+## Scope guardrails — current phase: 11 (variants)
 
-- In scope: the environment guard, layout-breaking payloads, `expect` steps,
-  expected outcomes with the ordered rejection rule, the `novalidate` bypass,
-  and their app and agent surfaces. The steps are in the spec's §11, item 10;
-  build them in order, one step per commit. The guard comes first: nothing
-  that makes fuzzing more aggressive lands before it.
-- Done: the third-party form guard (known vendor endpoints blocked on every
-  environment unless `--allow-vendor-submit`), in the engine, agent, and app.
-- Done: project logins (the user logs in by hand, the session is replayed by
-  scans and tests). Session files hold live cookies: never commit, print, or
-  put one in a job result.
-- Done: the small gaps batch: spam checks shown in the app, stable
-  selectors for links without an id, and vendor sandboxes (a project's
-  `vendor_sandboxes` URL patterns, edited in the app's project screen,
-  never by the agent).
-- Out of scope until expected outcomes prove useful: data-driven variants
-  (build step 4 so they fit later, as the spec describes), security oracles,
-  and an in-app chat panel.
+- In scope: one test carrying many values. A `variants` list of `fill`
+  overrides keyed by selector, the flow as written as the known-good
+  control, the runner running each variant in a fresh context, rate limits
+  carried across contexts (Honeypot's rising limit, Drupal contact flood),
+  variant baseline keys and approval, the field × value report grid, and
+  their agent, skill, and app surfaces. The steps are in the spec's §11,
+  item 11; build them in order, one step per commit. Rate limits land before
+  the runner multiplies submits.
+- Keep tests without variants unchanged: same result shape, same baseline
+  keys, same agent output. No migration.
+- Done: Phase 10 (findings): the environment guard, layout payloads,
+  `expect` steps, expected outcomes, `novalidate`, the third-party form
+  guard, project logins, and the small gaps batch. Session files hold live
+  cookies: never commit, print, or put one in a job result. Only the user
+  edits `environment` and `vendor_sandboxes`; the allow flags stay CLI-only.
+- Out of scope: security oracles, an in-app chat panel, replaying flows to
+  land on a screen, and variants that override clicks or select options.
 - `file://` targets count as `local`; fixtures and the smoke test use them.
 - Diff definition of done still holds: zero false positives across 20
   identical captures of an unchanged page, and 100% catch on the breakage
