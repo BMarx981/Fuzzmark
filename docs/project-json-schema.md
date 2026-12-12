@@ -47,7 +47,7 @@ folder, the project still works.
 | `login_landing` | string | no | The page that login led to, without its query string. A logged-in scan starts here as well as at `base_url`, and reports the login as expired when this page asks for one again. |
 | `tables` | string | no | Path to a custom suggestion-tables JSON (see [`engine/src/fuzzmark/suggestions/custom.py`](../engine/src/fuzzmark/suggestions/custom.py)). |
 | `scan` | string | no | Path to a cached site map produced by `fuzzmark scan`. |
-| `baselines` | string | no | Directory of approved baseline PNGs keyed by capture name. |
+| `baselines` | string | no | Directory of approved baseline PNGs keyed by capture name; a test's variants have [their own folders](test-json-schema.md#variant-baselines). |
 | `tests` | array | no | List of paths to Test JSON files belonging to the project; entries must be unique. |
 | `success_selector` | string | no | CSS selector of an element that appears only after a successful submit. Decides expected outcomes as `accepted`. |
 | `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |

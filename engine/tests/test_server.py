@@ -1026,6 +1026,31 @@ class TestApproveRoute:
             s["reason"] == "unknown" for s in body["skipped"]
         )
 
+    def _variant_result(self, cap: Path) -> dict:
+        result = self._result(cap)
+        result["captures"].append({**result["captures"][0], "variant": "bad"})
+        return result
+
+    @pytest.mark.parametrize(
+        ("variants", "control", "bad"),
+        [(None, True, True), (["default"], True, False), (["bad"], False, True)],
+    )
+    def test_variants_whitelist(self, tmp_path: Path, variants, control: bool, bad: bool) -> None:
+        path, cap, baselines = self._project(tmp_path)
+        payload = {"path": path, "result": self._variant_result(cap)}
+        if variants is not None:
+            payload["variants"] = variants
+        dispatch("POST", "/api/projects/baselines/approve", payload)
+        assert (baselines / "home.png").exists() is control
+        assert (baselines / "@smoke" / "bad" / "home.png").exists() is bad
+
+    @pytest.mark.parametrize("bad", ["bad", [""], [3]])
+    def test_variants_must_be_names(self, tmp_path: Path, bad: object) -> None:
+        path, cap, _ = self._project(tmp_path)
+        with pytest.raises(RouteError, match="'variants' must be a list"):
+            dispatch("POST", "/api/projects/baselines/approve",
+                     {"path": path, "result": self._result(cap), "variants": bad})
+
     def test_requires_project_baselines(self, tmp_path: Path) -> None:
         import cv2
         import numpy as np

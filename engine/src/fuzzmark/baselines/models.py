@@ -6,11 +6,25 @@ Pure: no I/O, no browser. Importable from anywhere.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from typing import Optional
 
 
 NEW = "new"
 UPDATED = "updated"
 ACTIONS = (NEW, UPDATED)
+
+NOT_SELECTED = "not-selected"
+UNKNOWN = "unknown"
+UNKNOWN_VARIANT = "unknown-variant"
+NO_CAPTURES = "no-captures"
+
+
+def _row(item: object) -> dict:
+    """`item` as a dict, with `variant` only when a variant made it."""
+    out = asdict(item)
+    if out["variant"] is None:
+        del out["variant"]
+    return out
 
 
 @dataclass(frozen=True)
@@ -21,20 +35,27 @@ class ApprovalItem:
     source_path: str
     target_path: str
     action: str  # NEW or UPDATED
+    variant: Optional[str] = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return _row(self)
 
 
 @dataclass(frozen=True)
 class SkippedApproval:
-    """A capture excluded from the plan, with the reason."""
+    """A capture excluded from the plan, with the reason.
+
+    A variant asked for that the run does not have (`unknown-variant`), or
+    that has no captures in it (`no-captures`), is a row of its own with an
+    empty `capture_name`.
+    """
 
     capture_name: str
     reason: str
+    variant: Optional[str] = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return _row(self)
 
 
 @dataclass

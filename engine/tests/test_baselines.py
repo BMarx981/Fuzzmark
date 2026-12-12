@@ -5,13 +5,16 @@ No browser; on-disk fixtures live in `tmp_path` only.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from fuzzmark import cli
 from fuzzmark.baselines import (
     NEW,
     UPDATED,
+    ApprovalPlan,
     apply_approval,
     baseline_path,
     existing_baselines,
@@ -229,3 +232,79 @@ class TestViewports:
         )
         assert {a.capture_name for a in plan.approvals} == {"home"}
         assert len(plan.approvals) == 2  # home @ desktop and home @ mobile
+
+
+class TestVariants:
+    def _run(self, tmp_path: Path) -> dict:
+        captures = []
+        for variant in (None, "bad", "plus"):
+            for vp in ("desktop", "mobile"):
+                src = _write_png(tmp_path / "shots" / str(variant) / f"{vp}.png", f"{variant}@{vp}".encode())
+                row = {"name": "end", "step_index": 3, "screenshot_path": str(src), "viewport": vp}
+                captures.append(row if variant is None else {**row, "variant": variant})
+        rows = [{"id": v} for v in ("default", "bad", "plus", "stuck")]
+        return {"test_name": "Contact / form", "captures": captures, "variants": rows}
+
+    def _targets(self, plan: ApprovalPlan, base: Path) -> set[str]:
+        return {Path(a.target_path).relative_to(base).as_posix() for a in plan.approvals}
+
+    def test_path_nests_under_the_viewport_test_and_variant(self, tmp_path: Path) -> None:
+        path = baseline_path(tmp_path, "end", "mobile", variant="bad", test_name="Contact / form")
+        assert path == tmp_path / "mobile" / "@Contact---form" / "bad" / "end.png"
+        path = baseline_path(tmp_path, "end", variant="bad", test_name="t")
+        assert path == tmp_path / "@t" / "bad" / "end.png"
+
+    def test_the_control_keeps_the_key_it_always_had(self, tmp_path: Path) -> None:
+        assert baseline_path(tmp_path, "end", variant="default", test_name="t") == tmp_path / "end.png"
+
+    def test_existing_baselines_scoped_to_a_variant(self, tmp_path: Path) -> None:
+        _write_png(tmp_path / "end.png")
+        _write_png(tmp_path / "@t" / "bad" / "after.png")
+        assert existing_baselines(tmp_path) == {"end"}
+        assert existing_baselines(tmp_path, variant="bad", test_name="t") == {"after"}
+
+    def test_every_variant_lands_on_its_own_key(self, tmp_path: Path) -> None:
+        base = tmp_path / "baselines"
+        result = apply_approval(plan_approval(self._run(tmp_path), base))
+        assert len(result.written) == 6 and result.skipped == []
+        assert (base / "desktop" / "end.png").read_bytes() == b"None@desktop"
+        folder = base / "mobile" / "@Contact---form"
+        assert (folder / "bad" / "end.png").read_bytes() == b"bad@mobile"
+        assert (folder / "plus" / "end.png").read_bytes() == b"plus@mobile"
+        assert [w.to_dict().get("variant") for w in result.written] == [None, None, "bad", "bad", "plus", "plus"]
+        assert "variant" not in result.written[0].to_dict()
+
+    def test_variants_filter(self, tmp_path: Path) -> None:
+        base = tmp_path / "baselines"
+        plan = plan_approval(self._run(tmp_path), base, variants=["default", "bad"])
+        assert self._targets(plan, base) == {
+            "desktop/end.png", "mobile/end.png",
+            "desktop/@Contact---form/bad/end.png", "mobile/@Contact---form/bad/end.png",
+        }
+        assert {(s.variant, s.reason) for s in plan.skipped} == {("plus", "not-selected")}
+
+    def test_both_filters_must_match(self, tmp_path: Path) -> None:
+        plan = plan_approval(self._run(tmp_path), tmp_path, capture_names=["other"], variants=["bad"])
+        assert plan.approvals == []
+        assert [s.capture_name for s in plan.skipped if s.reason == "unknown"] == ["other"]
+
+    def test_a_name_left_out_by_the_variant_filter_is_not_unknown(self, tmp_path: Path) -> None:
+        run = self._run(tmp_path)
+        run["captures"][-1]["name"] = "only-plus"
+        plan = plan_approval(run, tmp_path, capture_names=["only-plus"], variants=["bad"])
+        assert {s.reason for s in plan.skipped} == {"not-selected"}
+
+    def test_unknown_and_captureless_variants_are_named(self, tmp_path: Path) -> None:
+        plan = plan_approval(self._run(tmp_path), tmp_path, variants=["nope", "stuck"])
+        assert plan.approvals == []
+        named = [(s.variant, s.reason) for s in plan.skipped if not s.capture_name]
+        assert named == [("nope", "unknown-variant"), ("stuck", "no-captures")]
+
+    def test_cli_takes_variants(self, tmp_path: Path, capsys) -> None:
+        result = tmp_path / "result.json"
+        result.write_text(json.dumps(self._run(tmp_path)), encoding="utf-8")
+        base = tmp_path / "baselines"
+        cli.main(["approve", str(result), "--baselines", str(base), "--variants", "bad"])
+        assert json.loads(capsys.readouterr().out)["written_count"] == 2
+        assert not (base / "desktop" / "end.png").exists()
+        assert (base / "desktop" / "@Contact---form" / "bad" / "end.png").exists()

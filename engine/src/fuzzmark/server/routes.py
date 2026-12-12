@@ -18,6 +18,7 @@ from ..baselines import ApprovalResult, apply_approval, plan_approval
 from ..compare import DEFAULT_THRESHOLD, MaskRegion
 from ..driver import (
     CAPTURE,
+    DEFAULT_VARIANT,
     Guard,
     GuardRefused,
     OutcomeConfig,
@@ -35,6 +36,7 @@ from ..extractor import (
     extract_fields as _real_extract_fields,
 )
 from ..jobs import ORIGINS, TERMINAL_STATES, Job, JobCancelled, create_job, get_job, list_jobs, spawn
+from ..naming import safe_name
 from ..project import (
     Project,
     ProjectError,
@@ -507,7 +509,7 @@ def _projects_tests_save(payload: dict) -> dict:
 
     filename = payload.get("filename")
     if filename is None:
-        filename = f"tests/{_safe_name(validated.name)}.json"
+        filename = f"tests/{safe_name(validated.name)}.json"
     if not isinstance(filename, str) or not filename.strip():
         raise RouteError(400, "'filename' must be a non-empty string")
     filename = filename.strip()
@@ -564,7 +566,7 @@ def _jobs_run_start(payload: dict) -> dict:
     except GuardRefused as exc:
         raise RouteError(403, str(exc)) from exc
 
-    run_dir = project.source_dir / DEFAULT_RUNS_DIR / _safe_name(test_path.stem)
+    run_dir = project.source_dir / DEFAULT_RUNS_DIR / safe_name(test_path.stem)
     run_dir.mkdir(parents=True, exist_ok=True)
 
     session = _session_arg(project)
@@ -662,7 +664,7 @@ def _projects_tests_report(payload: dict) -> dict:
     masks = _parse_named_masks(payload.get("masks"))
 
     test_name = (run_result.get("test_name") or "report").strip() or "report"
-    out_dir = project.source_dir / DEFAULT_REPORTS_DIR / _safe_name(test_name)
+    out_dir = project.source_dir / DEFAULT_REPORTS_DIR / safe_name(test_name)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     baselines = project.baselines_resolved
@@ -688,7 +690,7 @@ def _projects_tests_report(payload: dict) -> dict:
 def _last_run_result(project: Project, test_rel: str) -> dict:
     test_path = _resolve_project_relative(project, test_rel, "test")
     result_path = (
-        project.source_dir / DEFAULT_RUNS_DIR / _safe_name(test_path.stem) / RUN_RESULT_FILENAME
+        project.source_dir / DEFAULT_RUNS_DIR / safe_name(test_path.stem) / RUN_RESULT_FILENAME
     )
     if not result_path.exists():
         raise RouteError(400, f"no saved run for {test_rel}; run the test first")
@@ -706,8 +708,9 @@ def _projects_baselines_approve(payload: dict) -> dict:
 
     The run result comes from `result`, or from the last saved run of `test`
     (a project-relative test path). Requires the project to declare a
-    `baselines` path. Accepts an optional `captures: [name, ...]` whitelist and
-    a `dry_run` flag mirroring the CLI. `origin` (`app` | `agent`, default
+    `baselines` path. Accepts optional `captures: [name, ...]` and
+    `variants: [id, ...]` whitelists (`default` is the control) and a
+    `dry_run` flag, mirroring the CLI. `origin` (`app` | `agent`, default
     `app`) is recorded with the approval for the review state.
     """
     path = _require_str(payload, "path")
@@ -728,29 +731,30 @@ def _projects_baselines_approve(payload: dict) -> dict:
             "project has no 'baselines' path; set one before approving captures",
         )
 
-    captures_raw = payload.get("captures")
-    capture_names: list[str] | None = None
-    if captures_raw is not None:
-        if not isinstance(captures_raw, list) or not all(
-            isinstance(c, str) and c.strip() for c in captures_raw
-        ):
-            raise RouteError(
-                400, "'captures' must be a list of non-empty strings when present"
-            )
-        capture_names = [c.strip() for c in captures_raw]
-
+    capture_names = _opt_names(payload, "captures")
+    variants = _opt_names(payload, "variants")
     dry_run = bool(payload.get("dry_run", False))
 
-    plan = plan_approval(run_result, baselines, capture_names=capture_names)
+    plan = plan_approval(run_result, baselines, capture_names=capture_names, variants=variants)
     result = apply_approval(plan, dry_run=dry_run)
     if not dry_run:
         review_state.record_approval(
             path,
             test_name=run_result.get("test_name"),
             captures=[w.capture_name for w in result.written],
+            variants=[w.variant or DEFAULT_VARIANT for w in result.written],
             origin=origin,
         )
     return result.to_dict()
+
+
+def _opt_names(payload: dict, key: str) -> list[str] | None:
+    raw = payload.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(n, str) and n.strip() for n in raw):
+        raise RouteError(400, f"'{key}' must be a list of non-empty strings when present")
+    return [n.strip() for n in raw]
 
 
 def _projects_baselines_path(payload: dict) -> dict:
@@ -899,11 +903,6 @@ def _opt_str(value: object) -> str | None:
     if not isinstance(value, str):
         raise ValueError("expected a string")
     return value
-
-
-def _safe_name(name: str) -> str:
-    cleaned = "".join(c if c.isalnum() or c in "-_." else "-" for c in name).strip("-")
-    return cleaned or "test"
 
 
 def _parse_bounds(payload: dict) -> CrawlBounds:

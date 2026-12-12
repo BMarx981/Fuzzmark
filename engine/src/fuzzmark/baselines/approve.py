@@ -4,16 +4,16 @@ The flow is two-phased so a caller can review what would change before any
 files move:
 
 1. `plan_approval` walks a run-result dict, applies the optional
-   `capture_names` filter, and returns an `ApprovalPlan` listing each capture
-   that would become a new or updated baseline.
+   `capture_names` and `variants` filters, and returns an `ApprovalPlan`
+   listing each capture that would become a new or updated baseline.
 2. `apply_approval` copies the source captures to their baseline targets and
    returns the `ApprovalResult`. `dry_run=True` skips all I/O.
 
 Viewport-tagged captures resolve to `<baselines_dir>/<viewport>/<name>.png`;
 untagged captures resolve to the flat `<baselines_dir>/<name>.png` layout.
 
-Captures a variant took are skipped with reason `variant`: they share the
-control's capture names, so promoting one would overwrite its baseline.
+A variant's captures go under `@<test>/<variant>/` below that, so they never
+replace the control's baselines; see `store`.
 """
 
 from __future__ import annotations
@@ -22,8 +22,13 @@ import shutil
 from pathlib import Path
 from typing import Iterable
 
+from ..driver.models import DEFAULT_VARIANT
 from .models import (
     NEW,
+    NO_CAPTURES,
+    NOT_SELECTED,
+    UNKNOWN,
+    UNKNOWN_VARIANT,
     UPDATED,
     ApprovalItem,
     ApprovalPlan,
@@ -38,6 +43,7 @@ def plan_approval(
     baselines_dir: str | Path,
     *,
     capture_names: Iterable[str] | None = None,
+    variants: Iterable[str] | None = None,
 ) -> ApprovalPlan:
     """Build an `ApprovalPlan` from a run-result dict.
 
@@ -47,15 +53,22 @@ def plan_approval(
         capture_names: Optional whitelist; when supplied, only those captures
             are approved. Names not present in `captures` show up under
             `skipped` with reason `unknown`.
+        variants: Optional whitelist of variant ids, `default` naming the
+            control. When supplied, only captures those variants took are
+            approved, and one the run does not have shows up under `skipped`
+            with reason `unknown-variant`. When omitted, every variant counts.
     """
     base_dir = Path(baselines_dir)
     captures = run_result.get("captures", []) or []
 
     filter_set = set(capture_names) if capture_names is not None else None
-    filtered_names: set[str] = set()
+    variant_filter = set(variants) if variants is not None else None
+    seen_names: set[str] = set()
+    seen_variants: set[str] = set()
 
+    test_name = run_result.get("test_name", "") or ""
     plan = ApprovalPlan(
-        test_name=run_result.get("test_name", "") or "",
+        test_name=test_name,
         baselines_dir=str(base_dir),
     )
 
@@ -63,24 +76,34 @@ def plan_approval(
         name = capture.get("name")
         if not name:
             continue
-        if capture.get("variant"):
-            plan.skipped.append(SkippedApproval(capture_name=name, reason="variant"))
+        variant = capture.get("variant") or None
+        variant_id = variant or DEFAULT_VARIANT
+        seen_names.add(name)
+        seen_variants.add(variant_id)
+
+        def skip(reason: str) -> None:
+            plan.skipped.append(
+                SkippedApproval(capture_name=name, reason=reason, variant=variant)
+            )
+
+        if (filter_set is not None and name not in filter_set) or (
+            variant_filter is not None and variant_id not in variant_filter
+        ):
+            skip(NOT_SELECTED)
             continue
-        if filter_set is not None and name not in filter_set:
-            plan.skipped.append(SkippedApproval(capture_name=name, reason="not-selected"))
-            continue
-        filtered_names.add(name)
 
         src = capture.get("screenshot_path")
         if not src:
-            plan.skipped.append(SkippedApproval(capture_name=name, reason="missing-source"))
+            skip("missing-source")
             continue
         if not Path(src).is_file():
-            plan.skipped.append(SkippedApproval(capture_name=name, reason="source-not-found"))
+            skip("source-not-found")
             continue
 
         viewport = capture.get("viewport") or None
-        target = baseline_path(base_dir, name, viewport=viewport)
+        target = baseline_path(
+            base_dir, name, viewport=viewport, variant=variant, test_name=test_name
+        )
         action = UPDATED if target.is_file() else NEW
         plan.approvals.append(
             ApprovalItem(
@@ -88,12 +111,18 @@ def plan_approval(
                 source_path=str(src),
                 target_path=str(target),
                 action=action,
+                variant=variant,
             )
         )
 
     if filter_set is not None:
-        for unknown in sorted(filter_set - filtered_names):
-            plan.skipped.append(SkippedApproval(capture_name=unknown, reason="unknown"))
+        for unknown in sorted(filter_set - seen_names):
+            plan.skipped.append(SkippedApproval(capture_name=unknown, reason=UNKNOWN))
+    if variant_filter is not None:
+        in_run = {v.get("id") for v in run_result.get("variants") or []} | {DEFAULT_VARIANT}
+        for vid in sorted(variant_filter - seen_variants):
+            reason = NO_CAPTURES if vid in in_run else UNKNOWN_VARIANT
+            plan.skipped.append(SkippedApproval(capture_name="", reason=reason, variant=vid))
 
     return plan
 

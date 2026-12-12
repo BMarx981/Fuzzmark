@@ -58,6 +58,12 @@ class TestReviewRoutes:
         assert view["test_name"] == "Signup"
         assert view["selected"] == ["filled"]
 
+    def test_selected_variants_show_only_when_there_are_some(self, project: Path) -> None:
+        _push(project, test_name="Signup", selected=["filled"], selected_variants=["default", "bad"])
+        assert _read(project)["projects"][0]["view"]["selected_variants"] == ["default", "bad"]
+        _push(project, test_name="Signup", selected=["filled"], selected_variants=[])
+        assert "selected_variants" not in _read(project)["projects"][0]["view"]
+
     def test_unknown_project_reads_empty(self, tmp_path: Path) -> None:
         entry = _read(tmp_path / "nowhere.json")["projects"][0]
         assert entry["view"] is None and entry["approvals"] == []
@@ -71,7 +77,7 @@ class TestReviewRoutes:
 
     @pytest.mark.parametrize(
         "bad",
-        [{"open": "yes"}, {"selected": "filled"}, {"selected": [1]}, {"test": 3},
+        [{"open": "yes"}, {"selected": "filled"}, {"selected": [1]}, {"test": 3}, {"selected_variants": "bad"},
          {"selected": ["x"] * (review_state.MAX_NAMES + 1)}],
     )
     def test_rejects_malformed_views(self, project: Path, bad: dict) -> None:
@@ -92,6 +98,14 @@ class TestApprovalHistory:
         assert approval["origin"] == "app"
         assert approval["test_name"] == "Signup"
         assert approval["captures"] == ["filled"]
+
+    def test_variants_are_recorded_once_each_when_one_was_approved(self, project: Path) -> None:
+        record = review_state.record_approval
+        record(str(project), test_name="t", captures=["end", "end"], variants=["default", "default"], origin="app")
+        record(str(project), test_name="t", captures=["end", "end"], variants=["default", "bad"], origin="app")
+        mixed, control = _read(project)["projects"][0]["approvals"]
+        assert (mixed["captures"], mixed["variants"]) == (["end"], ["default", "bad"])
+        assert control["captures"] == ["end", "end"] and "variants" not in control
 
     def test_agent_approval_is_tagged_and_newest_first(
         self, toolset: Toolset, runner: FakeRunner, project: Path

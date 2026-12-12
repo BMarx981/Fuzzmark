@@ -522,7 +522,7 @@ def _cmd_approve(args: argparse.Namespace) -> None:
         raise SystemExit(
             "approve: --baselines is required (or set 'baselines' in --project)"
         )
-    plan = plan_approval(data, baselines, capture_names=captures)
+    plan = plan_approval(data, baselines, capture_names=captures, variants=_split_csv(args.variants))
     result = apply_approval(plan, dry_run=args.dry_run)
     json.dump(result.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
@@ -1019,6 +1019,12 @@ def main(argv: list[str] | None = None) -> None:
         "--captures",
         default=None,
         help="Comma-separated capture names to approve; default approves every capture in the run",
+    )
+    approve.add_argument(
+        "--variants",
+        default=None,
+        help="Comma-separated variant ids whose captures to approve, 'default' for the "
+        "flow as written (the control); default approves every variant's",
     )
     approve.add_argument(
         "--dry-run",

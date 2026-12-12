@@ -312,6 +312,18 @@ run's `variants` has one row per variant, the control first as `default`, with
 its overrides, a `status` (`ran`, `stopped`, or `skipped`, with the step and
 reason), and its error counts. Screenshots land under `@<id>/`.
 
+### Variant baselines
+
+The control keeps the baselines it would have without variants,
+`<baselines>[/<viewport>]/<name>.png`. A variant's go under
+`<baselines>[/<viewport>]/@<test>/<id>/<name>.png`, with any character of the
+test's name that a path can't hold replaced by `-`.
+
+`fuzzmark approve` approves every capture in the run. `--variants <id>,<id>`
+narrows it to some variants, with `default` for the control, and combines with
+`--captures`. Renaming a test or a variant leaves its old baselines where they
+are, and its captures start again as `no-baseline`.
+
 ## Worked example
 
 End-to-end, the two tests under

@@ -216,6 +216,20 @@ class TestApproveBaseline:
         assert "skipped" not in out
         assert out["report"]["verdict_counts"] == {"no-baseline": 1}
 
+    def test_variant_captures_are_left_out_and_said_so(
+        self, toolset: Toolset, runner: FakeRunner, project: Path
+    ) -> None:
+        toolset.call("run_test", {"test": "signup"})
+        saved = project.parent / "runs" / "signup" / "result.json"
+        run = json.loads(saved.read_text())
+        run["captures"].append({**run["captures"][0], "variant": "bad"})
+        saved.write_text(json.dumps(run))
+        out = toolset.call("approve_baseline", {"test": "signup"})
+        assert out["approved"] == [{"capture": "filled", "action": "new"}]
+        assert "1 variant(s) were left out" in out["note"]
+        assert "skipped" not in out
+        assert not list((project.parent / "baselines").glob("@*"))
+
     def test_needs_a_run(self, toolset: Toolset) -> None:
         with pytest.raises(EngineError, match="run the test first"):
             toolset.call("approve_baseline", {"test": "signup"})

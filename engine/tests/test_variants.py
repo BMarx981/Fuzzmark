@@ -105,6 +105,10 @@ class TestIds:
         with pytest.raises(ValueError, match="'email-bad' repeats"):
             parse_test(_raw(_variant("email-bad"), _variant("email-bad", value="other")))
 
+    def test_ids_that_differ_only_by_case_repeat(self) -> None:
+        with pytest.raises(ValueError, match="ignoring case; 'EMAIL-bad' repeats"):
+            parse_test(_raw(_variant("email-bad"), _variant("EMAIL-bad", value="other")))
+
 
 class TestOverrides:
     def test_selector_must_be_filled_by_the_flow(self) -> None:

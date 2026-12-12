@@ -1,4 +1,4 @@
-"""Approved-screenshot store keyed by flow, step, state, and viewport."""
+"""Approved-screenshot store keyed by capture, viewport, and variant."""
 
 from .approve import apply_approval, plan_approval
 from .models import (

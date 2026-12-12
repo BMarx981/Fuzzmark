@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ..driver.models import DEFAULT_VARIANT
 from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
 from .images import ImageError, prepare_image
@@ -422,6 +423,7 @@ class Toolset:
                 "baseline for those captures. Only call this after the user has seen "
                 "the captures (view_capture) and agreed to approve them. Pass captures "
                 "to approve only some; omit it to approve every capture of the run. "
+                "In a test with variants only the control's captures are approved. "
                 "If the project has no baselines folder yet, one is set first "
                 "(baselines_dir, default 'baselines'). Returns what was written and "
                 "the re-rendered report.",
@@ -725,7 +727,12 @@ class Toolset:
             folder = folder.strip() if isinstance(folder, str) and folder.strip() else DEFAULT_BASELINES_DIR
             client.post("/api/projects/baselines/path", {"path": project, "baselines": folder})
             out["baselines_dir_set"] = folder
-        body: dict = {"path": project, "test": test["path"], "origin": "agent"}
+        body: dict = {
+            "path": project,
+            "test": test["path"],
+            "origin": "agent",
+            "variants": [DEFAULT_VARIANT],
+        }
         captures = args.get("captures")
         if captures is not None:
             if not isinstance(captures, list) or not captures:
@@ -738,13 +745,19 @@ class Toolset:
             for w in result.get("written") or []
         ]
         skipped = result.get("skipped") or []
+        left_out = {s.get("variant") for s in skipped} - {None, DEFAULT_VARIANT}
+        if left_out:
+            out["note"] = (
+                f"captures from {len(left_out)} variant(s) were left out; the user can "
+                "approve those in the app"
+            )
         unknown = [s.get("capture_name") for s in skipped if s.get("reason") == "unknown"]
         if unknown:
             out["unknown_captures"] = unknown
         problems = [
             {"capture": s.get("capture_name"), "reason": s.get("reason")}
             for s in skipped
-            if s.get("reason") not in ("unknown", "not-selected")
+            if s.get("reason") not in ("unknown", "not-selected") and not s.get("variant")
         ]
         if problems:
             out["skipped"] = problems

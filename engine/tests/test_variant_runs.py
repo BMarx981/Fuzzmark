@@ -17,7 +17,7 @@ import pytest
 
 import fuzzmark.check as check_module
 from fuzzmark import cli
-from fuzzmark.baselines import plan_approval
+from fuzzmark.baselines import apply_approval, plan_approval
 from fuzzmark.capture import ConsoleMessage, FailedRequest
 from fuzzmark.driver import (
     ACCEPTED,
@@ -245,10 +245,19 @@ class TestSurfaces:
         page = Path(report.index_path).read_text(encoding="utf-8")
         assert "end [bad]" in page and "1 [bad]" in page
 
-    def test_approval_leaves_variant_captures_out(self, tmp_path) -> None:
-        plan = plan_approval(_variant_result(tmp_path).to_dict(), tmp_path / "baselines")
-        assert [a.source_path for a in plan.approvals] == [str(tmp_path / "shot0.png")]
-        assert [(s.capture_name, s.reason) for s in plan.skipped] == [("end", "variant")]
+    def test_report_compares_each_variant_with_its_own_baseline(self, tmp_path) -> None:
+        result = _variant_result(tmp_path).to_dict()
+        baselines = tmp_path / "baselines"
+        apply_approval(plan_approval(result, baselines))
+        report = render_report(result, tmp_path / "report", baselines_dir=baselines)
+        assert [(e.variant, e.verdict) for e in report.entries] == [(None, "pass"), ("bad", "pass")]
+
+        changed = cv2.imread(str(tmp_path / "shot1.png"))
+        changed[5:35, 5:35] = (0, 0, 255)
+        cv2.imwrite(str(tmp_path / "shot1.png"), changed)
+        control, bad = render_report(result, tmp_path / "report", baselines_dir=baselines).entries
+        assert control.verdict == "pass"
+        assert bad.verdict not in ("pass", "no-baseline")
 
     def test_check_fails_on_a_variants_finding_and_names_it(self, tmp_path, monkeypatch) -> None:
         monkeypatch.setattr(check_module, "_run_flow", lambda *a, **k: _variant_result(tmp_path))

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from fuzzmark.baselines import apply_approval, plan_approval
 from fuzzmark.driver import (
     ACCEPTED,
     REJECTED,
@@ -20,6 +21,7 @@ from fuzzmark.driver import (
     run_flow,
 )
 from fuzzmark.driver.outcomes import REASON_CONTROL_REJECTED, REASON_RATE_LIMITED
+from fuzzmark.report import render_report
 
 pytestmark = pytest.mark.browser
 
@@ -152,3 +154,21 @@ def test_a_flood_limit_skips_the_variants_after_it(tmp_path: Path, fixture_http_
     ]
     assert result.outcomes[1].reason == REASON_RATE_LIMITED
     assert result.findings == []
+
+
+def test_approved_variants_pass_on_the_next_run(tmp_path: Path, fixture_http_url: str) -> None:
+    def run(out: str) -> dict:
+        return _run(
+            tmp_path / out, _drupal(fixture_http_url, _CAPTURE),
+            _mail("plus", "ada+tag@example.com", ACCEPTED),
+            _mail("no-at", "ada.example.com", REJECTED),
+        ).to_dict()
+
+    baselines = tmp_path / "baselines"
+    apply_approval(plan_approval(run("first"), baselines))
+    report = render_report(run("second"), tmp_path / "report", baselines_dir=baselines)
+    assert [(e.variant, e.verdict) for e in report.entries] == [
+        (None, "pass"), ("plus", "pass"), ("no-at", "pass"),
+    ]
+    rejected = (baselines / "@v" / "no-at" / "after.png").read_bytes()
+    assert rejected != (baselines / "after.png").read_bytes()

@@ -70,9 +70,9 @@ def render_report(
             are overwritten so re-running is idempotent.
         baselines_dir: Optional directory of approved baselines. Untagged
             captures resolve to `<baselines>/<name>.png`; viewport-tagged
-            captures resolve to `<baselines>/<viewport>/<name>.png`. Captures
-            without a matching baseline are recorded with the `no-baseline`
-            verdict.
+            captures resolve to `<baselines>/<viewport>/<name>.png`, and a
+            variant's nest again under `@<test>/<variant>/`. Captures without
+            a matching baseline are recorded with the `no-baseline` verdict.
         threshold: SSIM threshold passed to the comparison engine.
         masks: Optional map of capture name → list of `MaskRegion` blanked on
             both baseline and capture before scoring. Applies to every viewport
@@ -90,6 +90,7 @@ def render_report(
             images_dir,
             baselines,
             threshold,
+            test_name=run_result.get("test_name") or "",
             masks=_masks_for(capture, masks_by_name),
         )
         for capture in run_result.get("captures", [])
@@ -156,6 +157,7 @@ def _build_entry(
     baselines_dir: Path | None,
     threshold: float,
     *,
+    test_name: str,
     masks: list[MaskRegion] | None = None,
 ) -> ReportEntry:
     name = capture["name"]
@@ -168,8 +170,10 @@ def _build_entry(
     shutil.copyfile(src, capture_dst)
 
     baseline_src: Path | None = None
-    if baselines_dir is not None and variant is None:
-        candidate = baseline_target_path(baselines_dir, name, viewport=viewport)
+    if baselines_dir is not None:
+        candidate = baseline_target_path(
+            baselines_dir, name, viewport=viewport, variant=variant, test_name=test_name
+        )
         if candidate.exists():
             baseline_src = candidate
 

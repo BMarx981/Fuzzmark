@@ -176,6 +176,7 @@ def _parse_variants(raw: object, steps: list[FlowStep]) -> tuple[Variant, ...]:
     The flow of a test with variants is the known-good control, so its fills
     carry no `expect`. Each override names a selector that exactly one fill
     step fills; an edited flow that breaks that is refused, never repaired.
+    Ids name folders, and some disks ignore case, so ids must differ by more.
     """
     if raw is None:
         return ()
@@ -198,9 +199,11 @@ def _parse_variants(raw: object, steps: list[FlowStep]) -> tuple[Variant, ...]:
     seen: set[str] = set()
     for idx, item in enumerate(raw):
         variant = _parse_variant(item, idx, fill_steps)
-        if variant.id in seen:
-            raise ValueError(f"variant ids must be unique within a test; {variant.id!r} repeats")
-        seen.add(variant.id)
+        if variant.id.lower() in seen:
+            raise ValueError(
+                f"variant ids must be unique within a test, ignoring case; {variant.id!r} repeats"
+            )
+        seen.add(variant.id.lower())
         variants.append(variant)
     return tuple(variants)
 

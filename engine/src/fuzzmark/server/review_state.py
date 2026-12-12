@@ -1,7 +1,8 @@
 """What the user is reviewing in the desktop app, and recent baseline approvals.
 
 The app's report screen pushes its view whenever it changes: the test whose
-report is open, the captures selected for approval, and the verdict filter.
+report is open, the captures and variants selected for approval, and the
+verdict filter.
 It pushes `open: false` when the screen closes. The approve route records
 every approval with the client that made it (`app` or `agent`). The agent
 bridge reads both back, so Claude can see what the user is looking at and
@@ -15,7 +16,9 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
+
+from ..driver.models import DEFAULT_VARIANT
 
 
 MAX_NAMES = 500
@@ -54,6 +57,9 @@ def update_view(project: str, payload: dict) -> dict:
                 "verdict_filter": _names(payload, "verdict_filter"),
                 "updated_at": now,
             }
+            variants = _names(payload, "selected_variants")
+            if variants:
+                view["selected_variants"] = variants
         else:
             view = {**previous, "open": False, "updated_at": now}
             view.setdefault("screen", _opt_str(payload, "screen") or "report")
@@ -67,8 +73,14 @@ def record_approval(
     test_name: Optional[str],
     captures: list[str],
     origin: str,
+    variants: Iterable[str] = (),
 ) -> None:
-    """Remember that `captures` of `test_name` were approved by `origin`."""
+    """Remember that `captures` of `test_name` were approved by `origin`.
+
+    `variants` names the variant each capture came from, `default` for the
+    control. They are recorded, each name once, only when a variant's capture
+    was among them.
+    """
     if not captures:
         return
     key = project_key(project)
@@ -78,6 +90,10 @@ def record_approval(
         "origin": origin,
         "at": time.time(),
     }
+    ids = list(dict.fromkeys(variants))
+    if any(v != DEFAULT_VARIANT for v in ids):
+        entry["captures"] = list(dict.fromkeys(captures))
+        entry["variants"] = ids
     with _lock:
         history = _approvals.setdefault(key, [])
         history.append(entry)
