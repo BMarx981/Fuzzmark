@@ -11,7 +11,7 @@ from fuzzmark.driver import (
     FillOverride,
     parse_test,
     resolve_variant,
-    run_flow,
+    select_variants,
 )
 
 
@@ -228,7 +228,16 @@ class TestResolve:
         assert resolved[1].value == "Ada"
 
 
-def test_runner_refuses_variants_until_it_runs_them(tmp_path) -> None:
-    test = parse_test(_raw(_variant("v")))
-    with pytest.raises(ValueError, match="has variants, which this engine does not run yet"):
-        run_flow(test, tmp_path)
+class TestSelect:
+    def test_keeps_the_named_variants_in_the_tests_order(self) -> None:
+        test = parse_test(_raw(_variant("a"), _variant("b"), _variant("c")))
+        assert [v.id for v in select_variants(test, ["c", "a", "c"]).variants] == ["a", "c"]
+
+    def test_default_alone_keeps_only_the_control(self) -> None:
+        test = parse_test(_raw(_variant("a")))
+        assert select_variants(test, [DEFAULT_VARIANT]).variants == ()
+
+    def test_unknown_id_is_refused_and_lists_the_known_ones(self) -> None:
+        test = parse_test(_raw(_variant("a"), _variant("b")))
+        with pytest.raises(ValueError, match="has no variant 'nope'; it has: a, b"):
+            select_variants(test, ["a", "nope"])

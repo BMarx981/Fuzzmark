@@ -1,6 +1,12 @@
 """Drive a real browser through a flow: visit, fill, interact, submit, wait, capture, expect."""
 
-from .flow import check_expectations, load_test, parse_test, resolve_variant
+from .flow import (
+    check_expectations,
+    load_test,
+    parse_test,
+    resolve_variant,
+    select_variants,
+)
 from .guard import (
     ALLOW_SECURITY_FLAG,
     ALLOW_SUBMIT_FLAG,
@@ -64,7 +70,12 @@ from .models import (
     RunResult,
     SpamCheck,
     Test,
+    VARIANT_RAN,
+    VARIANT_SKIPPED,
+    VARIANT_STATUSES,
+    VARIANT_STOPPED,
     Variant,
+    VariantRun,
     Viewport,
 )
 from .runner import run_flow
@@ -95,6 +106,12 @@ __all__ = [
     "load_test",
     "parse_test",
     "resolve_variant",
+    "select_variants",
+    "VariantRun",
+    "VARIANT_RAN",
+    "VARIANT_STOPPED",
+    "VARIANT_SKIPPED",
+    "VARIANT_STATUSES",
     "Test",
     "Variant",
     "FillOverride",

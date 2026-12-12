@@ -8,13 +8,17 @@ land at `<out>/<viewport>/<step>.png` when viewports are configured, or flat
 
 Rate limits are remembered across contexts, since a fresh context does not
 reset them: Drupal Honeypot counts failures per account or anonymous IP.
+
+A test with `variants` runs the flow as written first (the control), then once
+per variant, each at every viewport in its own context. A variant's
+screenshots land under `@<variant>/` in the viewport's directory.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -23,11 +27,14 @@ from ..capture import ConsoleMessage, FailedRequest
 from ..compare import MaskRegion
 from ..jobs import JobCancelled
 from ..project.vendors import vendor_url_pattern
-from .guard import Guard
+from .flow import resolve_variant
+from .guard import Guard, GuardRefused
 from .outcomes import (
     DOM_QUIET_JS,
     RATE_LIMIT_JS,
+    REASON_CONTROL_REJECTED,
     REASON_NO_SUBMIT,
+    REASON_OTHER_FIELD,
     REASON_RATE_LIMITED,
     REASON_SEVERAL,
     REASON_SPAM_LIMIT,
@@ -38,12 +45,14 @@ from .outcomes import (
     OutcomeConfig,
     compare,
     judge,
+    judge_control,
     other_field_rejected,
     rate_limit_arg,
     snapshot_arg,
     value_change,
 )
 from .models import (
+    ACCEPTED,
     ASSERTION_FAILED,
     ASSERTION_PASS,
     CAPTURE,
@@ -56,11 +65,14 @@ from .models import (
     CHECK_URL,
     CLICK,
     DEFAULT_EXPECT_TIMEOUT_S,
+    DEFAULT_VARIANT,
     EXPECT,
     FILL,
     HONEYPOT,
     INTERACT,
+    OUTCOME_ERROR,
     OUTCOME_UNDETERMINED,
+    REJECTED,
     SELECT_OPTION,
     SPAM_OVER_CAP,
     SPAM_PASSED_ON_RETRY,
@@ -78,11 +90,19 @@ from .models import (
     OutcomeResult,
     RunResult,
     VERDICT_ERROR,
+    VARIANT_RAN,
+    VARIANT_SKIPPED,
+    VARIANT_STOPPED,
     VERDICT_PASS,
     VERDICT_UNDETERMINED,
+    FillOverride,
     SkippedRun,
     SpamCheck,
     Test,
+    Variant,
+    VariantConsoleMessage,
+    VariantFailedRequest,
+    VariantRun,
     Viewport,
 )
 
@@ -561,12 +581,27 @@ class _Pending:
     step: FlowStep
     browser_value: Optional[str] = None
     held_back: Optional[str] = None
+    control: bool = False
+
+
+class _VariantStopped(Exception):
+    """A step of a variant could not run, so the rest of its flow was left out."""
+
+    def __init__(self, step_index: int, reason: str) -> None:
+        super().__init__(reason)
+        self.step_index = step_index
+        self.reason = reason
 
 
 class _ViewportState:
     """What `expect` steps and outcomes read in one viewport: errors since the
     last visit, the last submit's response, expectations waiting for a submit,
-    and where to record results."""
+    and where to record results.
+
+    `control` judges every submit as if it expected `accepted`.
+    `control_refused` are the submit steps where the control was rejected or
+    errored, so an unattributed rejection there says nothing about a variant.
+    """
 
     def __init__(
         self,
@@ -578,7 +613,11 @@ class _ViewportState:
         outcomes: Optional[list[OutcomeResult]] = None,
         outcome_config: Optional[OutcomeConfig] = None,
         novalidate: bool = False,
+        control: bool = False,
+        control_refused: frozenset[int] = frozenset(),
     ) -> None:
+        self.control = control
+        self.control_refused = control_refused
         self.console_errors = console_errors
         self.page_errors = page_errors
         self.assertions = assertions
@@ -605,6 +644,12 @@ class _ViewportState:
             c.text for c in self.console_errors[self.console_mark:] if c.level == "error"
         ]
         return console + list(self.page_errors[self.page_error_mark:])
+
+    def expect_control(self, step: FlowStep, idx: int) -> None:
+        """Have the control's submit at `idx` judged, anchored on the submit control."""
+        if self.control:
+            fill = FlowStep(kind=FILL, selector=step.selector, value="", expect=ACCEPTED)
+            self.pending.append(_Pending(idx, fill, control=True))
 
     def begin_submit(self) -> None:
         self.responses.open()
@@ -636,6 +681,15 @@ def run_flow(
     own context; the `viewport` argument is ignored in that case. When the test
     declares none, the flow runs once at the supplied `viewport` and capture
     artifacts are untagged.
+
+    When the test has `variants`, the flow as written runs first as the
+    control, at every viewport, then each variant's flow. Each submit of the
+    control is judged as if it expected `accepted`; where it was rejected or
+    errored, a variant's unattributed rejection at that submit is
+    undetermined (`control-rejected`). `expect` steps run in the control
+    only. A step that cannot run in a variant stops that variant, not the
+    run. `RunResult.variants` has a row per variant; pass the test through
+    `select_variants` first to run only some.
 
     When `test.session` is set it overrides `session`; otherwise the kwarg is
     used. The resolved session path is replayed into each per-viewport context
@@ -682,11 +736,6 @@ def run_flow(
     """
     from playwright.sync_api import sync_playwright
 
-    if test.variants:
-        raise ValueError(
-            f"test {test.name!r} has variants, which this engine does not run yet; "
-            "remove 'variants' to run the flow as written"
-        )
     guard = guard if guard is not None else Guard()
     guard.preflight(test)
 
@@ -711,46 +760,65 @@ def run_flow(
     skipped_runs: list[SkippedRun] = []
     limits = _RateLimits()
 
-    _emit(
-        on_event,
-        {
-            "event": "started",
-            "test_name": test.name,
-            "total_steps": len(viewports) * len(test.flow),
-            "viewports": [vp.name for vp in viewports] if tag_with_viewport else [],
-        },
+    variant_steps = sum(1 for s in test.flow if s.kind != EXPECT)
+    started = {
+        "event": "started",
+        "test_name": test.name,
+        "total_steps": len(viewports)
+        * (len(test.flow) + len(test.variants) * variant_steps),
+        "viewports": [vp.name for vp in viewports] if tag_with_viewport else [],
+    }
+    if test.variants:
+        started["variants"] = [DEFAULT_VARIANT, *(v.id for v in test.variants)]
+    _emit(on_event, started)
+
+    variant_runs: list[VariantRun] = []
+    control_refused: dict[str | None, frozenset[int]] = {}
+    tagged: tuple[list, ...] = (
+        captures, console_errors, failed_requests, spam_checks,
+        outcomes, blocked_requests, sandbox_requests, skipped_runs,
     )
 
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(
-            headless=headless,
-            slow_mo=slow_mo_ms if slow_mo_ms > 0 else 0,
-        )
-        try:
-            for vp in viewports:
-                spent = limits.blocking()
-                if spent is not None:
-                    skip = SkippedRun(
-                        step_index=spent[0],
-                        reason=spent[1],
-                        viewport=vp.name if tag_with_viewport else None,
-                    )
-                    skipped_runs.append(skip)
-                    _emit(
-                        on_event,
-                        {
-                            "event": "run_skipped",
-                            "index": skip.step_index,
-                            "reason": skip.reason,
-                            "viewport": skip.viewport,
-                        },
-                    )
-                    continue
-                vp_out = out_dir / vp.name if tag_with_viewport else out_dir
-                vp_out.mkdir(parents=True, exist_ok=True)
+    def _run_variant(browser, variant: Optional[Variant]) -> None:
+        """Run the control (None) or one variant at every viewport."""
+        vid = variant.id if variant is not None else None
+        flow_test = test
+        emit = on_event
+        if variant is not None:
+            flow_test = replace(test, flow=resolve_variant(test, variant.id), variants=())
+            if on_event is not None:
+                emit = lambda event: on_event({**event, "variant": vid})
+        marks = [len(items) for items in tagged]
+        errors_mark = (len(console_errors), len(page_errors), len(failed_requests))
+        stopped: Optional[_VariantStopped] = None
+        row_id = vid or DEFAULT_VARIANT
+        if test.variants:
+            _emit(on_event, {"event": "variant_started", "variant": row_id})
+
+        for vp in viewports:
+            viewport_tag = vp.name if tag_with_viewport else None
+            spent = limits.blocking()
+            if spent is not None:
+                skip = SkippedRun(step_index=spent[0], reason=spent[1], viewport=viewport_tag)
+                skipped_runs.append(skip)
+                _emit(
+                    emit,
+                    {
+                        "event": "run_skipped",
+                        "index": skip.step_index,
+                        "reason": skip.reason,
+                        "viewport": skip.viewport,
+                    },
+                )
+                continue
+            vp_out = out_dir / vp.name if tag_with_viewport else out_dir
+            if vid is not None:
+                vp_out = vp_out / f"@{vid}"
+            vp_out.mkdir(parents=True, exist_ok=True)
+            try:
                 _run_one_viewport(
                     browser,
-                    test,
+                    flow_test,
                     vp,
                     vp_out,
                     captures,
@@ -761,7 +829,7 @@ def run_flow(
                     wait_until=wait_until,
                     timeout_ms=timeout_ms,
                     session=resolved_session,
-                    on_event=on_event,
+                    on_event=emit,
                     cancel=cancel,
                     spam_checks=spam_checks,
                     guard=guard,
@@ -771,7 +839,66 @@ def run_flow(
                     blocked_requests=blocked_requests,
                     sandbox_requests=sandbox_requests,
                     limits=limits,
+                    control=variant is None and bool(test.variants),
+                    variant=vid,
+                    control_refused=control_refused.get(viewport_tag, frozenset()),
                 )
+            except _VariantStopped as exc:
+                stopped = stopped or exc
+            except GuardRefused as exc:
+                if vid is None:
+                    raise
+                raise exc.in_variant(vid) from exc
+            if variant is None:
+                control_refused[viewport_tag] = frozenset(
+                    o.submit_index
+                    for o in outcomes
+                    if o.control
+                    and o.viewport == viewport_tag
+                    and o.submit_index is not None
+                    and o.outcome in (REJECTED, OUTCOME_ERROR)
+                )
+
+        if not test.variants:
+            return
+        skips = skipped_runs[marks[-1]:]
+        status, at, reason = VARIANT_RAN, None, None
+        if stopped is not None:
+            status, at, reason = VARIANT_STOPPED, stopped.step_index, stopped.reason
+        elif len(skips) == len(viewports):
+            status, at, reason = VARIANT_SKIPPED, skips[0].step_index, skips[0].reason
+        if vid is not None:
+            for items, mark in zip(tagged, marks):
+                items[mark:] = [_tag_variant(item, vid) for item in items[mark:]]
+        variant_runs.append(
+            VariantRun(
+                id=row_id,
+                fill={
+                    sel: FillOverride(value=_clip_value(o.value), expect=o.expect)
+                    for sel, o in (variant.fill.items() if variant is not None else ())
+                },
+                status=status,
+                step_index=at,
+                reason=reason,
+                console_errors=len(console_errors) - errors_mark[0],
+                page_errors=len(page_errors) - errors_mark[1],
+                failed_requests=len(failed_requests) - errors_mark[2],
+            )
+        )
+        done = {"variant": row_id, "index": at, "reason": reason}
+        if status == VARIANT_SKIPPED:
+            _emit(on_event, {"event": "variant_skipped", **done})
+        else:
+            _emit(on_event, {"event": "variant_finished", "status": status, **done})
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            headless=headless,
+            slow_mo=slow_mo_ms if slow_mo_ms > 0 else 0,
+        )
+        try:
+            for variant in (None, *test.variants):
+                _run_variant(browser, variant)
         finally:
             browser.close()
 
@@ -789,7 +916,26 @@ def run_flow(
         assertions=assertions,
         outcomes=outcomes,
         novalidate=test.novalidate,
+        variants=variant_runs,
     )
+
+
+def _tag_variant(item, variant: str):
+    """A copy of one result item that names the variant it came from."""
+    if type(item) is ConsoleMessage:
+        return VariantConsoleMessage(item.level, item.text, variant=variant)
+    if type(item) is FailedRequest:
+        return VariantFailedRequest(
+            item.url, item.method, item.failure, item.status, variant=variant
+        )
+    return replace(item, variant=variant)
+
+
+def _clip_value(value: str) -> str:
+    """A fuzzed value as results carry it: long ones cut to a preview."""
+    if len(value) <= _OUTCOME_VALUE_MAX:
+        return value
+    return value[: _OUTCOME_VALUE_MAX - 3] + "..."
 
 
 def _run_one_viewport(
@@ -816,7 +962,17 @@ def _run_one_viewport(
     blocked_requests: Optional[list[BlockedRequest]] = None,
     sandbox_requests: Optional[list[SandboxRequest]] = None,
     limits: Optional[_RateLimits] = None,
+    control: bool = False,
+    variant: Optional[str] = None,
+    control_refused: frozenset[int] = frozenset(),
 ) -> None:
+    """Run the flow once in a fresh context.
+
+    With `variant` set, `expect` steps are left out and a step the browser
+    cannot run raises `_VariantStopped`, unless the browser itself is gone.
+    """
+    from playwright.sync_api import Error as PlaywrightError
+
     guard = guard if guard is not None else Guard()
     blocked_requests = blocked_requests if blocked_requests is not None else []
     sandbox_requests = sandbox_requests if sandbox_requests is not None else []
@@ -907,6 +1063,8 @@ def _run_one_viewport(
         outcomes=outcomes,
         outcome_config=outcome_config,
         novalidate=test.novalidate,
+        control=control,
+        control_refused=control_refused,
     )
     state.responses.attach(page)
 
@@ -979,6 +1137,8 @@ def _run_one_viewport(
 
     try:
         for idx, step in enumerate(test.flow):
+            if variant is not None and step.kind == EXPECT:
+                continue
             _check_cancel(cancel)
             state.step_index = idx
             _emit(
@@ -1017,6 +1177,14 @@ def _run_one_viewport(
                 },
             )
         _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
+    except PlaywrightError as exc:
+        if variant is None or not browser.is_connected():
+            raise
+        _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
+        message = str(exc).strip().splitlines()
+        raise _VariantStopped(
+            state.step_index, message[0] if message else "the step failed"
+        ) from exc
     finally:
         context.close()
 
@@ -1100,7 +1268,7 @@ def _execute_step(
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         submits = False
         if step.action == CLICK:
-            watching = state.watch_clicks or bool(state.pending)
+            watching = state.watch_clicks or bool(state.pending) or state.control
             if (guard.blocks_submit(page.url) or watching) and _is_submit_control(
                 locator, timeout_ms=timeout_ms
             ):
@@ -1117,6 +1285,8 @@ def _execute_step(
             _bypass_validation(page)
         if step.action == CLICK:
             _before_click()
+        if submits:
+            state.expect_control(step, idx)
         before = _snapshot_before(page, state) if submits else None
         spam = None
         if submits:
@@ -1150,6 +1320,7 @@ def _execute_step(
     if step.kind == SUBMIT:
         guard.check_submit(page.url, step_index=idx, selector=step.selector)
         _before_click()
+        state.expect_control(step, idx)
         before = _snapshot_before(page, state)
         state.begin_submit()
         try:
@@ -1332,7 +1503,7 @@ def _judge_pending(
         verdict = (VERDICT_UNDETERMINED, REASON_UNREADABLE)
     else:
         before, after = before or {}, after or {}
-        judgement = judge(
+        judgement = (judge_control if p.control else judge)(
             before,
             after,
             server_error=server_error,
@@ -1344,6 +1515,13 @@ def _judge_pending(
             held_back=p.held_back,
             other_field=other_field_rejected(before, after),
         )
+    if (
+        judgement.outcome == REJECTED
+        and not judgement.attributed
+        and submit_index in state.control_refused
+        and (verdict[0] != VERDICT_UNDETERMINED or verdict[1] == REASON_OTHER_FIELD)
+    ):
+        verdict = (VERDICT_UNDETERMINED, REASON_CONTROL_REJECTED)
     if state.vendor_blocked and verdict[0] != VERDICT_ERROR:
         verdict = (VERDICT_UNDETERMINED, REASON_VENDOR_BLOCKED)
     screenshot = None
@@ -1395,13 +1573,10 @@ def _record_outcome(
     on_event: Optional[EventCallback],
     screenshot_path: Optional[str] = None,
 ) -> None:
-    value = p.step.value or ""
-    if len(value) > _OUTCOME_VALUE_MAX:
-        value = value[: _OUTCOME_VALUE_MAX - 3] + "..."
     result = OutcomeResult(
         step_index=p.step_index,
         selector=p.step.selector or "",
-        value=value,
+        value=_clip_value(p.step.value or ""),
         expected=p.step.expect or "",
         outcome=judgement.outcome,
         verdict=verdict[0],
@@ -1413,23 +1588,24 @@ def _record_outcome(
         browser_value=p.browser_value,
         screenshot_path=screenshot_path,
         viewport=viewport_tag,
+        control=p.control,
     )
     state.outcomes.append(result)
-    _emit(
-        on_event,
-        {
-            "event": "outcome",
-            "index": p.step_index,
-            "submit_index": submit_index,
-            "selector": result.selector,
-            "expected": result.expected,
-            "outcome": result.outcome,
-            "verdict": result.verdict,
-            "rule": result.rule,
-            "reason": result.reason,
-            "viewport": viewport_tag,
-        },
-    )
+    event = {
+        "event": "outcome",
+        "index": p.step_index,
+        "submit_index": submit_index,
+        "selector": result.selector,
+        "expected": result.expected,
+        "outcome": result.outcome,
+        "verdict": result.verdict,
+        "rule": result.rule,
+        "reason": result.reason,
+        "viewport": viewport_tag,
+    }
+    if p.control:
+        event["control"] = True
+    _emit(on_event, event)
 
 
 def _is_submit_control(locator, *, timeout_ms: int) -> bool:

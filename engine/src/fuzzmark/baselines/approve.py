@@ -11,6 +11,9 @@ files move:
 
 Viewport-tagged captures resolve to `<baselines_dir>/<viewport>/<name>.png`;
 untagged captures resolve to the flat `<baselines_dir>/<name>.png` layout.
+
+Captures a variant took are skipped with reason `variant`: they share the
+control's capture names, so promoting one would overwrite its baseline.
 """
 
 from __future__ import annotations
@@ -59,6 +62,9 @@ def plan_approval(
     for capture in captures:
         name = capture.get("name")
         if not name:
+            continue
+        if capture.get("variant"):
+            plan.skipped.append(SkippedApproval(capture_name=name, reason="variant"))
             continue
         if filter_set is not None and name not in filter_set:
             plan.skipped.append(SkippedApproval(capture_name=name, reason="not-selected"))

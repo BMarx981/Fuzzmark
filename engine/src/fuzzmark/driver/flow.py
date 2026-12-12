@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import replace
 from pathlib import Path
+from typing import Iterable
 
 from ..compare import MaskRegion
 from .models import (
@@ -140,6 +141,22 @@ def resolve_variant(test: Test, variant_id: str) -> list[FlowStep]:
         if variant.id == variant_id:
             return _apply_variant(test.flow, variant)
     raise ValueError(f"test {test.name!r} has no variant {variant_id!r}")
+
+
+def select_variants(test: Test, ids: Iterable[str]) -> Test:
+    """`test` with only the variants named in `ids`, in the test's own order.
+
+    The control always runs, so naming `default` alone keeps no variants.
+    Raises `ValueError` for an id the test does not have.
+    """
+    wanted = set(ids)
+    unknown = sorted(wanted - {v.id for v in test.variants} - {DEFAULT_VARIANT})
+    if unknown:
+        known = ", ".join(v.id for v in test.variants) or "none"
+        raise ValueError(
+            f"test {test.name!r} has no variant {', '.join(map(repr, unknown))}; it has: {known}"
+        )
+    return replace(test, variants=tuple(v for v in test.variants if v.id in wanted))
 
 
 def _apply_variant(steps: list[FlowStep], variant: Variant) -> list[FlowStep]:

@@ -14,6 +14,7 @@ from pathlib import Path
 from .compare import DEFAULT_THRESHOLD, MaskRegion, PASS
 from .driver import (
     FINDING_VERDICTS,
+    VARIANT_STOPPED,
     VERDICT_UNDETERMINED,
     Guard,
     OutcomeConfig,
@@ -38,6 +39,7 @@ class CheckResult:
     findings: tuple[str, ...] = ()
     undetermined: tuple[str, ...] = ()
     skipped: tuple[str, ...] = ()
+    stopped: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -88,7 +90,10 @@ def check_test(
         each undetermined outcome as `step <index> undetermined (<reason>)`,
         which does not fail the gate. `skipped` describes each context the
         runner did not start as `step <index> skipped (<reason>)`, which does
-        not fail it either. Labels are tagged `@<viewport>` when set.
+        not fail it either, and neither does `stopped`, each variant whose
+        flow could not go on as `step <index> stopped`. A finding in any
+        variant fails the gate, the control included. Labels are tagged
+        `[<variant>]` and `@<viewport>` when set.
     """
     run = _run_flow(
         test,
@@ -107,7 +112,11 @@ def check_test(
         threshold=threshold,
         masks=masks,
     )
-    failing = tuple(e.name for e in report.entries if e.verdict != PASS)
+    failing = tuple(
+        f"{e.name}[{e.variant}]" if e.variant else e.name
+        for e in report.entries
+        if e.verdict != PASS
+    )
     failed_assertions = tuple(_assertion_label(a) for a in report.failed_assertions)
     findings = tuple(
         _tag(f"step {o.get('step_index')} {o.get('verdict')}", o)
@@ -123,6 +132,11 @@ def check_test(
         _tag(f"step {s.get('step_index')} skipped ({s.get('reason')})", s)
         for s in report.skipped_runs
     )
+    stopped = tuple(
+        f"step {v.step_index} stopped[{v.id}]"
+        for v in run.variants
+        if v.status == VARIANT_STOPPED
+    )
     return CheckResult(
         run=run,
         report=report,
@@ -131,6 +145,7 @@ def check_test(
         findings=findings,
         undetermined=undetermined,
         skipped=skipped,
+        stopped=stopped,
     )
 
 
@@ -139,4 +154,6 @@ def _assertion_label(a: dict) -> str:
 
 
 def _tag(label: str, item: dict) -> str:
+    if item.get("variant"):
+        label = f"{label}[{item['variant']}]"
     return f"{label}@{item['viewport']}" if item.get("viewport") else label

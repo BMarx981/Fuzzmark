@@ -56,6 +56,7 @@ REASON_UNREADABLE = "page-unreadable"
 REASON_VENDOR_BLOCKED = "vendor-blocked"
 REASON_RATE_LIMITED = "rate-limited"
 REASON_SPAM_LIMIT = "spam-limit"
+REASON_CONTROL_REJECTED = "control-rejected"
 
 RULE_SERVER_ERROR = "5xx"
 RULE_SUCCESS_SELECTOR = "success-selector"
@@ -431,14 +432,22 @@ def _field_signal(
     return None
 
 
-def other_field_rejected(before: dict, after: dict) -> Optional[str]:
-    """The key of another field in the form that shows a new invalid signal, if any."""
+def _other_field_signals(before: dict, after: dict) -> list[tuple[str, str, str]]:
+    """The other fields in the form with a new invalid signal: key, rule, and text."""
     prior = {key: state for key, state in before.get("others") or []}
     same = bool(after.get("marked"))
+    out = []
     for key, state in after.get("others") or []:
-        if _field_signal(prior.get(key), state, same_document=same) is not None:
-            return key
-    return None
+        signal = _field_signal(prior.get(key), state, same_document=same)
+        if signal is not None:
+            out.append((key, *signal))
+    return out
+
+
+def other_field_rejected(before: dict, after: dict) -> Optional[str]:
+    """The key of another field in the form that shows a new invalid signal, if any."""
+    hits = _other_field_signals(before, after)
+    return hits[0][0] if hits else None
 
 
 def judge(
@@ -487,6 +496,33 @@ def judge(
     if reason is None and after.get("cf7Status") in CF7_FAILED_STATUSES:
         reason = REASON_SEND_FAILED
     return Judgement(OUTCOME_UNDETERMINED, reason=reason or REASON_NO_SIGNAL)
+
+
+def judge_control(
+    before: dict,
+    after: dict,
+    *,
+    server_error: Optional[tuple[int, str]] = None,
+    spam: bool = False,
+) -> Judgement:
+    """Judge a submit of known-good values, where no one field is being fuzzed.
+
+    The snapshots are anchored on the submit control, so every field of its
+    form counts: the rule is `judge`'s, except that an invalid signal on any
+    field is a rejection, and the evidence names that field. `:invalid` alone
+    is not: a form that resets itself after a successful send leaves its
+    required fields empty, and so invalid.
+    """
+    if server_error is None and before.get("field") is None:
+        return Judgement(OUTCOME_UNDETERMINED, reason=REASON_UNREADABLE)
+    judgement = judge(before, after, server_error=server_error, spam=spam)
+    if judgement.outcome != REJECTED and judgement.reason != REASON_NO_SIGNAL:
+        return judgement
+    hits = [h for h in _other_field_signals(before, after) if h[1] != RULE_SCRIPTED_INVALID]
+    if not hits:
+        return judgement
+    key, rule, text = hits[0]
+    return Judgement(REJECTED, rule, _clip(f"{key}: {text}"), attributed=True)
 
 
 def _blocked_reason(before: dict, after: dict, spam: bool) -> Optional[str]:

@@ -150,8 +150,8 @@ waits that long and clicks once more; each such wait is listed in the run's
 
 Honeypot counts failed submissions per account, or per IP for anonymous
 visitors, so a fresh browser context does not reset its limit. When a test
-runs at several viewports, a limit one context met is waited out before the
-same click in each later context (`waited_ahead` in `spam_checks`), so they
+runs at several viewports or with variants, a limit one context met is waited
+out before the same click in each later context (`waited_ahead` in `spam_checks`), so they
 are not refused and the limit stops rising. Drupal's contact flood control
 (by default 5 sent messages an hour) is listed as `rate_limited`, and an
 expectation it refused is `undetermined` with reason `rate-limited`, not a
@@ -285,8 +285,32 @@ reordering steps leaves them on their fields. If an edit leaves an override
 whose selector no fill step fills, or two do, the test is refused on load,
 naming the variant and the selector; fix the variant or the flow.
 
-The engine does not run variants yet: a run of a test with variants is
-refused, rather than running only the flow as written.
+### How variants run
+
+The control runs first, at every viewport, then each variant in order, each in
+a fresh browser context. `fuzzmark run` and `fuzzmark check` take
+`--variant <id>` (repeatable) to run only some; the control always runs.
+
+- **The control is judged too.** Each submit the control makes is judged as
+  if it expected `accepted`, and any field's error counts. Its result has
+  `"control": true` and names the submit step.
+- **A rejected control holds variants back.** Where the control was rejected
+  or errored, a variant's rejection that is not tied to its own field is
+  `undetermined` with reason `control-rejected`: a known-good value may be
+  what the form refused. A rejection on the fuzzed field itself stands.
+- **`expect` steps run in the control only.** "Thank you" is not on the page
+  after a value the form should refuse.
+- **A step that cannot run stops that variant, not the run.** When the flow
+  goes on to a page a refused value never reaches, the variant ends at that
+  step and keeps the results it had. The same failure in the control fails
+  the run, as in a test without variants.
+- **The environment guard checks every variant before the browser starts.**
+  One refusal refuses the whole run and names the variant.
+
+Every result a variant produced carries `variant`; the control's do not. The
+run's `variants` has one row per variant, the control first as `default`, with
+its overrides, a `status` (`ran`, `stopped`, or `skipped`, with the step and
+reason), and its error counts. Screenshots land under `@<id>/`.
 
 ## Worked example
 

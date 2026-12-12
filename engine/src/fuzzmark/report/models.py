@@ -33,6 +33,7 @@ class ReportEntry:
     score: Optional[float] = None
     threshold: Optional[float] = None
     viewport: Optional[str] = None
+    variant: Optional[str] = None
 
     @classmethod
     def from_compare(
@@ -43,6 +44,7 @@ class ReportEntry:
         capture_path: str,
         result: CompareResult,
         viewport: Optional[str] = None,
+        variant: Optional[str] = None,
     ) -> "ReportEntry":
         return cls(
             name=name,
@@ -54,6 +56,7 @@ class ReportEntry:
             score=result.score,
             threshold=result.threshold,
             viewport=viewport,
+            variant=variant,
         )
 
     @classmethod
@@ -64,6 +67,7 @@ class ReportEntry:
         step_index: int,
         capture_path: str,
         viewport: Optional[str] = None,
+        variant: Optional[str] = None,
     ) -> "ReportEntry":
         return cls(
             name=name,
@@ -71,10 +75,14 @@ class ReportEntry:
             capture_path=capture_path,
             verdict=NO_BASELINE,
             viewport=viewport,
+            variant=variant,
         )
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        if self.variant is None:
+            del out["variant"]
+        return out
 
 
 @dataclass

@@ -42,7 +42,8 @@ from ..project.vendors import (
     parse_sandbox,
 )
 from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
-from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, Test
+from .flow import resolve_variant
+from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, FlowStep, Test
 
 
 ALLOW_SUBMIT_FLAG = "--allow-submit"
@@ -53,6 +54,7 @@ ACTION_SUBMIT = "submit"
 ACTION_SECURITY = "security"
 
 _VALUE_PREVIEW = 60
+_REFUSED = "Refused: "
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,10 @@ class VendorMatch:
 
 
 class GuardRefused(Exception):
-    """The guard refused a step. `str(exc)` is the full message for the user."""
+    """The guard refused a step. `str(exc)` is the full message for the user.
+
+    `variant` is the variant whose step it was, or None for the flow as written.
+    """
 
     def __init__(
         self,
@@ -74,12 +79,25 @@ class GuardRefused(Exception):
         host: str,
         environment: str,
         step_index: int,
+        variant: Optional[str] = None,
     ) -> None:
         super().__init__(message)
         self.action = action
         self.host = host
         self.environment = environment
         self.step_index = step_index
+        self.variant = variant
+
+    def in_variant(self, variant: str) -> "GuardRefused":
+        """The same refusal, naming the variant whose step it was."""
+        return GuardRefused(
+            str(self).replace(_REFUSED, f"{_REFUSED}variant {variant!r} ", 1),
+            action=self.action,
+            host=self.host,
+            environment=self.environment,
+            step_index=self.step_index,
+            variant=variant,
+        )
 
 
 def _builtin_security_values() -> frozenset[str]:
@@ -209,13 +227,27 @@ class Guard:
     def preflight(self, test: Test) -> None:
         """Check every step against the last `visit` URL before any browser starts.
 
+        Checks the flow as written, then each variant's; one refusal refuses
+        the whole run and names the variant, so a run never leaves out part
+        of a test without saying so.
+        """
+        self._preflight_flow(test.flow)
+        for variant in test.variants:
+            try:
+                self._preflight_flow(resolve_variant(test, variant.id))
+            except GuardRefused as exc:
+                raise exc.in_variant(variant.id) from exc
+
+    def _preflight_flow(self, flow: list[FlowStep]) -> None:
+        """Check one resolved flow.
+
         A click is checked as a submit when a fill with `expect` waits on it,
         since that click is what submits the form. Other clicks are checked
         live, once the page shows whether they hit a submit control.
         """
         url: Optional[str] = None
         expecting = False
-        for idx, step in enumerate(test.flow):
+        for idx, step in enumerate(flow):
             if step.kind == VISIT:
                 url = step.url
                 expecting = False
@@ -253,7 +285,7 @@ class Guard:
     ) -> None:
         env = self.classify(url)
         raise GuardRefused(
-            f"Refused: {did} on {env.host}, which is a production environment "
+            f"{_REFUSED}{did} on {env.host}, which is a production environment "
             f"({_why(env)}). {self._how_to_change(url, env, flag, verb)}",
             action=action,
             host=env.host,

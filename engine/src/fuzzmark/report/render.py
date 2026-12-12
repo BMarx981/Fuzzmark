@@ -123,7 +123,11 @@ def _copy_outcome(outcome: dict, images_dir: Path) -> dict:
     src = outcome.get("screenshot_path")
     if not src or not Path(src).exists():
         return dict(outcome)
-    key = _image_key(f"outcome-step-{outcome.get('step_index')}", outcome.get("viewport"))
+    key = _image_key(
+        f"outcome-step-{outcome.get('step_index')}",
+        outcome.get("viewport"),
+        outcome.get("variant"),
+    )
     dst = images_dir / f"{key}.png"
     shutil.copyfile(src, dst)
     return {**outcome, "screenshot_path": str(dst)}
@@ -141,8 +145,9 @@ def _masks_for(
     return [MaskRegion(**m) for m in raw]
 
 
-def _image_key(name: str, viewport: Optional[str]) -> str:
-    return f"{viewport}__{name}" if viewport else name
+def _image_key(name: str, viewport: Optional[str], variant: Optional[str] = None) -> str:
+    key = f"{viewport}__{name}" if viewport else name
+    return f"@{variant}__{key}" if variant else key
 
 
 def _build_entry(
@@ -156,13 +161,14 @@ def _build_entry(
     name = capture["name"]
     step_index = capture["step_index"]
     viewport = capture.get("viewport") or None
+    variant = capture.get("variant") or None
     src = Path(capture["screenshot_path"])
-    image_key = _image_key(name, viewport)
+    image_key = _image_key(name, viewport, variant)
     capture_dst = images_dir / f"{image_key}.png"
     shutil.copyfile(src, capture_dst)
 
     baseline_src: Path | None = None
-    if baselines_dir is not None:
+    if baselines_dir is not None and variant is None:
         candidate = baseline_target_path(baselines_dir, name, viewport=viewport)
         if candidate.exists():
             baseline_src = candidate
@@ -173,6 +179,7 @@ def _build_entry(
             step_index=step_index,
             capture_path=str(capture_dst),
             viewport=viewport,
+            variant=variant,
         )
 
     baseline_dst = images_dir / f"{image_key}__baseline.png"
@@ -191,6 +198,7 @@ def _build_entry(
         capture_path=str(capture_dst),
         result=result,
         viewport=viewport,
+        variant=variant,
     )
 
 
@@ -289,8 +297,9 @@ def _render_viewport_group(
 
 def _render_entry(entry: ReportEntry, base: Path) -> str:
     verdict = html.escape(entry.verdict)
+    name = f"{entry.name} [{entry.variant}]" if entry.variant else entry.name
     head = (
-        f'<header><h2>{html.escape(entry.name)}</h2>'
+        f'<header><h2>{html.escape(name)}</h2>'
         f'<span class="chip chip-{verdict}">{verdict}</span></header>'
     )
     score_line = ""
@@ -449,7 +458,7 @@ def _render_outcomes(report: Report, base: Path) -> str:
             '<tr class="{cls}"><td>{i}</td><td>{v}</td><td>{sel}</td><td>{val}</td>'
             "<td>{exp}</td><td>{out}</td><td>{verdict}</td><td>{detail}</td><td>{link}</td></tr>".format(
                 cls=html.escape(cls),
-                i=html.escape(str(o.get("step_index", ""))),
+                i=html.escape(_step_label(o)),
                 v=html.escape(o.get("viewport") or ""),
                 sel=html.escape(str(o.get("selector") or "")),
                 val=html.escape(repr(o.get("value") or "")),
@@ -504,12 +513,24 @@ def _render_environment(report: Report) -> str:
     ) + bypass
 
 
+def _step_label(item: dict) -> str:
+    """The step an item came from, with its variant when it has one."""
+    step = str(item.get("step_index", ""))
+    return f"{step} [{item['variant']}]" if item.get("variant") else step
+
+
+def _run_label(item: dict) -> str:
+    """The context an item ran in: its variant, viewport, or both."""
+    parts = [p for p in (item.get("variant"), item.get("viewport")) if p]
+    return " at ".join(parts) or "this run"
+
+
 def _render_spam_checks(report: Report) -> str:
     if not report.spam_checks and not report.skipped_runs:
         return ""
     rows = "".join(
         "<tr><td>{i}</td><td>{v}</td><td>{sel}</td><td>{src}</td><td>{w}</td><td>{o}</td></tr>".format(
-            i=html.escape(str(c.get("step_index", ""))),
+            i=html.escape(_step_label(c)),
             v=html.escape(c.get("viewport") or ""),
             sel=html.escape(c.get("selector") or ""),
             src=html.escape(c.get("source") or ""),
@@ -529,7 +550,7 @@ def _render_spam_checks(report: Report) -> str:
     if report.skipped_runs:
         items = "".join(
             "<li>{v} not run: step {i}, {r}</li>".format(
-                v=html.escape(s.get("viewport") or "this run"),
+                v=html.escape(_run_label(s)),
                 i=html.escape(str(s.get("step_index", ""))),
                 r=html.escape(_SKIP_REASON_TEXT.get(s.get("reason", ""), s.get("reason", ""))),
             )
@@ -551,7 +572,7 @@ def _render_blocked_requests(report: Report) -> str:
         return ""
     rows = "".join(
         "<tr><td>{i}</td><td>{v}</td><td>{vendor}</td><td>{m}</td><td>{u}</td></tr>".format(
-            i=html.escape(str(b.get("step_index", ""))),
+            i=html.escape(_step_label(b)),
             v=html.escape(b.get("viewport") or ""),
             vendor=html.escape(b.get("vendor") or ""),
             m=html.escape(b.get("method") or ""),
@@ -574,7 +595,7 @@ def _render_sandbox_requests(report: Report) -> str:
         return ""
     rows = "".join(
         "<tr><td>{i}</td><td>{v}</td><td>{vendor}</td><td>{p}</td><td>{m}</td><td>{u}</td></tr>".format(
-            i=html.escape(str(r.get("step_index", ""))),
+            i=html.escape(_step_label(r)),
             v=html.escape(r.get("viewport") or ""),
             vendor=html.escape(r.get("vendor") or ""),
             p=html.escape(r.get("pattern") or ""),

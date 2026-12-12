@@ -105,6 +105,20 @@ SPAM_OUTCOMES = (
 DEFAULT_VARIANT = "default"
 MAX_VARIANTS = 100
 
+VARIANT_RAN = "ran"
+VARIANT_STOPPED = "stopped"
+VARIANT_SKIPPED = "skipped"
+VARIANT_STATUSES = (VARIANT_RAN, VARIANT_STOPPED, VARIANT_SKIPPED)
+
+
+def drop_untagged(item: dict) -> dict:
+    """Remove the keys only a test with variants sets, so other results keep their shape."""
+    if item.get("variant") is None:
+        item.pop("variant", None)
+    if not item.get("control"):
+        item.pop("control", None)
+    return item
+
 
 @dataclass(frozen=True)
 class Viewport:
@@ -245,6 +259,7 @@ class SpamCheck:
     wait_seconds: int
     outcome: str
     viewport: Optional[str] = None
+    variant: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +274,46 @@ class SkippedRun:
     step_index: int
     reason: str
     viewport: Optional[str] = None
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class VariantConsoleMessage(ConsoleMessage):
+    """A console message met while running `variant`."""
+
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class VariantFailedRequest(FailedRequest):
+    """A failed request met while running `variant`."""
+
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class VariantRun:
+    """How one variant's run went; the control's `id` is `default`, with no `fill`.
+
+    `status` is `ran`; `stopped` when a step could not run in some context (a
+    rejected value never reaches the next page, say), with that step and why;
+    or `skipped` when a spent rate limit kept every context from starting.
+    Long values in `fill` are clipped. The counts cover every viewport.
+    """
+
+    id: str
+    fill: dict[str, FillOverride]
+    status: str = VARIANT_RAN
+    step_index: Optional[int] = None
+    reason: Optional[str] = None
+    console_errors: int = 0
+    page_errors: int = 0
+    failed_requests: int = 0
+
+    def to_dict(self) -> dict:
+        out = asdict(self)
+        out["fill"] = {sel: o.to_dict() for sel, o in self.fill.items()}
+        return out
 
 
 @dataclass
@@ -275,6 +330,7 @@ class BlockedRequest:
     method: str
     url: str
     viewport: Optional[str] = None
+    variant: Optional[str] = None
 
 
 @dataclass
@@ -291,6 +347,7 @@ class SandboxRequest:
     method: str
     url: str
     viewport: Optional[str] = None
+    variant: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -330,6 +387,10 @@ class OutcomeResult:
     `accepted-invalid`, `rejected-valid`, `undetermined`, or `error`.
     `reason` says why a verdict is `undetermined`. `browser_value` is set when
     the browser held a different value than the step filled.
+
+    `control` marks a submit of the control in a test with variants, judged
+    as if it expected `accepted`: both indexes and `selector` are then the
+    submit step's, and `value` is empty.
     """
 
     step_index: int
@@ -346,13 +407,15 @@ class OutcomeResult:
     browser_value: Optional[str] = None
     screenshot_path: Optional[str] = None
     viewport: Optional[str] = None
+    variant: Optional[str] = None
+    control: bool = False
 
     @property
     def is_finding(self) -> bool:
         return self.verdict in FINDING_VERDICTS
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return drop_untagged(asdict(self))
 
 
 @dataclass(frozen=True)
@@ -364,6 +427,7 @@ class CaptureArtifact:
     screenshot_path: str
     masks: tuple[MaskRegion, ...] = ()
     viewport: Optional[str] = None
+    variant: Optional[str] = None
 
     def to_dict(self) -> dict:
         out: dict = {
@@ -374,6 +438,8 @@ class CaptureArtifact:
         }
         if self.viewport is not None:
             out["viewport"] = self.viewport
+        if self.variant is not None:
+            out["variant"] = self.variant
         return out
 
 
@@ -390,6 +456,10 @@ class RunResult:
     aborted; they are not counted as failed requests. `sandbox_requests` are
     the vendor requests the project's `vendor_sandboxes` let through.
     `skipped_runs` are the contexts not run because a rate limit was spent.
+
+    For a test with variants, `variants` holds one row per variant, the
+    control first, and every item a variant produced names it in `variant`.
+    `page_errors` are plain strings, so only the rows say whose they are.
     """
 
     test_name: str
@@ -405,6 +475,7 @@ class RunResult:
     assertions: list[AssertionResult] = field(default_factory=list)
     outcomes: list[OutcomeResult] = field(default_factory=list)
     novalidate: bool = False
+    variants: list[VariantRun] = field(default_factory=list)
 
     @property
     def failed_assertions(self) -> list[AssertionResult]:
@@ -419,4 +490,13 @@ class RunResult:
         return bool(self.console_errors or self.page_errors or self.failed_requests)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        del out["variants"]
+        for items in out.values():
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        drop_untagged(item)
+        if self.variants:
+            out["variants"] = [v.to_dict() for v in self.variants]
+        return out

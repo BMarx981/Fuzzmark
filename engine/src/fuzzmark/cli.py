@@ -25,8 +25,10 @@ from .driver import (
     Guard,
     GuardRefused,
     OutcomeConfig,
+    Test,
     load_test,
     run_flow,
+    select_variants,
 )
 from .extractor import extract_ctas, extract_fields, extract_site
 from .mobile import (
@@ -63,6 +65,7 @@ from .suggestions import load_custom_tables, merge_tables, suggest, suggest_site
 DEFAULT_VIEWPORT = (1280, 800)
 
 GUARD_REFUSED_EXIT = 2
+USAGE_EXIT = 2
 
 
 def _cmd_extract(args: argparse.Namespace) -> None:
@@ -166,9 +169,21 @@ def _cmd_capture(args: argparse.Namespace) -> None:
     sys.stdout.write("\n")
 
 
+def _load_test_arg(args: argparse.Namespace) -> Test:
+    """The test at `args.test`, narrowed to the variants `--variant` names."""
+    test = load_test(args.test)
+    if not args.variant:
+        return test
+    try:
+        return select_variants(test, args.variant)
+    except ValueError as exc:
+        sys.stderr.write(f"{exc}\n")
+        sys.exit(USAGE_EXIT)
+
+
 def _cmd_run(args: argparse.Namespace) -> None:
     project = _load_project_arg(args)
-    test = load_test(args.test)
+    test = _load_test_arg(args)
     session = _resolve_session_arg(args, project)
     try:
         result = run_flow(
@@ -188,7 +203,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
 
 def _cmd_check(args: argparse.Namespace) -> None:
     project = _load_project_arg(args)
-    test = load_test(args.test)
+    test = _load_test_arg(args)
     session = _resolve_session_arg(args, project)
     masks = _parse_named_masks(args.mask or [])
     baselines = _resolve_baselines_arg(args.baselines, project)
@@ -243,6 +258,17 @@ def _exit_refused(exc: GuardRefused) -> NoReturn:
     """Print the guard's refusal and exit with `GUARD_REFUSED_EXIT`."""
     sys.stderr.write(f"{exc}\n")
     sys.exit(GUARD_REFUSED_EXIT)
+
+
+def _add_variant_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--variant",
+        action="append",
+        default=None,
+        metavar="ID",
+        help="Run only this variant of the test; repeatable. The flow as written "
+        "(the control, 'default') always runs first",
+    )
 
 
 def _add_guard_args(parser: argparse.ArgumentParser) -> None:
@@ -889,6 +915,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Replay a Playwright storage_state JSON for an authenticated run (Test JSON 'session' wins when set)",
     )
     _add_project_arg(run_p)
+    _add_variant_arg(run_p)
     _add_guard_args(run_p)
     run_p.set_defaults(func=_cmd_run)
 
@@ -945,6 +972,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Replay a Playwright storage_state JSON for an authenticated run (Test JSON 'session' wins when set)",
     )
     _add_project_arg(check_p)
+    _add_variant_arg(check_p)
     _add_guard_args(check_p)
     check_p.set_defaults(func=_cmd_check)
 
