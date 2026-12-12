@@ -18,7 +18,8 @@ them in and the rules that go with them.
    - New test: `scan_site` (if the project has no scan) → `list_pages` →
      `extract_fields` / `extract_ctas` on the page → `suggest_values` →
      `save_test`. Fix and resave if the engine rejects it. A long value
-     comes as a `value_ref`; put that on the fill step in place of `value`.
+     comes as a `value_ref`; put that on the fill step or variant override in
+     place of `value`.
 3. `run_test`. If it comes back still running, call `wait_job` with its
    `job_id` until it finishes.
 4. Read the report. For every capture in `needs_review`, call `view_capture`
@@ -29,7 +30,8 @@ them in and the rules that go with them.
 start appear there and the user can watch them live. Say so when it applies.
 When the user refers to what they see or selected in the app ("approve the
 ones I picked", "what am I looking at"), call `get_review_state`: it shows the
-report open in the app, the captures selected there, and recent approvals.
+report open in the app, the captures and variants selected there, and recent
+approvals.
 
 ## Visual verdicts
 
@@ -46,8 +48,9 @@ report open in the app, the captures selected there, and recent approvals.
 
 - **Fuzz one field at a time.** Give one field the fuzz value and every other
   field a known-good value, so a rejection is never blamed on the wrong
-  field. Save one test per value, or one submit per value in a flow.
-- **`expect` on a fill** comes from the suggestion's `expect`. Copy it
+  field. For more than one value on a form, save one test with variants (see
+  below), not one test per value.
+- **`expect`** on a fill or an override comes from the suggestion's `expect`. Copy it
   exactly; when a suggestion has none, leave it off. Never decide yourself
   whether a site should accept a value.
 - **Outcome verdicts** (in `findings` and `undetermined`):
@@ -66,6 +69,36 @@ report open in the app, the captures selected there, and recent approvals.
 - **Expect steps** (`"kind": "expect"`) check a URL, text, element, field
   state, response status, or console errors. A failure is `assertion-failed`
   in `failed_assertions`; the run goes on.
+
+## Variants
+
+One test can try many values: its `flow` runs first as written, then once per
+entry in `variants`, each in a fresh browser context. Every run submits the
+form, so say how many submissions there will be before starting a long one.
+
+- **The flow is the control.** Fill every field with a known-good value and put
+  no `expect` in the flow. If the engine refuses a known-good value or the
+  form rejects it, ask the user for one that works.
+- **Each variant changes one field.** Name it `<field>-<what>`, like
+  `email-no-at`, and put the suggestion's value and `expect` on its override.
+- **Reading the report.** `variant_counts` counts every row, the control
+  (`default`) included. `entries` lists only captures that don't pass, and
+  long lists are capped with a `_total`. The grid in `report_html` has every
+  row; point the user there for the full picture.
+- **`control-rejected`** means the form refused the flow's own values, so
+  nothing can be said about the variant's value. The known-good values need
+  fixing, not the site. A `rejected-valid` finding on `default` is the same
+  thing: its `evidence` names the field, so check that value before calling it
+  a bug. Fix the values and run again; `run_test` with `variants: ["default"]`
+  checks the control alone.
+- **Skipped variants** were not run because the site's spam limit or flood
+  control was spent. Report how many and the reason (`skipped_by_reason`);
+  they are not passes. **Stopped variants** could not finish the flow, often
+  because a refused value never reaches the next page; report the step.
+- **Captures belong to a variant.** Pass `variant` to `view_capture`; without
+  it you see the control's. `approve_baseline` approves only the control's
+  captures unless you pass `variants`. Name a variant there only after the
+  user has seen that variant's captures and said yes.
 
 ## Other run results
 
@@ -104,7 +137,8 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   account: say so before submitting forms.
 - **Approving baselines.** Never call `approve_baseline` until the user has
   seen the captures (show them with `view_capture`) and said yes. Name the
-  captures you are approving, and pass `captures` when approving only some.
+  captures you are approving, and pass `captures` when approving only some
+  and `variants` for any variant's.
 - **Watching.** If the user wants to watch, pass `headed=true` to `run_test`
   or `scan_site`.
 - **Selectors.** Use only selectors returned by `extract_fields` and
@@ -112,8 +146,9 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
 
 ## Final answer
 
-1. Outcome first: passed, N need review, N findings, or errored.
-2. Findings, each with the field, value, expected and actual outcome, and
+1. Outcome first: passed, N need review, N findings, or errored. With
+   variants, also how many ran, stopped, and were skipped.
+2. Findings, each with the variant if any, field, value, expected and actual outcome, and
    the signal that decided it; then failed expect steps; then undetermined
    outcomes with their reasons.
 3. Each capture that needs review, with what changed (from what you saw in

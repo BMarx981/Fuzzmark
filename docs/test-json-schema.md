@@ -289,7 +289,8 @@ naming the variant and the selector; fix the variant or the flow.
 
 The control runs first, at every viewport, then each variant in order, each in
 a fresh browser context. `fuzzmark run` and `fuzzmark check` take
-`--variant <id>` (repeatable) to run only some; the control always runs.
+`--variant <id>` (repeatable) to run only some; the control always runs, and
+`--variant default` runs it alone, to check the known-good values.
 
 - **The control is judged too.** Each submit the control makes is judged as
   if it expected `accepted`, and any field's error counts. Its result has

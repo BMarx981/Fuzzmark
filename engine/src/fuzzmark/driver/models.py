@@ -215,7 +215,9 @@ class Test:
     interaction, and each filled field loses its `maxlength` before the fill.
 
     `variants` run the flow again with other fill values. The flow as written
-    is the default variant, the known-good control.
+    is the default variant, the known-good control. `control_only` is set on
+    a test narrowed to that control: it is still judged as one. It belongs to
+    a run, not to the saved test, so `to_dict` leaves it out.
     """
 
     __test__ = False
@@ -226,6 +228,12 @@ class Test:
     session: Optional[str] = None
     novalidate: bool = False
     variants: tuple[Variant, ...] = ()
+    control_only: bool = False
+
+    @property
+    def has_control(self) -> bool:
+        """Whether the flow as written is a control, judged and given a row."""
+        return bool(self.variants) or self.control_only
 
     def to_dict(self) -> dict:
         out: dict = {"name": self.name, "flow": [s.to_dict() for s in self.flow]}

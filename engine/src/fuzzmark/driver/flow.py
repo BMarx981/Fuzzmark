@@ -146,7 +146,8 @@ def resolve_variant(test: Test, variant_id: str) -> list[FlowStep]:
 def select_variants(test: Test, ids: Iterable[str]) -> Test:
     """`test` with only the variants named in `ids`, in the test's own order.
 
-    The control always runs, so naming `default` alone keeps no variants.
+    The control always runs, so naming `default` alone keeps no variants and
+    marks the test `control_only`.
     Raises `ValueError` for an id the test does not have.
     """
     wanted = set(ids)
@@ -156,7 +157,8 @@ def select_variants(test: Test, ids: Iterable[str]) -> Test:
         raise ValueError(
             f"test {test.name!r} has no variant {', '.join(map(repr, unknown))}; it has: {known}"
         )
-    return replace(test, variants=tuple(v for v in test.variants if v.id in wanted))
+    kept = tuple(v for v in test.variants if v.id in wanted)
+    return replace(test, variants=kept, control_only=bool(test.variants) and not kept)
 
 
 def _apply_variant(steps: list[FlowStep], variant: Variant) -> list[FlowStep]:

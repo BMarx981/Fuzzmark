@@ -25,6 +25,7 @@ from ..driver import (
     RunResult,
     load_test,
     parse_test,
+    select_variants,
     run_flow as _real_run_flow,
 )
 from ..extractor import (
@@ -547,6 +548,9 @@ def _jobs_run_start(payload: dict) -> dict:
     message when the test would submit or send security payloads to a
     production host. The route takes no allow flags: overriding the guard
     is a CLI decision.
+
+    `variants: [id, ...]` runs only those of the test's variants; the control
+    always runs. An unknown id answers 400.
     """
     path = _require_str(payload, "path")
     test_rel = _require_str(payload, "test")
@@ -559,6 +563,12 @@ def _jobs_run_start(payload: dict) -> dict:
         test = load_test(test_path)
     except (ValueError, OSError) as exc:
         raise RouteError(400, f"invalid test: {exc}") from exc
+    variants = _opt_names(payload, "variants")
+    if variants is not None:
+        try:
+            test = select_variants(test, variants)
+        except ValueError as exc:
+            raise RouteError(400, str(exc)) from exc
 
     guard = Guard.for_project(project, project_file=str(Path(path).resolve()))
     try:
@@ -959,6 +969,7 @@ def _projects_tests_list(payload: dict) -> dict:
 
     Each entry's `path` is the project-relative value `/api/jobs/run` takes as
     `test`. A test that fails to load is still listed, with `error` set.
+    `variants` is how many a test has, and is absent when it has none.
     """
     path = _require_str(payload, "path")
     project = _load_project(path)
@@ -983,6 +994,8 @@ def _projects_tests_list(payload: dict) -> dict:
                 entry["name"] = test.name
                 entry["steps"] = len(test.flow)
                 entry["captures"] = [s.name for s in test.flow if s.kind == CAPTURE]
+                if test.variants:
+                    entry["variants"] = len(test.variants)
         tests.append(entry)
     return {"path": str(Path(path).resolve()), "tests": tests}
 

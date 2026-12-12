@@ -23,7 +23,7 @@ from ..driver.models import DEFAULT_VARIANT
 from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
 from .images import ImageError, prepare_image
-from .summaries import report_summary, run_progress, scan_progress, scan_summary
+from .summaries import LIST_LIMIT, report_summary, run_progress, scan_progress, scan_summary
 from .values import LONG_VALUE, is_long, preview, ref_for
 
 
@@ -95,6 +95,9 @@ _PROJECT_ARG = {
 }
 
 
+_VARIANTS_HELP = "Variant ids; `default` is the flow as written (the control)."
+
+
 def _schema(properties: dict, required: tuple[str, ...] = ()) -> dict:
     schema: dict = {"type": "object", "properties": properties, "additionalProperties": False}
     if required:
@@ -108,7 +111,7 @@ class Toolset:
         self.project: Optional[str] = None
         self._tools = {t.name: t for t in self._build()}
         self._job_logs: dict[str, _JobLog] = {}
-        self._reports: dict[tuple[str, str], dict] = {}
+        self._entries: dict[tuple[str, str], list[dict]] = {}
         self._values: dict[str, str] = {}
 
     def definitions(self) -> list[dict]:
@@ -241,10 +244,19 @@ class Toolset:
                 "requests that would send data to a known form vendor (HubSpot, Marketo, "
                 "and similar) are blocked and listed in blocked_requests, unless the "
                 "project names that portal as a sandbox in vendor_sandboxes; those are "
-                "sent and listed in sandbox_requests.",
+                "sent and listed in sandbox_requests. A test with variants runs its flow "
+                "as written first (the control), then once per variant, and submits the "
+                "form each time; the report counts its rows in variant_counts, caps each "
+                "list, and lists only captures that don't pass. Pass variants to run only "
+                "some, along with the control; the saved run then covers only those.",
                 _schema(
                     {
                         "test": _TEST_ARG,
+                        "variants": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": f"Run only these. {_VARIANTS_HELP}",
+                        },
                         "project": _PROJECT_ARG,
                         "headed": {
                             "type": "boolean",
@@ -312,11 +324,18 @@ class Toolset:
                 "the capture itself, its approved baseline, or the diff image that "
                 "highlights what changed. Large pages are scaled down; pass crop (in "
                 "original pixels) to zoom in. Alternatively pass `path` to any image "
-                "inside the project or its baselines folder.",
+                "inside the project or its baselines folder. In a test with variants, "
+                "pass variant to see that variant's capture; without it you see the "
+                "control's. Passing captures can be viewed too, though the report leaves "
+                "them out.",
                 _schema(
                     {
                         "test": _TEST_ARG,
                         "capture": {"type": "string", "description": "Capture name."},
+                        "variant": {
+                            "type": "string",
+                            "description": "Variant id; left out or `default`, the control.",
+                        },
                         "kind": {"type": "string", "enum": list(IMAGE_KINDS), "default": "capture"},
                         "viewport": {
                             "type": "string",
@@ -345,7 +364,12 @@ class Toolset:
                 "given) and add it to the project's test list. The engine validates "
                 "it; a validation error comes back word for word, so fix the test and "
                 "call again. Shape: {\"name\": str, \"flow\": [step, ...], "
-                "\"viewports\"?: [{\"name\", \"width\", \"height\"}], \"novalidate\"?: true}. "
+                "\"viewports\"?: [{\"name\", \"width\", \"height\"}], \"novalidate\"?: true, "
+                "\"variants\"?: [{\"id\": str, \"fill\": {selector: {\"value\" or \"value_ref\", "
+                "\"expect\"?}}}]}. To try several values on a form, save one test with "
+                "variants: the flow holds known-good values and no expect, and each variant "
+                "(at most 100) runs the flow again with its own values for fields the flow "
+                "fills once. "
                 "novalidate turns off the browser's own form validation so the server's is "
                 "tested, when the user wants that. The flow must start with a visit "
                 "step and contain a capture, an expect step, or a fill with expect; capture "
@@ -423,7 +447,8 @@ class Toolset:
                 "baseline for those captures. Only call this after the user has seen "
                 "the captures (view_capture) and agreed to approve them. Pass captures "
                 "to approve only some; omit it to approve every capture of the run. "
-                "In a test with variants only the control's captures are approved. "
+                "In a test with variants only the control's captures are approved unless "
+                "variants names others; each has its own baselines. "
                 "If the project has no baselines folder yet, one is set first "
                 "(baselines_dir, default 'baselines'). Returns what was written and "
                 "the re-rendered report.",
@@ -434,6 +459,12 @@ class Toolset:
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "Capture names to approve.",
+                        },
+                        "variants": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": f"Whose captures to approve. {_VARIANTS_HELP} "
+                            "Defaults to the control alone.",
                         },
                         "baselines_dir": {
                             "type": "string",
@@ -453,7 +484,8 @@ class Toolset:
                 "Get review state",
                 "Show what the user is reviewing in the Fuzzmark desktop app: the "
                 "test whose report is open, the captures they have selected for "
-                "approval, and the verdict filter. Also lists recent baseline "
+                "approval, the variants they have selected in its grid "
+                "(selected_variants), and the verdict filter. Also lists recent baseline "
                 "approvals, newest first, each tagged with who approved it (app or "
                 "agent). Use it when the user refers to what they see or selected "
                 "in the app, and to check what was approved there.",
@@ -599,28 +631,40 @@ class Toolset:
         return _prune(out)
 
     def _expand_values(self, test: dict) -> dict:
-        """Put the full value back in place of each step's `value_ref`."""
-        flow = test.get("flow")
-        if not isinstance(flow, list):
-            return test
-        steps = []
-        for i, step in enumerate(flow):
-            if isinstance(step, dict) and "value_ref" in step:
-                if "value" in step:
-                    raise ToolError(f"step {i} has both value and value_ref; give one")
-                ref = step["value_ref"]
-                value = self._values.get(ref) if isinstance(ref, str) else None
-                if value is None:
-                    raise ToolError(
-                        f"step {i}: unknown value_ref {ref!r}; call suggest_values for "
-                        "the page again and use a value_ref it returns"
-                    )
-                step = {
-                    ("value" if k == "value_ref" else k): (value if k == "value_ref" else v)
-                    for k, v in step.items()
-                }
-            steps.append(step)
-        return {**test, "flow": steps}
+        """Put the full value back in place of each step's and override's `value_ref`."""
+        out = dict(test)
+        if isinstance(test.get("flow"), list):
+            out["flow"] = [self._expand_value(s, f"step {i}") for i, s in enumerate(test["flow"])]
+        if isinstance(test.get("variants"), list):
+            out["variants"] = [self._expand_variant(v) for v in test["variants"]]
+        return out
+
+    def _expand_variant(self, variant: Any) -> Any:
+        if not isinstance(variant, dict) or not isinstance(variant.get("fill"), dict):
+            return variant
+        fill = {
+            selector: self._expand_value(override, f"variant {variant.get('id')!r} {selector!r}")
+            for selector, override in variant["fill"].items()
+        }
+        return {**variant, "fill": fill}
+
+    def _expand_value(self, item: Any, where: str) -> Any:
+        """A fill step or an override with its `value_ref` swapped for the value."""
+        if not isinstance(item, dict) or "value_ref" not in item:
+            return item
+        if "value" in item:
+            raise ToolError(f"{where} has both value and value_ref; give one")
+        ref = item["value_ref"]
+        value = self._values.get(ref) if isinstance(ref, str) else None
+        if value is None:
+            raise ToolError(
+                f"{where}: unknown value_ref {ref!r}; call suggest_values for "
+                "the page again and use a value_ref it returns"
+            )
+        return {
+            ("value" if k == "value_ref" else k): (value if k == "value_ref" else v)
+            for k, v in item.items()
+        }
 
     def _get_review_state(self, args: dict) -> dict:
         query = None if args.get("all_projects") else {"project": self._project(args)}
@@ -635,6 +679,9 @@ class Toolset:
             approvals = []
             for a in entry.get("approvals") or []:
                 at = a.pop("at", None)
+                ids = a.get("variants") or []
+                if len(ids) > LIST_LIMIT:
+                    a = {**a, "variants": ids[:LIST_LIMIT], "variants_total": len(ids)}
                 approvals.append(_prune({**a, "s_ago": _age(at, now)}))
             projects.append({"project": entry.get("project"), "view": view, "approvals": approvals})
         out: dict = {"app_connected": self.locator.status().get("source") == "shared"}
@@ -666,11 +713,16 @@ class Toolset:
     def _run_test(self, args: dict) -> dict:
         project = self._project(args)
         test = self._resolve_test(project, _require_str(args, "test"))
+        body: dict = {
+            "path": project,
+            "test": test["path"],
+            "headed": bool(args.get("headed", False)),
+        }
+        variants = _opt_names(args, "variants")
+        if variants is not None:
+            body["variants"] = variants
         try:
-            job_id = self.locator.client().start_job(
-                "run",
-                {"path": project, "test": test["path"], "headed": bool(args.get("headed", False))},
-            )
+            job_id = self.locator.client().start_job("run", body)
         except EngineError as exc:
             if exc.status == GUARD_REFUSED_STATUS:
                 raise ToolError(f"{exc.message} {_GUARD_NOTE}") from None
@@ -693,7 +745,7 @@ class Toolset:
         entry = next((t for t in tests if Path(t["abs_path"]).resolve() == target), None)
         if entry is None:
             raise ToolError(f"saved {target} but it is not in the project's test list")
-        self._reports.pop((project, str(entry.get("name"))), None)
+        self._entries.pop((project, str(entry.get("name"))), None)
         return {"saved": _test_summary(entry), "next": "run it with run_test"}
 
     def _scan_site(self, args: dict) -> dict:
@@ -727,37 +779,53 @@ class Toolset:
             folder = folder.strip() if isinstance(folder, str) and folder.strip() else DEFAULT_BASELINES_DIR
             client.post("/api/projects/baselines/path", {"path": project, "baselines": folder})
             out["baselines_dir_set"] = folder
+        variants = _opt_names(args, "variants")
         body: dict = {
             "path": project,
             "test": test["path"],
             "origin": "agent",
-            "variants": [DEFAULT_VARIANT],
+            "variants": variants or [DEFAULT_VARIANT],
         }
-        captures = args.get("captures")
+        captures = _opt_names(args, "captures")
         if captures is not None:
-            if not isinstance(captures, list) or not captures:
-                raise ToolError("`captures` must be a non-empty list of capture names")
             body["captures"] = captures
         result = client.post("/api/projects/baselines/approve", body)
         out["baselines_dir"] = result.get("baselines_dir")
-        out["approved"] = [
-            {"capture": w.get("capture_name"), "action": w.get("action")}
+        approved = [
+            _prune(
+                {
+                    "capture": w.get("capture_name"),
+                    "variant": w.get("variant"),
+                    "action": w.get("action"),
+                }
+            )
             for w in result.get("written") or []
         ]
+        out["approved"] = approved
+        if variants is not None and len(approved) > LIST_LIMIT:
+            out["approved"] = approved[:LIST_LIMIT]
+            out["approved_total"] = len(approved)
         skipped = result.get("skipped") or []
         left_out = {s.get("variant") for s in skipped} - {None, DEFAULT_VARIANT}
-        if left_out:
+        if variants is None and left_out:
             out["note"] = (
-                f"captures from {len(left_out)} variant(s) were left out; the user can "
-                "approve those in the app"
+                f"only the control's captures were approved; {len(left_out)} variant(s) were "
+                "left out. Pass variants to approve theirs, once the user has seen them"
             )
         unknown = [s.get("capture_name") for s in skipped if s.get("reason") == "unknown"]
         if unknown:
             out["unknown_captures"] = unknown
         problems = [
-            {"capture": s.get("capture_name"), "reason": s.get("reason")}
+            _prune(
+                {
+                    "capture": s.get("capture_name") or None,
+                    "variant": s.get("variant"),
+                    "reason": s.get("reason"),
+                }
+            )
             for s in skipped
-            if s.get("reason") not in ("unknown", "not-selected") and not s.get("variant")
+            if s.get("reason") not in ("unknown", "not-selected")
+            and not (variants is None and s.get("variant"))
         ]
         if problems:
             out["skipped"] = problems
@@ -783,12 +851,13 @@ class Toolset:
     def _view_capture(self, args: dict) -> Content:
         project = self._project(args)
         roots = self._image_roots(project)
+        variant = None
         if isinstance(args.get("path"), str) and args["path"].strip():
             path = Path(args["path"].strip()).expanduser()
             if not path.is_absolute():
                 path = roots[0] / path
         else:
-            path = self._report_image(project, args)
+            path, variant = self._report_image(project, args)
         path = path.resolve()
         if not any(path.is_relative_to(root) for root in roots):
             raise ToolError(f"{path} is outside the project and its baselines folder")
@@ -798,6 +867,8 @@ class Toolset:
             data, mime, meta = prepare_image(path, args.get("crop"))
         except ImageError as exc:
             raise ToolError(str(exc)) from None
+        if variant is not None:
+            meta = {"variant": variant, **meta}
         return Content(
             [
                 {"type": "text", "text": json.dumps(meta, indent=2)},
@@ -871,26 +942,37 @@ class Toolset:
 
     def _store_report(self, project: str, body: dict) -> dict:
         summary = report_summary(body)
-        self._reports[(project, str(summary.get("test")))] = summary
+        report = body.get("report") or {}
+        self._entries[(project, str(summary.get("test")))] = [
+            {**e, "variant": e.get("variant") or (DEFAULT_VARIANT if report.get("variants") else None)}
+            for e in report.get("entries") or []
+        ]
         return summary
 
-    def _report_image(self, project: str, args: dict) -> Path:
+    def _report_image(self, project: str, args: dict) -> tuple[Path, Optional[str]]:
+        """The image asked for, and the variant it is from when the test has any."""
         test = self._resolve_test(project, _require_str(args, "test"))
         capture = _require_str(args, "capture")
         kind = args.get("kind") or "capture"
         if kind not in IMAGE_KINDS:
             raise ToolError(f"`kind` must be one of {list(IMAGE_KINDS)}")
-        report = self._reports.get((project, test["name"]))
-        if report is None:
-            report = self._render_report({"project": project, "test": test["path"]})
+        entries = self._entries.get((project, test["name"]))
+        if entries is None:
+            summary = self._render_report({"project": project, "test": test["path"]})
+            entries = self._entries[(project, str(summary.get("test")))]
+        variant = args.get("variant") or DEFAULT_VARIANT
+        ran = list(dict.fromkeys(e["variant"] or DEFAULT_VARIANT for e in entries))
+        if args.get("variant") and variant not in ran:
+            raise ToolError(f"no captures from variant {variant!r} in the latest report; it has: {ran}")
+        mine = [e for e in entries if (e["variant"] or DEFAULT_VARIANT) == variant]
         viewport = args.get("viewport")
         matches = [
             e
-            for e in report.get("entries") or []
-            if e.get("capture") == capture and (viewport is None or e.get("viewport") == viewport)
+            for e in mine
+            if e.get("name") == capture and (viewport is None or e.get("viewport") == viewport)
         ]
         if not matches:
-            names = sorted({e.get("capture") for e in report.get("entries") or []})
+            names = sorted({e.get("name") for e in mine})
             raise ToolError(f"no capture {capture!r} in the latest report; captures: {names}")
         if len(matches) > 1:
             viewports = [m.get("viewport") for m in matches]
@@ -900,7 +982,7 @@ class Toolset:
             raise ToolError(
                 f"capture {capture!r} has no {kind} image (verdict {matches[0].get('verdict')})"
             )
-        return Path(path)
+        return Path(path), matches[0]["variant"]
 
     def _image_roots(self, project: str) -> list[Path]:
         loaded = self.locator.client().post("/api/projects/load", {"path": project})
@@ -971,6 +1053,15 @@ def _wait_seconds(args: dict) -> float:
     return min(max(value, 0.0), float(MAX_WAIT_S))
 
 
+def _opt_names(args: dict, key: str) -> Optional[list[str]]:
+    value = args.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value:
+        raise ToolError(f"`{key}` must be a non-empty list of names")
+    return value
+
+
 def _age(timestamp: Any, now: float) -> Optional[int]:
     return round(now - timestamp) if isinstance(timestamp, (int, float)) else None
 
@@ -989,6 +1080,7 @@ def _test_summary(entry: dict) -> dict:
             "path": entry.get("path"),
             "steps": entry.get("steps"),
             "captures": entry.get("captures"),
+            "variants": entry.get("variants"),
             "error": entry.get("error"),
         }
     )

@@ -768,7 +768,7 @@ def run_flow(
         * (len(test.flow) + len(test.variants) * variant_steps),
         "viewports": [vp.name for vp in viewports] if tag_with_viewport else [],
     }
-    if test.variants:
+    if test.has_control:
         started["variants"] = [DEFAULT_VARIANT, *(v.id for v in test.variants)]
     _emit(on_event, started)
 
@@ -792,7 +792,7 @@ def run_flow(
         errors_mark = (len(console_errors), len(page_errors), len(failed_requests))
         stopped: Optional[_VariantStopped] = None
         row_id = vid or DEFAULT_VARIANT
-        if test.variants:
+        if test.has_control:
             _emit(on_event, {"event": "variant_started", "variant": row_id})
 
         for vp in viewports:
@@ -839,7 +839,7 @@ def run_flow(
                     blocked_requests=blocked_requests,
                     sandbox_requests=sandbox_requests,
                     limits=limits,
-                    control=variant is None and bool(test.variants),
+                    control=variant is None and test.has_control,
                     variant=vid,
                     control_refused=control_refused.get(viewport_tag, frozenset()),
                 )
@@ -859,7 +859,7 @@ def run_flow(
                     and o.outcome in (REJECTED, OUTCOME_ERROR)
                 )
 
-        if not test.variants:
+        if not test.has_control:
             return
         skips = skipped_runs[marks[-1]:]
         status, at, reason = VARIANT_RAN, None, None

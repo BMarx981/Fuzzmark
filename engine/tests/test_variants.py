@@ -239,7 +239,15 @@ class TestSelect:
 
     def test_default_alone_keeps_only_the_control(self) -> None:
         test = parse_test(_raw(_variant("a")))
-        assert select_variants(test, [DEFAULT_VARIANT]).variants == ()
+        control = select_variants(test, [DEFAULT_VARIANT])
+        assert control.variants == ()
+        assert control.has_control and "control_only" not in control.to_dict()
+        assert not select_variants(test, ["a"]).control_only
+
+    def test_a_test_without_variants_has_no_control(self) -> None:
+        raw = _raw(_variant("a"))
+        del raw["variants"]
+        assert not select_variants(parse_test(raw), [DEFAULT_VARIANT]).has_control
 
     def test_unknown_id_is_refused_and_lists_the_known_ones(self) -> None:
         test = parse_test(_raw(_variant("a"), _variant("b")))

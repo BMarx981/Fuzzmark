@@ -12,11 +12,17 @@ PASS = "pass"
 NO_BASELINE = "no-baseline"
 ASSERTION_FAILED = "assertion-failed"
 UNDETERMINED = "undetermined"
+CONTROL = "default"
+CONTROL_REJECTED = "control-rejected"
 FINDING_VERDICTS = ("accepted-invalid", "rejected-valid", "error")
 
 
 def run_progress(events: Iterable[dict]) -> dict:
-    """Summarize a run job's events: steps done, captures taken, errors seen so far."""
+    """Summarize a run job's events: steps done, captures taken, errors seen so far.
+
+    A test with variants also says how many are done, the control included,
+    and lists only its latest captures.
+    """
     total = None
     viewports: list[str] = []
     done = 0
@@ -28,18 +34,27 @@ def run_progress(events: Iterable[dict]) -> dict:
     skipped: list[dict] = []
     assertions_failed = 0
     findings = 0
+    variants: list[str] = []
+    variants_done = 0
+    variant = None
     for e in events:
         kind = e.get("event")
         if kind == "started":
             total = e.get("total_steps")
             viewports = e.get("viewports") or []
+            variants = e.get("variants") or []
+        elif kind == "variant_started":
+            variant = e.get("variant")
+        elif kind in ("variant_finished", "variant_skipped"):
+            variants_done += 1
+            variant = None
         elif kind == "step_started":
             current = _step_label(e)
         elif kind == "step_finished":
             done += 1
             current = None
         elif kind == "capture":
-            captures.append(_tagged(e.get("name"), e.get("viewport")))
+            captures.append(_tagged(e.get("name"), e.get("viewport"), e.get("variant")))
         elif kind == "console_error":
             counts["console_errors"] += 1
         elif kind == "page_error":
@@ -51,9 +66,10 @@ def run_progress(events: Iterable[dict]) -> dict:
         elif kind == "outcome" and e.get("verdict") in FINDING_VERDICTS:
             findings += 1
         elif kind == "spam_check" and e.get("outcome") not in ("retrying", "waiting_ahead"):
-            spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
+            item = {k: e.get(k) for k in ("selector", "wait_seconds", "outcome")}
+            spam.append({**item, "variant": e["variant"]} if e.get("variant") else item)
         elif kind == "run_skipped":
-            skipped.append(_prune({k: e.get(k) for k in ("viewport", "reason")}))
+            skipped.append(_prune({k: e.get(k) for k in ("variant", "viewport", "reason")}))
         elif kind == "blocked_request":
             counts["blocked_requests"] += 1
         elif kind == "sandbox_request":
@@ -63,7 +79,14 @@ def run_progress(events: Iterable[dict]) -> dict:
         out["viewports"] = viewports
     if current:
         out["current_step"] = current
-    out["captures"] = captures
+    if variants:
+        out["variants_done"] = variants_done
+        out["variants_total"] = len(variants)
+        if variant:
+            out["current_variant"] = variant
+    out["captures"] = captures[-LIST_LIMIT:] if variants else captures
+    if variants and len(captures) > LIST_LIMIT:
+        out["captures_total"] = len(captures)
     out.update({k: v for k, v in counts.items() if v})
     if assertions_failed:
         out["assertions_failed"] = assertions_failed
@@ -74,35 +97,28 @@ def run_progress(events: Iterable[dict]) -> dict:
         if len(spam) > LIST_LIMIT:
             out["spam_checks_total"] = len(spam)
     if skipped:
-        out["skipped_runs"] = skipped[:LIST_LIMIT]
-        if len(skipped) > LIST_LIMIT:
-            out["skipped_runs_total"] = len(skipped)
+        _capped(out, "skipped_runs", skipped)
     return out
 
 
 def report_summary(body: dict) -> dict:
-    """Summarize a `/api/projects/tests/report` response for the model."""
+    """Summarize a `/api/projects/tests/report` response for the model.
+
+    A test with variants can have hundreds of captures, so its `entries` hold
+    only those that don't pass, and every list is capped with a total.
+    """
     report = body.get("report") or {}
+    rows = report.get("variants") or []
     entries = []
     needs_review = []
     for e in report.get("entries") or []:
-        verdict = e.get("verdict")
-        name = _tagged(e.get("name"), e.get("viewport"))
-        if verdict not in (PASS, NO_BASELINE):
-            needs_review.append(name)
-        entries.append(
-            _prune(
-                {
-                    "capture": e.get("name"),
-                    "viewport": e.get("viewport"),
-                    "verdict": verdict,
-                    "score": _round(e.get("score")),
-                    "threshold": e.get("threshold"),
-                    "capture_path": e.get("capture_path"),
-                    "baseline_path": e.get("baseline_path"),
-                    "diff_path": e.get("diff_path"),
-                }
-            )
+        if e.get("verdict") not in (PASS, NO_BASELINE):
+            needs_review.append(_tagged(e.get("name"), e.get("viewport"), e.get("variant")))
+        entries.append(_entry_item(e, named=bool(rows)))
+    if rows:
+        entries = sorted(
+            (e for e in entries if e.get("verdict") != PASS),
+            key=lambda e: e.get("verdict") == NO_BASELINE,
         )
     counts = report.get("verdict_counts") or {}
     out: dict[str, Any] = {
@@ -111,6 +127,9 @@ def report_summary(body: dict) -> dict:
         "verdict_counts": counts,
         "needs_review": needs_review,
     }
+    if rows:
+        out.update(_variant_summary(report, rows))
+        _capped(out, "needs_review", needs_review)
     if report.get("novalidate"):
         out["novalidate"] = True
     if counts.get(NO_BASELINE):
@@ -118,7 +137,10 @@ def report_summary(body: dict) -> dict:
             "no-baseline captures have nothing to compare against yet; once the user "
             "has looked at them they can be approved as baselines"
         )
-    out["entries"] = entries
+    if rows:
+        _capped(out, "entries", entries)
+    else:
+        out["entries"] = entries
     assertions = report.get("assertions") or []
     if assertions:
         out["assertion_counts"] = report.get("assertion_counts") or {}
@@ -135,18 +157,20 @@ def report_summary(body: dict) -> dict:
             if a.get("verdict") == ASSERTION_FAILED
         ]
         if failed:
-            out["failed_assertions"] = failed[:LIST_LIMIT]
-            if len(failed) > LIST_LIMIT:
-                out["failed_assertions_total"] = len(failed)
+            _capped(out, "failed_assertions", failed)
     outcomes = report.get("outcomes") or []
     if outcomes:
         out["outcome_counts"] = report.get("outcome_counts") or {}
         for key, verdicts in (("findings", FINDING_VERDICTS), ("undetermined", (UNDETERMINED,))):
-            items = [_outcome_item(o) for o in outcomes if o.get("verdict") in verdicts]
+            items = [_outcome_item(o, named=bool(rows)) for o in outcomes if o.get("verdict") in verdicts]
             if items:
-                out[key] = items[:LIST_LIMIT]
-                if len(items) > LIST_LIMIT:
-                    out[f"{key}_total"] = len(items)
+                _capped(out, key, items)
+        if any(o.get("reason") == CONTROL_REJECTED for o in outcomes):
+            out["control_note"] = (
+                "the form refused the flow's own values, the known-good control, so a "
+                "refused variant with reason control-rejected says nothing about its "
+                "value; fix the values in the flow and run again"
+            )
         if any(o.get("reason") == "no-signal" for o in outcomes):
             out["outcome_note"] = (
                 "undetermined outcomes with reason no-signal need a success selector or "
@@ -156,9 +180,7 @@ def report_summary(body: dict) -> dict:
                 "sandbox_requests", "skipped_runs"):
         items = report.get(key) or []
         if items:
-            out[key] = items[:LIST_LIMIT]
-            if len(items) > LIST_LIMIT:
-                out[f"{key}_total"] = len(items)
+            _capped(out, key, items)
     if report.get("skipped_runs"):
         out["skipped_note"] = (
             "some runs were not started because the site's spam protection or flood "
@@ -183,9 +205,52 @@ def report_summary(body: dict) -> dict:
     return _prune(out, keep=("needs_review", "verdict_counts"))
 
 
-def _outcome_item(o: dict) -> dict:
+def _variant_summary(report: dict, rows: list[dict]) -> dict:
+    """What the grid says in counts: verdicts, why some have none, and who stopped."""
+    out: dict[str, Any] = {"variant_counts": report.get("variant_counts") or {}}
+    undetermined = [r.get("reason") for r in rows if r.get("verdict") == UNDETERMINED]
+    skipped = [r.get("status_reason") for r in rows if r.get("status") == "skipped"]
+    for key, reasons in (("undetermined_by_reason", undetermined), ("skipped_by_reason", skipped)):
+        if reasons:
+            out[key] = {str(r): reasons.count(r) for r in dict.fromkeys(reasons)}
+    stopped = [
+        _prune({"variant": r.get("id"), "step": r.get("status_step"), "reason": r.get("status_reason")})
+        for r in rows
+        if r.get("status") == "stopped"
+    ]
+    if stopped:
+        _capped(out, "stopped_variants", stopped)
+    return out
+
+
+def _capped(out: dict, key: str, items: list) -> None:
+    """Put the first `LIST_LIMIT` items under `key`, with a total when some are cut."""
+    out[key] = items[:LIST_LIMIT]
+    if len(items) > LIST_LIMIT:
+        out[f"{key}_total"] = len(items)
+
+
+def _entry_item(e: dict, *, named: bool) -> dict:
+    """One capture; `named` says which variant took it, the control included."""
     return _prune(
         {
+            "capture": e.get("name"),
+            "variant": (e.get("variant") or CONTROL) if named else None,
+            "viewport": e.get("viewport"),
+            "verdict": e.get("verdict"),
+            "score": _round(e.get("score")),
+            "threshold": e.get("threshold"),
+            "capture_path": e.get("capture_path"),
+            "baseline_path": e.get("baseline_path"),
+            "diff_path": e.get("diff_path"),
+        }
+    )
+
+
+def _outcome_item(o: dict, *, named: bool) -> dict:
+    return _prune(
+        {
+            "variant": (o.get("variant") or CONTROL) if named else None,
             "step": o.get("step_index"),
             "viewport": o.get("viewport"),
             "selector": o.get("selector"),
@@ -218,10 +283,14 @@ def _environment(env: Any) -> Any:
 
 def _step_label(e: dict) -> str:
     label = f"#{e.get('index')} {e.get('kind')}"
+    if e.get("variant"):
+        label = f"{label}[{e['variant']}]"
     return f"{label} @{e['viewport']}" if e.get("viewport") else label
 
 
-def _tagged(name: Any, viewport: Any) -> str:
+def _tagged(name: Any, viewport: Any, variant: Any = None) -> str:
+    if variant:
+        name = f"{name}[{variant}]"
     return f"{name}@{viewport}" if viewport else str(name)
 
 

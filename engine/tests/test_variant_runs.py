@@ -31,6 +31,7 @@ from fuzzmark.driver import (
     VariantRun,
     parse_test,
     run_flow,
+    select_variants,
 )
 from fuzzmark.driver import runner as runner_mod
 from fuzzmark.driver.outcomes import REASON_NO_SIGNAL, REASON_UNREADABLE, judge_control
@@ -285,3 +286,13 @@ class TestSurfaces:
             cli.main([command, str(path), "--out", str(tmp_path / "o"), "--variant", "nope"])
         assert exc.value.code == 2
         assert "has no variant 'nope'; it has: plus, bad" in capsys.readouterr().err
+
+
+def test_the_control_alone_is_still_judged_and_gets_its_row(tmp_path, monkeypatch) -> None:
+    calls: list = []
+    events: list[dict] = []
+    monkeypatch.setattr(runner_mod, "_run_one_viewport", _fake(calls))
+    result = run_flow(select_variants(parse_test(_raw()), ["default"]), tmp_path, on_event=events.append)
+    assert [(variant, control) for variant, _, _, control, _ in calls] == [(None, True)]
+    assert [v.id for v in result.variants] == ["default"]
+    assert events[0]["variants"] == ["default"]
