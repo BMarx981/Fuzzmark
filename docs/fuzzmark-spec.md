@@ -78,7 +78,7 @@ This split keeps the heavy automation and CV in the runtime best suited to them 
 | Scope | same-origin only | No wandering to external domains. |
 | `robots.txt` | respected | One-click override for local dev. |
 | URL de-duplication | on | Normalize URLs (strip fragments and tracking params, collapse query-string variants); key on normalized path so one template is not captured many times. |
-| Exclude list | starter set shipped | Logout/session-destroying links (path or `action=logout` query), admin destructive actions (delete/edit/clone, plus WordPress-style `action=trash/delete/deactivate` queries), GET links carrying a CSRF token (`_wpnonce`, `token`), faceted-filter query params, pagination beyond a small N (`?page=N` or `/page/N/`). |
+| Exclude list | starter set shipped | Logout/session-destroying links (path or `action=logout` query), admin destructive actions (delete/edit/clone, plus WordPress-style `action=trash/delete/deactivate` queries), GET links carrying a CSRF token (`_wpnonce`, `token`), links that run cron (Drupal `/cron/<key>`, `wp-cron.php`), WordPress plugin and theme directory browsing, code editors, and theme previews (endless pages, and previews that write to the database), faceted-filter query params, pagination beyond a small N (`?page=N` or `/page/N/`). |
 | Rate limit | modest for live, relaxed for local | Avoids hammering production. |
 
 The principle: a first scan is fast, safe, and non-destructive by default; the user raises limits deliberately.

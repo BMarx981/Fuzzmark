@@ -115,6 +115,26 @@ class TestExcludeCms:
     def test_token_links(self, url):
         assert is_excluded(url) == "token-links"
 
+    @pytest.mark.parametrize(
+        "url, rule",
+        [
+            ("http://x/cron/iS1znvVjNT8D28MBOyb_6hh1bPgXuLDxJaEsoD-J1oZUW5rIf", "cron"),
+            ("http://x/cron.php?cron_key=abc", "cron"),
+            ("http://x/wp-cron.php?doing_wp_cron=1", "cron"),
+            ("http://x/wp-admin/plugin-install.php?tab=popular", "cms-admin-traps"),
+            ("http://x/wp-admin/theme-install.php?browse=new", "cms-admin-traps"),
+            ("http://x/wp-admin/theme-editor.php?file=style.css&theme=ipsum", "cms-admin-traps"),
+            ("http://x/wp-admin/plugin-editor.php", "cms-admin-traps"),
+            (
+                "http://x/wp-admin/site-editor.php?return=%2Fwp-admin%2Fthemes.php"
+                "&wp_theme_preview=twentytwentyfour",
+                "cms-admin-traps",
+            ),
+        ],
+    )
+    def test_admin_side_effects_and_traps(self, url, rule):
+        assert is_excluded(url) == rule
+
     def test_path_pagination_within_limit_allowed(self):
         assert is_excluded("http://x/blog/page/2/") is None
         assert is_excluded("http://x/category/news/page/3") is None
@@ -136,6 +156,10 @@ class TestExcludeCms:
             "http://x/?s=removal",
             "http://x/wp-admin/edit.php?post_type=page",
             "http://x/list?page=abc",
+            "http://x/wp-admin/plugins.php",
+            "http://x/wp-admin/site-editor.php?p=%2Fstyles",
+            "http://x/admin/config/system/cron",
+            "http://x/admin/config/system/cron/jobs",
         ],
     )
     def test_ordinary_cms_pages_allowed(self, url):

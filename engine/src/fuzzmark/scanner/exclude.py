@@ -102,6 +102,20 @@ DEFAULT_EXCLUDE_RULES: tuple[ExcludeRule, ...] = (
         query_keys=frozenset({"_wpnonce", "token"}),
     ),
     ExcludeRule(
+        name="cron",
+        description="Links that run scheduled jobs (Drupal /cron/<key>, cron.php, wp-cron.php)",
+        path_pattern=re.compile(r"(?i)(/cron/[A-Za-z0-9_-]{20,}/?$|/(wp-)?cron\.php$)"),
+    ),
+    ExcludeRule(
+        name="cms-admin-traps",
+        description="WordPress plugin and theme directory browsing, code editors, and theme "
+        "previews: endless pages, and previews that write to the database",
+        path_pattern=re.compile(
+            r"(?i)/wp-admin/(plugin-install|theme-install|plugin-editor|theme-editor)\.php$"
+        ),
+        query_keys=frozenset({"wp_theme_preview"}),
+    ),
+    ExcludeRule(
         name="faceted-filters",
         description="Faceted-search and sort permutations",
         query_keys=frozenset(
