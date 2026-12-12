@@ -53,6 +53,15 @@ const _blocked = {
   'url': 'https://forms.hsforms.com/submissions/v3/integration/submit/1/abc',
 };
 
+const _sandbox = {
+  'step_index': 3,
+  'vendor': 'HubSpot',
+  'rule': 'hubspot',
+  'pattern': '*.hsforms.com/submissions/*/12345678/*',
+  'method': 'POST',
+  'url': 'https://api.hsforms.com/submissions/v3/integration/submit/12345678/abc',
+};
+
 const _vendorBlocked = {
   'step_index': 3,
   'selector': '#email',
@@ -112,6 +121,15 @@ List<Map<String, dynamic>> _events() => [
         'viewport': null,
       },
       {
+        'event': 'sandbox_request',
+        'index': 3,
+        'vendor': 'HubSpot',
+        'pattern': '*.hsforms.com/submissions/*/12345678/*',
+        'method': 'POST',
+        'url': 'https://api.hsforms.com/submissions/v3/integration/submit/12345678/abc',
+        'viewport': null,
+      },
+      {
         'event': 'assertion',
         'index': 4,
         'check': 'text_visible',
@@ -130,6 +148,7 @@ List<Map<String, dynamic>> _events() => [
             'outcomes': [_finding],
             'assertions': [_failedCheck],
             'blocked_requests': [_blocked],
+            'sandbox_requests': [_sandbox],
             'spam_checks': [_spam],
             'novalidate': true,
           },
@@ -186,6 +205,7 @@ void main() {
         'outcomes': [_finding, _undetermined],
         'assertions': [_failedCheck],
         'blocked_requests': [_blocked],
+        'sandbox_requests': [_sandbox],
         'spam_checks': [_spam],
         'novalidate': true,
         'environment': {'environment': 'local', 'host': 'site.ddev.site', 'source': 'default'},
@@ -199,6 +219,8 @@ void main() {
     expect(report.blockedRequests.single.vendor, 'HubSpot');
     expect(report.blockedRequests.single.stepIndex, 3);
     expect(report.blockedRequests.single.rule, 'hubspot');
+    expect(report.sandboxRequests.single.pattern, '*.hsforms.com/submissions/*/12345678/*');
+    expect(report.sandboxRequests.single.stepIndex, 3);
     expect(report.spamChecks.single.waitSeconds, 7);
     expect(report.spamChecks.single.outcome, 'passed_on_retry');
   });
@@ -238,6 +260,8 @@ void main() {
     expect(state.blockedRequests.single.method, 'POST');
     expect(state.blockedRequests.single.stepIndex, 3);
     expect(state.result?.blockedRequests.single.vendor, 'HubSpot');
+    expect(state.sandboxRequests.single.pattern, '*.hsforms.com/submissions/*/12345678/*');
+    expect(state.result?.sandboxRequests.single.url, endsWith('/12345678/abc'));
     expect(state.failedRequests, isEmpty);
     expect(state.spamChecks.single.outcome, 'passed_on_retry');
     expect(state.result?.spamChecks.single.selector, '#edit-submit');
@@ -336,7 +360,23 @@ void main() {
     expect(find.text('HubSpot'), findsOneWidget);
     expect(find.textContaining('POST https://forms.hsforms.com/'), findsOneWidget);
     expect(find.textContaining('--allow-vendor-submit'), findsOneWidget);
+    expect(find.textContaining('Vendor sandboxes on the project screen'), findsOneWidget);
     expect(blockedLabel(1), '1 blocked');
     expect(blockedLabel(2), '2 blocked');
+  });
+
+  testWidgets('sandbox sends get their own panel naming the pattern', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildLightTheme(),
+      home: Scaffold(
+        body: SandboxRequestsPanel(requests: [RunSandboxRequest.fromJson(_sandbox)]),
+      ),
+    ));
+    expect(find.text('Sent to vendor sandboxes'), findsOneWidget);
+    expect(find.text('HubSpot'), findsOneWidget);
+    expect(find.text('matched *.hsforms.com/submissions/*/12345678/*'), findsOneWidget);
+    expect(find.textContaining('POST https://api.hsforms.com/'), findsOneWidget);
+    expect(sandboxLabel(1), '1 sent to sandbox');
+    expect(sandboxLabel(2), '2 sent to sandbox');
   });
 }

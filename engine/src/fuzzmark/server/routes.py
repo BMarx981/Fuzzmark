@@ -140,11 +140,11 @@ def _projects_init(payload: dict) -> dict:
 
 
 def _projects_settings(payload: dict) -> dict:
-    """Set or clear `environment`, `success_selector`, and `success_text`.
+    """Set or clear `environment`, the success selector and text, and `vendor_sandboxes`.
 
     Only keys present in the payload change; null removes one. The MCP
-    tools never call this route: whether a host counts as production is the
-    user's decision.
+    tools never call this route: whether a host counts as production, and
+    which vendor portals are sandboxes, is the user's decision.
     """
     path = _require_str(payload, "path")
     changes = {k: payload[k] for k in SETTINGS if k in payload}

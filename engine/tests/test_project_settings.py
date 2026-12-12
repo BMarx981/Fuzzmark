@@ -73,3 +73,33 @@ def test_bad_settings_are_refused_and_the_file_is_untouched(
 
 def test_the_mcp_tools_never_call_it() -> None:
     assert _ROUTE not in Path(agent_tools.__file__).read_text(encoding="utf-8")
+
+
+def test_vendor_sandboxes_set_trimmed_and_cleared_with_an_empty_list(tmp_path: Path) -> None:
+    path = _project(tmp_path)
+    pattern = "*.hsforms.com/submissions/*/12345678/*"
+    body = dispatch("POST", _ROUTE, {"path": path, "vendor_sandboxes": [f" {pattern} "]})
+    assert body["vendor_sandboxes"] == [pattern]
+    assert _saved(path)["vendor_sandboxes"] == [pattern]
+    body = dispatch("POST", _ROUTE, {"path": path, "vendor_sandboxes": []})
+    assert "vendor_sandboxes" not in body and "vendor_sandboxes" not in _saved(path)
+
+
+@pytest.mark.parametrize(
+    "sandboxes, message",
+    [
+        ("api.hsforms.com/x/1/*", "must be a list of URL patterns"),
+        (["api.hsforms.com"], r"vendor_sandboxes\[0\]: .* would let every HubSpot account through"),
+        (["https://api.hsforms.com/x/1/*"], "leave out the scheme"),
+        (["example.com/form/1"], "not a known form vendor's host"),
+        (["formspree.io/f/abc", "formspree.io/f/abc"], "must not repeat a pattern"),
+    ],
+)
+def test_bad_vendor_sandboxes_are_refused_and_the_file_is_untouched(
+    tmp_path: Path, sandboxes: object, message: str
+) -> None:
+    path = _project(tmp_path)
+    original = Path(path).read_text(encoding="utf-8")
+    with pytest.raises(RouteError, match=message):
+        dispatch("POST", _ROUTE, {"path": path, "vendor_sandboxes": sandboxes})
+    assert Path(path).read_text(encoding="utf-8") == original

@@ -311,6 +311,7 @@ class _LiveResultView extends StatelessWidget {
     final outcomes = result?.outcomes ?? state.outcomes;
     final assertions = result?.assertions ?? state.assertions;
     final blocked = result?.blockedRequests ?? state.blockedRequests;
+    final sandbox = result?.sandboxRequests ?? state.sandboxRequests;
     final spam = result?.spamChecks ?? state.spamChecks;
     final findings = outcomes.where((o) => o.isFinding).length;
     final failedChecks = assertions.where((a) => !a.passed).length;
@@ -348,6 +349,11 @@ class _LiveResultView extends StatelessWidget {
               _pill(context, blockedLabel(blocked.length),
                   bg: c.surface1, fg: c.textSecondary),
             ],
+            if (sandbox.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              _pill(context, sandboxLabel(sandbox.length),
+                  bg: c.surface1, fg: c.textSecondary),
+            ],
             if (spam.isNotEmpty) ...[
               const SizedBox(width: 8),
               _pill(context, spamLabel(spam.length),
@@ -377,6 +383,7 @@ class _LiveResultView extends StatelessWidget {
                 ),
               if (spam.isNotEmpty) SpamChecksPanel(checks: spam),
               if (blocked.isNotEmpty) BlockedRequestsPanel(requests: blocked),
+              if (sandbox.isNotEmpty) SandboxRequestsPanel(requests: sandbox),
               for (final cap in captures) _CaptureTile(capture: cap),
               if (_hasErrors) ...[
                 const SizedBox(height: 8),

@@ -103,6 +103,7 @@ def render_report(
         failed_requests=list(run_result.get("failed_requests", [])),
         spam_checks=list(run_result.get("spam_checks", [])),
         blocked_requests=list(run_result.get("blocked_requests", [])),
+        sandbox_requests=list(run_result.get("sandbox_requests", [])),
         environment=run_result.get("environment"),
         assertions=list(run_result.get("assertions", [])),
         outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
@@ -257,6 +258,7 @@ def _render_html(report: Report) -> str:
         + _render_errors(report)
         + _render_spam_checks(report)
         + _render_blocked_requests(report)
+        + _render_sandbox_requests(report)
     )
 
     return _PAGE.format(
@@ -484,6 +486,9 @@ def _render_environment(report: Report) -> str:
         if env.get(key)
     ]
     allowed_text = f" &middot; allowed: {html.escape(', '.join(allowed))}" if allowed else ""
+    sandboxes = env.get("vendor_sandboxes") or []
+    if sandboxes:
+        allowed_text += f" &middot; vendor sandboxes: {html.escape(', '.join(sandboxes))}"
     return (
         f'<p class="environment">environment <b>{html.escape(str(env["environment"]))}</b>'
         f' &middot; {html.escape(str(env.get("host") or ""))}'
@@ -532,6 +537,30 @@ def _render_blocked_requests(report: Report) -> str:
         "from every copy of a site, so these requests were not sent.</p>"
         "<table><thead><tr><th>step</th><th>viewport</th><th>vendor</th>"
         "<th>method</th><th>URL</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></section>"
+    )
+
+
+def _render_sandbox_requests(report: Report) -> str:
+    if not report.sandbox_requests:
+        return ""
+    rows = "".join(
+        "<tr><td>{i}</td><td>{v}</td><td>{vendor}</td><td>{p}</td><td>{m}</td><td>{u}</td></tr>".format(
+            i=html.escape(str(r.get("step_index", ""))),
+            v=html.escape(r.get("viewport") or ""),
+            vendor=html.escape(r.get("vendor") or ""),
+            p=html.escape(r.get("pattern") or ""),
+            m=html.escape(r.get("method") or ""),
+            u=html.escape(r.get("url") or ""),
+        )
+        for r in report.sandbox_requests
+    )
+    return (
+        '<section class="errors sandbox-requests"><h2>Sent to vendor sandboxes</h2>'
+        "<p>The project names these vendor portals as sandboxes in vendor_sandboxes, "
+        "so these requests were sent.</p>"
+        "<table><thead><tr><th>step</th><th>viewport</th><th>vendor</th>"
+        "<th>sandbox</th><th>method</th><th>URL</th></tr></thead>"
         f"<tbody>{rows}</tbody></table></section>"
     )
 

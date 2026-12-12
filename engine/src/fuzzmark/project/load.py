@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .environment import ENVIRONMENTS
 from .models import Project, ProjectViewport
+from .vendors import SandboxError, parse_sandbox
 
 
 class ProjectError(ValueError):
@@ -68,6 +69,7 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
     tests = _parse_tests(raw.get("tests"))
     viewports = _parse_viewports(raw.get("viewports"))
     environment = parse_environment(raw.get("environment"))
+    vendor_sandboxes = parse_vendor_sandboxes(raw.get("vendor_sandboxes"))
 
     return Project(
         name=name.strip(),
@@ -76,8 +78,26 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
         viewports=viewports,
         tests=tests,
         environment=environment,
+        vendor_sandboxes=vendor_sandboxes,
         **optional,
     )
+
+
+def parse_vendor_sandboxes(raw: object) -> tuple[str, ...]:
+    """Validate an optional `vendor_sandboxes` list against the vendor table."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ProjectError("'vendor_sandboxes' must be a list of URL patterns when present")
+    out: list[str] = []
+    for i, item in enumerate(raw):
+        try:
+            out.append(parse_sandbox(item).text)
+        except SandboxError as exc:
+            raise ProjectError(f"vendor_sandboxes[{i}]: {exc}") from exc
+    if len(set(out)) != len(out):
+        raise ProjectError("'vendor_sandboxes' must not repeat a pattern")
+    return tuple(out)
 
 
 def parse_environment(raw: object) -> str | None:

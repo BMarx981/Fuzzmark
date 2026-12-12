@@ -238,7 +238,9 @@ class Toolset:
                 "the engine refuses tests that submit forms or fill security payloads; "
                 "the refusal says how the user can change that. On every environment, "
                 "requests that would send data to a known form vendor (HubSpot, Marketo, "
-                "and similar) are blocked and listed in blocked_requests.",
+                "and similar) are blocked and listed in blocked_requests, unless the "
+                "project names that portal as a sandbox in vendor_sandboxes; those are "
+                "sent and listed in sandbox_requests.",
                 _schema(
                     {
                         "test": _TEST_ARG,

@@ -93,7 +93,10 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   similar), since those land in the vendor's production portal. They show
   up in `blocked_requests`, and an expectation they affected is
   `undetermined` with reason `vendor-blocked`. Tell the user which vendor was
-  blocked; never run the CLI with `--allow-vendor-submit` yourself.
+  blocked; never run the CLI with `--allow-vendor-submit` yourself. A portal
+  the user names in the project's `vendor_sandboxes` is let through and
+  listed in `sandbox_requests`; only the user edits that list, in the app's
+  project screen or the project file, so never add an entry yourself.
 - **Logins.** When a scan's `login_note` says pages need a login or the saved
   login has expired, tell the user to log in on the app's scan screen, then
   scan again. Never ask for a password, fill in a login form to get past it,

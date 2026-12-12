@@ -272,6 +272,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                       SpamChecksPanel(checks: report.spamChecks),
                     if (report.blockedRequests.isNotEmpty)
                       BlockedRequestsPanel(requests: report.blockedRequests),
+                    if (report.sandboxRequests.isNotEmpty)
+                      SandboxRequestsPanel(requests: report.sandboxRequests),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(FuzzSpace.md),
@@ -341,6 +343,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         if (report.blockedRequests.isNotEmpty)
           outcomeBadge(context, 'blocked',
               text: blockedLabel(report.blockedRequests.length)),
+        if (report.sandboxRequests.isNotEmpty)
+          outcomeBadge(context, 'sandbox',
+              text: sandboxLabel(report.sandboxRequests.length)),
         if (report.spamChecks.isNotEmpty)
           outcomeBadge(context, 'spam',
               text: spamLabel(report.spamChecks.length)),

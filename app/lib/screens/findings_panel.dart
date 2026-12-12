@@ -143,8 +143,78 @@ class BlockedRequestsPanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-              'Blocked so fuzz values never reach the vendor. To let them '
-              'through, run the test from the CLI with --allow-vendor-submit.',
+              'Blocked so fuzz values never reach the vendor. If one is a '
+              'sandbox portal, add it under Vendor sandboxes on the project '
+              'screen; to let every vendor through, run the test from the '
+              'CLI with --allow-vendor-submit.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Requests to vendor portals the project names as sandboxes, which the
+/// guard let through. Shared by the run and report screens.
+class SandboxRequestsPanel extends StatelessWidget {
+  const SandboxRequestsPanel({super.key, required this.requests});
+
+  final List<RunSandboxRequest> requests;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Sent to vendor sandboxes',
+            style: FuzzText.heading.copyWith(color: c.textPrimary),
+          ),
+          const SizedBox(height: FuzzSpace.sm),
+          for (final r in requests)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'step ${r.stepIndex}'
+                    '${r.viewport != null ? " · ${r.viewport}" : ""}',
+                    style: FuzzText.caption.copyWith(color: c.textMuted),
+                  ),
+                  outcomeBadge(context, 'sandbox', text: r.vendor),
+                  Text(
+                    '${r.method} ${r.url}',
+                    style: FuzzText.mono.copyWith(
+                      color: c.textPrimary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
+                    'matched ${r.pattern}',
+                    style: FuzzText.caption.copyWith(color: c.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Sent because the project names these portals as sandboxes. '
+              'Outcomes after them are judged as usual.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
           ),
@@ -243,6 +313,10 @@ String spamLabel(int count) =>
 /// The header pill text for [count] blocked vendor requests.
 String blockedLabel(int count) =>
     count == 1 ? '1 blocked' : '$count blocked';
+
+/// The header pill text for [count] requests sent to vendor sandboxes.
+String sandboxLabel(int count) =>
+    count == 1 ? '1 sent to sandbox' : '$count sent to sandbox';
 
 const _verdictText = {
   'pass': 'as expected',

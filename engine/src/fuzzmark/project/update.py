@@ -75,7 +75,7 @@ def set_base_url(project_file: str | Path, base_url: str) -> Project:
     return project
 
 
-SETTINGS = ("environment", "success_selector", "success_text")
+SETTINGS = ("environment", "success_selector", "success_text", "vendor_sandboxes")
 
 
 def set_settings(project_file: str | Path, changes: dict) -> Project:
@@ -83,8 +83,10 @@ def set_settings(project_file: str | Path, changes: dict) -> Project:
 
     `changes` maps keys of `SETTINGS` to a string, or to None to remove the
     key: no `environment` means the host table decides, and no success
-    selector or text means outcomes rely on the CMS rules alone. Keys left
-    out are kept. Returns the reparsed `Project`.
+    selector or text means outcomes rely on the CMS rules alone.
+    `vendor_sandboxes` takes a list of URL patterns; an empty list removes
+    it, so every vendor submit is blocked again. Keys left out are kept.
+    Returns the reparsed `Project`.
     """
     unknown = sorted(set(changes) - set(SETTINGS))
     if unknown:
@@ -92,6 +94,8 @@ def set_settings(project_file: str | Path, changes: dict) -> Project:
     path = Path(project_file)
     raw = _read_raw(path)
     for key, value in changes.items():
+        if isinstance(value, list):
+            value = [v.strip() if isinstance(v, str) else v for v in value] or None
         if value is None:
             raw.pop(key, None)
         else:

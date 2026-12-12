@@ -44,6 +44,13 @@ class FuzzmarkProject {
 
   String? get successText => raw['success_text'] as String?;
 
+  /// Vendor sandbox portals whose requests are sent instead of blocked.
+  List<String> get vendorSandboxes {
+    final v = raw['vendor_sandboxes'];
+    if (v is! List) return const [];
+    return v.whereType<String>().toList(growable: false);
+  }
+
   /// Whether scans and tests replay a saved login.
   bool get hasLogin => raw['session'] is String;
 
@@ -532,6 +539,40 @@ class RunBlockedRequest {
       );
 }
 
+/// A request to a known form vendor that went through because the project
+/// names that portal as a sandbox; [pattern] is the `vendor_sandboxes`
+/// entry that matched.
+class RunSandboxRequest {
+  const RunSandboxRequest({
+    required this.stepIndex,
+    required this.vendor,
+    required this.pattern,
+    required this.method,
+    required this.url,
+    this.rule,
+    this.viewport,
+  });
+
+  final int stepIndex;
+  final String vendor;
+  final String pattern;
+  final String method;
+  final String url;
+  final String? rule;
+  final String? viewport;
+
+  factory RunSandboxRequest.fromJson(Map<String, dynamic> json) =>
+      RunSandboxRequest(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        vendor: json['vendor'] as String? ?? '',
+        pattern: json['pattern'] as String? ?? '',
+        method: json['method'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        rule: json['rule'] as String?,
+        viewport: json['viewport'] as String?,
+      );
+}
+
 /// A spam-protection rejection the runner met after a click (a Drupal
 /// Honeypot time limit), and what it did: `retrying` while it waits the
 /// stated delay, then `passed_on_retry`, `rejected_again`, or `over_cap`.
@@ -575,6 +616,12 @@ List<RunBlockedRequest> _blockedRequests(Object? raw) =>
         .map((r) => RunBlockedRequest.fromJson(r.cast<String, dynamic>()))
         .toList(growable: false);
 
+List<RunSandboxRequest> _sandboxRequests(Object? raw) =>
+    (raw as List? ?? const [])
+        .whereType<Map>()
+        .map((r) => RunSandboxRequest.fromJson(r.cast<String, dynamic>()))
+        .toList(growable: false);
+
 class RunResult {
   RunResult({
     required this.testName,
@@ -588,6 +635,7 @@ class RunResult {
     this.outcomes = const [],
     this.assertions = const [],
     this.blockedRequests = const [],
+    this.sandboxRequests = const [],
     this.spamChecks = const [],
     this.novalidate = false,
   });
@@ -598,6 +646,7 @@ class RunResult {
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
   final List<RunBlockedRequest> blockedRequests;
+  final List<RunSandboxRequest> sandboxRequests;
   final List<RunSpamCheck> spamChecks;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
@@ -630,6 +679,7 @@ class RunResult {
       outcomes: _outcomes(result['outcomes']),
       assertions: _assertions(result['assertions']),
       blockedRequests: _blockedRequests(result['blocked_requests']),
+      sandboxRequests: _sandboxRequests(result['sandbox_requests']),
       spamChecks: _spamChecks(result['spam_checks']),
       novalidate: result['novalidate'] == true,
       runDir: json['run_dir'] as String,
@@ -691,6 +741,7 @@ class RunReport {
     this.novalidate = false,
     this.environment,
     this.blockedRequests = const [],
+    this.sandboxRequests = const [],
     this.spamChecks = const [],
   });
 
@@ -701,6 +752,7 @@ class RunReport {
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
   final List<RunBlockedRequest> blockedRequests;
+  final List<RunSandboxRequest> sandboxRequests;
   final List<RunSpamCheck> spamChecks;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
@@ -742,6 +794,7 @@ class RunReport {
       outcomes: _outcomes(report['outcomes']),
       assertions: _assertions(report['assertions']),
       blockedRequests: _blockedRequests(report['blocked_requests']),
+      sandboxRequests: _sandboxRequests(report['sandbox_requests']),
       spamChecks: _spamChecks(report['spam_checks']),
       novalidate: report['novalidate'] == true,
       environment: report['environment'] is Map
@@ -959,6 +1012,12 @@ class RunBlockedRequestEvent extends RunEvent {
   const RunBlockedRequestEvent(this.request);
 
   final RunBlockedRequest request;
+}
+
+class RunSandboxRequestEvent extends RunEvent {
+  const RunSandboxRequestEvent(this.request);
+
+  final RunSandboxRequest request;
 }
 
 class RunSpamCheckEvent extends RunEvent {
@@ -1398,11 +1457,12 @@ class FuzzmarkApi {
     return FuzzmarkProject.fromJson(res);
   }
 
-  /// Set or clear `environment`, `success_selector`, and `success_text`.
-  /// Only the keys in [changes] change; a null value removes the key.
+  /// Set or clear `environment`, `success_selector`, `success_text`, and
+  /// `vendor_sandboxes` (a list; an empty one removes it). Only the keys in
+  /// [changes] change; a null value removes the key.
   Future<FuzzmarkProject> updateProjectSettings({
     required String projectPath,
-    required Map<String, String?> changes,
+    required Map<String, Object?> changes,
   }) async {
     final res = await _post('/api/projects/settings', {
       'path': projectPath,
@@ -1529,6 +1589,8 @@ class FuzzmarkApi {
         );
       case 'blocked_request':
         return RunBlockedRequestEvent(RunBlockedRequest.fromJson(e));
+      case 'sandbox_request':
+        return RunSandboxRequestEvent(RunSandboxRequest.fromJson(e));
       case 'spam_check':
         return RunSpamCheckEvent(RunSpamCheck.fromJson(e));
       case 'outcome':

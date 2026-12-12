@@ -51,8 +51,9 @@ folder, the project still works.
 | `tests` | array | no | List of paths to Test JSON files belonging to the project; entries must be unique. |
 | `success_selector` | string | no | CSS selector of an element that appears only after a successful submit. Decides expected outcomes as `accepted`. |
 | `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |
+| `vendor_sandboxes` | string[] | no | Vendor sandbox portals whose requests are sent instead of blocked: URL patterns written `host/path?query` without the scheme. See the environment guard below. |
 
-The app's project screen sets `environment`, `success_selector`, and `success_text` through `POST /api/projects/settings`; the MCP tools have no way to change them.
+The app's project screen sets `environment`, `success_selector`, `success_text`, and `vendor_sandboxes` through `POST /api/projects/settings`; the MCP tools have no way to change them.
 
 All path fields may be relative (resolved against the project file's
 directory) or absolute. Unknown top-level fields are ignored.
@@ -129,6 +130,27 @@ production portal from every copy of a site. The driver aborts any request that
 would send them data, lists it under `blocked_requests` in the run and report, and
 goes on. `--allow-vendor-submit` lets those requests through; the project's own
 host is never treated as a vendor.
+
+`vendor_sandboxes` lets one vendor portal through without the flag, for a sandbox
+account that is safe to send test data to. A leading `*.` in the host matches its
+subdomains, and `*` elsewhere matches any run of characters, `/` included. A
+pattern without `?` matches any query. Matching requests are sent, listed under
+`sandbox_requests` with the pattern that matched, and judged as usual.
+
+```json
+"vendor_sandboxes": [
+  "*.hsforms.com/submissions/*/12345678/*",
+  "123-ABC-456.mktoresp.com"
+]
+```
+
+The loader refuses a pattern whose host is not a known vendor's, since requests
+there are never blocked, and a pattern that would let every account of a vendor
+through: most vendors take all accounts' submissions on shared hosts, so the
+path or query must name the sandbox, such as a HubSpot portal id or a form id.
+Only hosts that belong to one account (Marketo Munchkin hosts like
+`123-ABC-456.mktoweb.com`, Mailchimp account hosts like
+`acme.us12.list-manage.com`) may stand alone.
 
 Most refusals come before the browser starts. A click counts as a submit there
 when a `fill` with `expect` comes before it; any other click is refused only

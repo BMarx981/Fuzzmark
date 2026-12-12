@@ -234,6 +234,41 @@ class TestVendorBlock:
         assert guard.vendor_block(self.POST, "https://api.typeform.com/forms/x") is not None
 
 
+class TestVendorSandboxes:
+    SANDBOX = "*.hsforms.com/submissions/*/12345678/*"
+    SANDBOX_URL = "https://api.hsforms.com/submissions/v3/integration/submit/12345678/abc"
+    LIVE_URL = "https://api.hsforms.com/submissions/v3/integration/submit/99999999/abc"
+
+    def _guard(self, tmp_path: Path, **kw) -> Guard:
+        project = parse_project(
+            {"name": "p", "base_url": "http://site.ddev.site/", "vendor_sandboxes": [self.SANDBOX]},
+            tmp_path,
+        )
+        return Guard.for_project(project, **kw)
+
+    def test_a_sandbox_portal_goes_through_and_names_its_pattern(self, tmp_path: Path) -> None:
+        guard = self._guard(tmp_path)
+        match = guard.vendor_check("POST", self.SANDBOX_URL)
+        assert match is not None and match.rule.vendor == "HubSpot"
+        assert match.sandbox is not None and match.sandbox.text == self.SANDBOX
+        assert guard.vendor_block("POST", self.SANDBOX_URL) is None
+
+    def test_other_portals_of_the_same_vendor_stay_blocked(self, tmp_path: Path) -> None:
+        guard = self._guard(tmp_path)
+        match = guard.vendor_check("POST", self.LIVE_URL)
+        assert match is not None and match.sandbox is None
+        assert guard.vendor_block("POST", self.LIVE_URL) is not None
+
+    def test_reads_and_the_allow_flag_bypass_the_check(self, tmp_path: Path) -> None:
+        assert self._guard(tmp_path).vendor_check("GET", self.LIVE_URL) is None
+        assert self._guard(tmp_path, allow_vendor_submit=True).vendor_check("POST", self.LIVE_URL) is None
+
+    def test_describe_lists_the_sandboxes(self, tmp_path: Path) -> None:
+        env = self._guard(tmp_path).describe(parse_test(_flow("http://site.ddev.site/")))
+        assert env["vendor_sandboxes"] == [self.SANDBOX]
+        assert "vendor_sandboxes" not in Guard().describe(parse_test(_flow("http://site.ddev.site/")))
+
+
 class TestCli:
     def _write(self, tmp_path: Path, raw: dict) -> Path:
         path = tmp_path / "test.json"
@@ -443,3 +478,35 @@ class TestReport:
         assert report.environment is None
         assert 'class="environment"' not in Path(report.index_path).read_text()
         assert "environment" not in report_summary({"report": report.to_dict()})
+
+    def test_sandbox_requests_render_and_summarize(self, tmp_path: Path) -> None:
+        sent = {
+            "step_index": 3,
+            "vendor": "HubSpot",
+            "rule": "hubspot",
+            "pattern": "*.hsforms.com/submissions/*/12345678/*",
+            "method": "POST",
+            "url": "https://api.hsforms.com/submissions/v3/integration/submit/12345678/abc",
+            "viewport": None,
+        }
+        env = {
+            "environment": "local",
+            "host": "site.ddev.site",
+            "source": "rule:ddev",
+            "allow_submit": False,
+            "allow_security": False,
+            "allow_vendor_submit": False,
+            "vendor_sandboxes": [sent["pattern"]],
+        }
+        report = render_report(
+            {"test_name": "t", "captures": [], "sandbox_requests": [sent], "environment": env},
+            tmp_path / "report",
+        )
+        assert report.to_dict()["sandbox_requests"] == [sent]
+        page = Path(report.index_path).read_text()
+        assert "Sent to vendor sandboxes" in page and "Blocked vendor requests" not in page
+        assert "vendor sandboxes: *.hsforms.com/submissions/*/12345678/*" in page
+        summary = report_summary({"report": report.to_dict()})
+        assert summary["sandbox_requests"] == [sent]
+        assert "vendor_sandboxes" in summary["sandbox_note"]
+        assert summary["environment"]["vendor_sandboxes"] == [sent["pattern"]]

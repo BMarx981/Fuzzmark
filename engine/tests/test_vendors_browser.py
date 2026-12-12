@@ -19,7 +19,7 @@ from fuzzmark.driver import (
     run_flow,
 )
 from fuzzmark.driver.outcomes import REASON_VENDOR_BLOCKED
-from fuzzmark.project.vendors import VendorRule
+from fuzzmark.project.vendors import VendorRule, parse_sandbox
 
 from tests.outcome_pages import VENDOR_DOMAIN
 
@@ -66,3 +66,42 @@ def test_a_site_without_vendors_blocks_nothing(tmp_path: Path, fixture_http_url:
     result = _run(tmp_path, f"{fixture_http_url}/outcome/plain")
     assert result.blocked_requests == []
     assert result.outcomes[0].reason != REASON_VENDOR_BLOCKED
+
+
+def _sandbox_guard(fixture_http_url: str) -> Guard:
+    """The local fixture server plays the vendor, so a sandbox send lands on its sink."""
+    host = fixture_http_url.split("//", 1)[1].split(":", 1)[0]
+    rules = (VendorRule("local-vendor", "Local Vendor", (host,)),)
+    return Guard(
+        vendor_rules=rules,
+        vendor_sandboxes=(parse_sandbox(f"{host}/outcome/vendor-sink/111/*", rules),),
+    )
+
+
+def test_a_sandbox_portal_is_sent_and_judged_as_usual(
+    tmp_path: Path, fixture_http_url: str
+) -> None:
+    result = _run(
+        tmp_path, f"{fixture_http_url}/outcome/vendor-sandbox?portal=111", _sandbox_guard(fixture_http_url)
+    )
+    assert result.blocked_requests == [] and result.failed_requests == []
+    [sent] = result.sandbox_requests
+    assert (sent.step_index, sent.vendor, sent.method) == (2, "Local Vendor", "POST")
+    assert sent.pattern.endswith("/outcome/vendor-sink/111/*")
+    assert sent.url == f"{fixture_http_url}/outcome/vendor-sink/111/form"
+    [o] = result.outcomes
+    assert o.reason != REASON_VENDOR_BLOCKED
+    assert result.environment["vendor_sandboxes"] == [sent.pattern]
+
+
+def test_another_portal_of_the_same_vendor_is_still_blocked(
+    tmp_path: Path, fixture_http_url: str
+) -> None:
+    result = _run(
+        tmp_path, f"{fixture_http_url}/outcome/vendor-sandbox?portal=222", _sandbox_guard(fixture_http_url)
+    )
+    assert result.sandbox_requests == []
+    [blocked] = result.blocked_requests
+    assert blocked.url == f"{fixture_http_url}/outcome/vendor-sink/222/form"
+    [o] = result.outcomes
+    assert (o.verdict, o.reason) == (VERDICT_UNDETERMINED, REASON_VENDOR_BLOCKED)

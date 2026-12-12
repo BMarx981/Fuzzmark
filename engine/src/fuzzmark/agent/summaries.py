@@ -22,7 +22,8 @@ def run_progress(events: Iterable[dict]) -> dict:
     done = 0
     current = None
     captures: list[str] = []
-    counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0, "blocked_requests": 0}
+    counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0, "blocked_requests": 0,
+              "sandbox_requests": 0}
     spam: list[dict] = []
     assertions_failed = 0
     findings = 0
@@ -52,6 +53,8 @@ def run_progress(events: Iterable[dict]) -> dict:
             spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
         elif kind == "blocked_request":
             counts["blocked_requests"] += 1
+        elif kind == "sandbox_request":
+            counts["sandbox_requests"] += 1
     out: dict[str, Any] = {"steps_done": done, "total_steps": total}
     if viewports:
         out["viewports"] = viewports
@@ -140,7 +143,8 @@ def report_summary(body: dict) -> dict:
                 "undetermined outcomes with reason no-signal need a success selector or "
                 "success text on the project; the user sets it"
             )
-    for key in ("console_errors", "page_errors", "failed_requests", "spam_checks", "blocked_requests"):
+    for key in ("console_errors", "page_errors", "failed_requests", "spam_checks", "blocked_requests",
+                "sandbox_requests"):
         items = report.get(key) or []
         if items:
             out[key] = items[:LIST_LIMIT]
@@ -150,7 +154,13 @@ def report_summary(body: dict) -> dict:
         out["blocked_note"] = (
             "requests to a known form vendor were not sent, on any environment, since "
             "the vendor's portal is production; letting them through is the user's "
-            "decision, made with --allow-vendor-submit on the CLI"
+            "decision, made with --allow-vendor-submit on the CLI or by naming a "
+            "sandbox portal in the project's vendor_sandboxes"
+        )
+    if report.get("sandbox_requests"):
+        out["sandbox_note"] = (
+            "requests to a vendor portal the project names in vendor_sandboxes were "
+            "sent; the user chose those portals as sandboxes"
         )
     out["report_html"] = body.get("index_path") or report.get("index_path")
     if body.get("baselines_dir"):
@@ -186,6 +196,8 @@ def _environment(env: Any) -> Any:
     ]
     if allowed:
         out["allowed"] = allowed
+    if env.get("vendor_sandboxes"):
+        out["vendor_sandboxes"] = list(env["vendor_sandboxes"])
     return out
 
 

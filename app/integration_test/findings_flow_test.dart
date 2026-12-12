@@ -31,6 +31,7 @@ const _site = String.fromEnvironment(
 );
 const _shots = String.fromEnvironment('FUZZMARK_SHOTS');
 const _successText = 'Your message has been sent.';
+const _sandbox = '*.hsforms.com/submissions/*/12345678/*';
 
 final _root = GlobalKey();
 
@@ -176,6 +177,27 @@ void main() {
     final saved = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
     expect(saved['success_text'], _successText);
     expect(saved.containsKey('environment'), isFalse);
+
+    // Vendor sandboxes: the engine refuses a pattern that frees every
+    // HubSpot account and the dialog shows why, then saves a pinned one.
+    expect(find.text('(none: every vendor submit is blocked)'), findsOneWidget);
+    await _tap(tester, find.text('Edit sandboxes'));
+    await _settle(tester);
+    final patterns = find.widgetWithText(TextField, 'Sandbox patterns');
+    await tester.enterText(patterns, 'api.hsforms.com');
+    await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    await _waitFor(tester, find.textContaining('every HubSpot account'));
+    await _shot(tester, '1b-sandboxes');
+    await _tap(tester, patterns);
+    await _settle(tester);
+    await tester.enterText(patterns, _sandbox);
+    await _settle(tester);
+    await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    await _waitFor(tester, find.text('Sandbox patterns'), gone: true);
+    expect(find.text(_sandbox), findsOneWidget);
+    final withSandbox = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
+    expect(withSandbox['vendor_sandboxes'], [_sandbox]);
+    expect(withSandbox['success_text'], _successText);
     await _shot(tester, '2-project');
 
     // Test builder: known-good values, one fuzzed field, its expectation flipped.

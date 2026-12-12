@@ -209,6 +209,22 @@ class BlockedRequest:
     viewport: Optional[str] = None
 
 
+@dataclass
+class SandboxRequest:
+    """A request to a known form vendor sent on because the project names it a sandbox.
+
+    `pattern` is the `vendor_sandboxes` entry that matched the URL.
+    """
+
+    step_index: int
+    vendor: str
+    rule: str
+    pattern: str
+    method: str
+    url: str
+    viewport: Optional[str] = None
+
+
 @dataclass(frozen=True)
 class AssertionResult:
     """The outcome of one `expect` step in one viewport.
@@ -303,7 +319,8 @@ class RunResult:
     `outcomes` one result per `fill` step with an expectation and viewport.
     `novalidate` is True when the browser's form validation was bypassed.
     `blocked_requests` are the requests to known form vendors the driver
-    aborted; they are not counted as failed requests.
+    aborted; they are not counted as failed requests. `sandbox_requests` are
+    the vendor requests the project's `vendor_sandboxes` let through.
     """
 
     test_name: str
@@ -313,6 +330,7 @@ class RunResult:
     failed_requests: list[FailedRequest] = field(default_factory=list)
     spam_checks: list[SpamCheck] = field(default_factory=list)
     blocked_requests: list[BlockedRequest] = field(default_factory=list)
+    sandbox_requests: list[SandboxRequest] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[AssertionResult] = field(default_factory=list)
     outcomes: list[OutcomeResult] = field(default_factory=list)

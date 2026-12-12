@@ -3,8 +3,8 @@
 A project bundles the bits that the CLI otherwise threads through as loose
 flags: base URL, viewports, paths to the session/custom tables/scan map,
 the baselines directory, the list of tests that belong to it, the success
-selector and text that tell an accepted submit apart, and where the user logs
-in and lands. All path
+selector and text that tell an accepted submit apart, where the user logs
+in and lands, and the vendor sandbox portals test submits may reach. All path
 fields are stored as the user wrote them (potentially relative); the
 `*_resolved` properties resolve them against the directory containing the
 project file so the bundle is portable across machines.
@@ -52,6 +52,7 @@ class Project:
     success_text: Optional[str] = None
     login_url: Optional[str] = None
     login_landing: Optional[str] = None
+    vendor_sandboxes: tuple[str, ...] = ()
 
     @property
     def environment_resolved(self) -> HostEnvironment:
@@ -115,4 +116,6 @@ class Project:
             out["login_url"] = self.login_url
         if self.login_landing is not None:
             out["login_landing"] = self.login_landing
+        if self.vendor_sandboxes:
+            out["vendor_sandboxes"] = list(self.vendor_sandboxes)
         return out

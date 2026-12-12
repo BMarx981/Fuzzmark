@@ -69,9 +69,10 @@ playwright install chromium
 - Done: project logins (the user logs in by hand, the session is replayed by
   scans and tests). Session files hold live cookies: never commit, print, or
   put one in a job result.
-- Now: a small gaps batch, one commit each, in this order: spam checks
-  shown in the app (done), stable selectors for links without an id
-  (done), a vendor allowlist for sandbox portals.
+- Done: the small gaps batch: spam checks shown in the app, stable
+  selectors for links without an id, and vendor sandboxes (a project's
+  `vendor_sandboxes` URL patterns, edited in the app's project screen,
+  never by the agent).
 - Out of scope until expected outcomes prove useful: data-driven variants
   (build step 4 so they fit later, as the spec describes), security oracles,
   and an in-app chat panel.

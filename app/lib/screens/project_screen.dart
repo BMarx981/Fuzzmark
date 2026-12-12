@@ -73,6 +73,30 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     }
   }
 
+  Future<void> _editSandboxes() async {
+    final api = ref.read(apiProvider);
+    final path = _project.path;
+    final updated = await showDialog<FuzzmarkProject>(
+      context: context,
+      builder: (_) => SandboxesDialog(
+        initial: _project.vendorSandboxes,
+        save: (patterns) => api.updateProjectSettings(
+          projectPath: path,
+          changes: {'vendor_sandboxes': patterns},
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    setState(() => _project = updated);
+  }
+
+  String _sandboxesText() {
+    final sandboxes = _project.vendorSandboxes;
+    return sandboxes.isEmpty
+        ? '(none: every vendor submit is blocked)'
+        : sandboxes.join('\n');
+  }
+
   String _environmentText() {
     final env = _project.resolvedEnvironment;
     if (env == null) return '(unknown)';
@@ -168,6 +192,20 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                             onPressed: _editSettings,
                             icon: const Icon(Icons.tune, size: 16),
                             label: const Text('Edit'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: FuzzSpace.md),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: _row(context, 'Vendor sandboxes', _sandboxesText()),
+                          ),
+                          TextButton.icon(
+                            onPressed: _editSandboxes,
+                            icon: const Icon(Icons.dns_outlined, size: 16),
+                            label: const Text('Edit sandboxes'),
                           ),
                         ],
                       ),
@@ -387,6 +425,110 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_changes()),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Edits the vendor portals whose requests are sent instead of blocked, one
+/// URL pattern per line. Saves through [save] and stays open to show the
+/// engine's reason when a pattern is refused; pops with the saved project.
+class SandboxesDialog extends StatefulWidget {
+  const SandboxesDialog({super.key, required this.initial, required this.save});
+
+  final List<String> initial;
+  final Future<FuzzmarkProject> Function(List<String> patterns) save;
+
+  @override
+  State<SandboxesDialog> createState() => _SandboxesDialogState();
+}
+
+class _SandboxesDialogState extends State<SandboxesDialog> {
+  late final TextEditingController _patterns =
+      TextEditingController(text: widget.initial.join('\n'));
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _patterns.dispose();
+    super.dispose();
+  }
+
+  List<String> _lines() => _patterns.text
+      .split('\n')
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty)
+      .toList(growable: false);
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final project = await widget.save(_lines());
+      if (!mounted) return;
+      Navigator.of(context).pop(project);
+    } on EngineApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return AlertDialog(
+      title: const Text('Vendor sandboxes'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Form vendors such as HubSpot or Marketo receive submissions on '
+              'their production portal from every copy of a site, so test '
+              'runs block them. List sandbox portals that are safe to send '
+              'test data to, one pattern per line, without https://.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _patterns,
+              minLines: 3,
+              maxLines: 8,
+              style: FuzzText.mono.copyWith(color: c.textPrimary),
+              decoration: InputDecoration(
+                labelText: 'Sandbox patterns',
+                hintText: '*.hsforms.com/submissions/*/12345678/*',
+                errorText: _error,
+                errorMaxLines: 4,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'The path or query must name your sandbox, such as a HubSpot '
+              'portal id or a form id: most vendors share their hosts across '
+              'accounts. * matches anything; a leading *. matches subdomains.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
           child: const Text('Save'),
         ),
       ],

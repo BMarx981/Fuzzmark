@@ -63,6 +63,7 @@ from .models import (
     WAIT,
     AssertionResult,
     BlockedRequest,
+    SandboxRequest,
     CaptureArtifact,
     FlowStep,
     OutcomeResult,
@@ -527,7 +528,9 @@ def run_flow(
     every environment unless the guard allows vendor submits, and recorded
     in `RunResult.blocked_requests`. An expectation whose submit had one
     blocked is undetermined, since the vendor's own error is not the
-    site's answer.
+    site's answer. Requests to a portal the project names in
+    `vendor_sandboxes` go through and are recorded in
+    `RunResult.sandbox_requests`; their outcomes are judged as usual.
     """
     from playwright.sync_api import sync_playwright
 
@@ -551,6 +554,7 @@ def run_flow(
     assertions: list[AssertionResult] = []
     outcomes: list[OutcomeResult] = []
     blocked_requests: list[BlockedRequest] = []
+    sandbox_requests: list[SandboxRequest] = []
 
     _emit(
         on_event,
@@ -592,6 +596,7 @@ def run_flow(
                     outcomes=outcomes,
                     outcome_config=outcome_config,
                     blocked_requests=blocked_requests,
+                    sandbox_requests=sandbox_requests,
                 )
         finally:
             browser.close()
@@ -604,6 +609,7 @@ def run_flow(
         failed_requests=failed_requests,
         spam_checks=spam_checks,
         blocked_requests=blocked_requests,
+        sandbox_requests=sandbox_requests,
         environment=guard.describe(test),
         assertions=assertions,
         outcomes=outcomes,
@@ -633,9 +639,11 @@ def _run_one_viewport(
     outcomes: Optional[list[OutcomeResult]] = None,
     outcome_config: Optional[OutcomeConfig] = None,
     blocked_requests: Optional[list[BlockedRequest]] = None,
+    sandbox_requests: Optional[list[SandboxRequest]] = None,
 ) -> None:
     guard = guard if guard is not None else Guard()
     blocked_requests = blocked_requests if blocked_requests is not None else []
+    sandbox_requests = sandbox_requests if sandbox_requests is not None else []
     blocked: set = set()
     context = browser.new_context(
         viewport={"width": vp.width, "height": vp.height},
@@ -728,8 +736,35 @@ def _run_one_viewport(
 
     def _on_vendor_route(route) -> None:
         request = route.request
-        rule = guard.vendor_block(request.method, request.url)
-        if rule is None:
+        match = guard.vendor_check(request.method, request.url)
+        if match is None:
+            route.fallback()
+            return
+        rule = match.rule
+        if match.sandbox is not None:
+            sandbox_requests.append(
+                SandboxRequest(
+                    step_index=state.step_index,
+                    vendor=rule.vendor,
+                    rule=rule.name,
+                    pattern=match.sandbox.text,
+                    method=request.method,
+                    url=request.url,
+                    viewport=viewport_tag,
+                )
+            )
+            _emit(
+                on_event,
+                {
+                    "event": "sandbox_request",
+                    "index": state.step_index,
+                    "vendor": rule.vendor,
+                    "pattern": match.sandbox.text,
+                    "method": request.method,
+                    "url": request.url,
+                    "viewport": viewport_tag,
+                },
+            )
             route.fallback()
             return
         blocked.add(request)

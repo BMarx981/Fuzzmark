@@ -7,6 +7,7 @@ from .guard import (
     ALLOW_VENDOR_SUBMIT_FLAG,
     Guard,
     GuardRefused,
+    VendorMatch,
 )
 from .outcomes import OutcomeConfig
 from .models import (
@@ -51,6 +52,7 @@ from .models import (
     WAIT,
     AssertionResult,
     BlockedRequest,
+    SandboxRequest,
     CaptureArtifact,
     FlowStep,
     RunResult,
@@ -103,6 +105,8 @@ __all__ = [
     "CHECK_NO_CONSOLE_ERRORS",
     "SpamCheck",
     "BlockedRequest",
+    "SandboxRequest",
+    "VendorMatch",
     "SPAM_OUTCOMES",
     "SPAM_PASSED_ON_RETRY",
     "SPAM_REJECTED_AGAIN",

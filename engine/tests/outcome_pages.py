@@ -154,11 +154,12 @@ _VENDOR_SUBMIT = f"https://forms.{VENDOR_DOMAIN}/submit"
 
 # An embedded vendor form: it posts by fetch and shows its own error when the
 # request fails, the way HubSpot and Marketo widgets do.
-_VENDOR_XHR_SCRIPT = f"""<script>
+def _vendor_xhr_script(target: str) -> str:
+    return f"""<script>
 document.getElementById('vf').addEventListener('submit', (e) => {{
   e.preventDefault();
-  fetch('{_VENDOR_SUBMIT}', {{ method: 'POST', body: new FormData(e.target) }})
-    .then(() => {{ e.target.replaceWith('Thanks!'); }})
+  fetch('{target}', {{ method: 'POST', body: new FormData(e.target) }})
+    .then((r) => {{ if (!r.ok) throw new Error(); e.target.replaceWith('Thanks!'); }})
     .catch(() => {{
       const d = document.createElement('div');
       d.setAttribute('role', 'alert');
@@ -169,9 +170,9 @@ document.getElementById('vf').addEventListener('submit', (e) => {{
 </script>"""
 
 
-def _vendor_form(action: str = "") -> bytes:
+def _vendor_form(action: str = "", xhr_target: str = _VENDOR_SUBMIT) -> bytes:
     attrs = f' method="post" action="{action}"' if action else ' id="vf"'
-    script = "" if action else _VENDOR_XHR_SCRIPT
+    script = "" if action else _vendor_xhr_script(xhr_target)
     return _page(
         f"""
 <form{attrs} novalidate>
@@ -189,6 +190,10 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
         return 200, "text/html; charset=utf-8", _vendor_form(), {}
     if path == "/outcome/vendor-post":
         return 200, "text/html; charset=utf-8", _vendor_form(_VENDOR_SUBMIT), {}
+    if path == "/outcome/vendor-sandbox":
+        portal = parse_qs(query).get("portal", ["0"])[0]
+        target = f"/outcome/vendor-sink/{html.escape(portal)}/form"
+        return 200, "text/html; charset=utf-8", _vendor_form(xhr_target=target), {}
     if path == "/outcome/drupal":
         return 200, "text/html; charset=utf-8", _drupal_form(q, "", "", set(), ""), {}
     if path == "/outcome/front":
@@ -214,6 +219,8 @@ def handle_post(path: str, query: str, body: bytes) -> tuple[int, str, bytes, di
     form = {k: v[0] for k, v in parse_qs(body.decode(), keep_blank_values=True).items()}
     params = parse_qs(query)
     q = f"?{query}" if query else ""
+    if path.startswith("/outcome/vendor-sink/"):
+        return 200, "text/plain; charset=utf-8", b"ok", {}
     if path == "/outcome/drupal":
         if params.get("crash") == ["1"]:
             return 500, "text/html; charset=utf-8", _page(f"<p>{_DRUPAL_FATAL}</p>"), {}

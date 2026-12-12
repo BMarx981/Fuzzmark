@@ -25,6 +25,7 @@ class RunState {
     this.pageErrors = const [],
     this.failedRequests = const [],
     this.blockedRequests = const [],
+    this.sandboxRequests = const [],
     this.spamChecks = const [],
     this.outcomes = const [],
     this.assertions = const [],
@@ -44,6 +45,7 @@ class RunState {
   final List<String> pageErrors;
   final List<RunFailedRequest> failedRequests;
   final List<RunBlockedRequest> blockedRequests;
+  final List<RunSandboxRequest> sandboxRequests;
 
   /// Spam checks so far; one still `retrying` is the wait under way.
   final List<RunSpamCheck> spamChecks;
@@ -74,6 +76,7 @@ class RunState {
     List<String>? pageErrors,
     List<RunFailedRequest>? failedRequests,
     List<RunBlockedRequest>? blockedRequests,
+    List<RunSandboxRequest>? sandboxRequests,
     List<RunSpamCheck>? spamChecks,
     List<RunOutcome>? outcomes,
     List<RunAssertion>? assertions,
@@ -93,6 +96,7 @@ class RunState {
       pageErrors: pageErrors ?? this.pageErrors,
       failedRequests: failedRequests ?? this.failedRequests,
       blockedRequests: blockedRequests ?? this.blockedRequests,
+      sandboxRequests: sandboxRequests ?? this.sandboxRequests,
       spamChecks: spamChecks ?? this.spamChecks,
       outcomes: outcomes ?? this.outcomes,
       assertions: assertions ?? this.assertions,
@@ -138,6 +142,7 @@ class RunController extends StateNotifier<RunState> {
   final List<String> _bufPage = [];
   final List<RunFailedRequest> _bufFailed = [];
   final List<RunBlockedRequest> _bufBlocked = [];
+  final List<RunSandboxRequest> _bufSandbox = [];
   final List<RunSpamCheck> _bufSpam = [];
   final List<RunOutcome> _bufOutcomes = [];
   final List<RunAssertion> _bufAssertions = [];
@@ -261,6 +266,9 @@ class RunController extends StateNotifier<RunState> {
       case RunBlockedRequestEvent(:final request):
         _bufBlocked.add(request);
         return false;
+      case RunSandboxRequestEvent(:final request):
+        _bufSandbox.add(request);
+        return false;
       case RunSpamCheckEvent(:final check):
         _bufSpam.add(check);
         return false;
@@ -293,6 +301,7 @@ class RunController extends StateNotifier<RunState> {
         _bufPage.isEmpty &&
         _bufFailed.isEmpty &&
         _bufBlocked.isEmpty &&
+        _bufSandbox.isEmpty &&
         _bufSpam.isEmpty &&
         _bufOutcomes.isEmpty &&
         _bufAssertions.isEmpty &&
@@ -322,6 +331,9 @@ class RunController extends StateNotifier<RunState> {
       blockedRequests: _bufBlocked.isEmpty
           ? null
           : [...state.blockedRequests, ..._bufBlocked],
+      sandboxRequests: _bufSandbox.isEmpty
+          ? null
+          : [...state.sandboxRequests, ..._bufSandbox],
       spamChecks:
           _bufSpam.isEmpty ? null : mergeSpamChecks(state.spamChecks, _bufSpam),
       outcomes: _bufOutcomes.isEmpty
@@ -342,6 +354,7 @@ class RunController extends StateNotifier<RunState> {
     _bufPage.clear();
     _bufFailed.clear();
     _bufBlocked.clear();
+    _bufSandbox.clear();
     _bufSpam.clear();
     _bufOutcomes.clear();
     _bufAssertions.clear();

@@ -13,7 +13,8 @@ submit button made through an `interact` step.
 
 Known third-party form endpoints are guarded separately, on every
 environment: `vendor_block` names the vendor a request would send data to,
-and the driver aborts that request unless the run allows vendor submits.
+and the driver aborts that request unless the run allows vendor submits or
+the project names the vendor portal as a sandbox in `vendor_sandboxes`.
 
 Browser-free: the runner hands this module URLs and values, never a page.
 """
@@ -33,7 +34,13 @@ from ..project.environment import (
     resolve_environment,
     same_host,
 )
-from ..project.vendors import DEFAULT_VENDOR_RULES, VendorRule, match_vendor
+from ..project.vendors import (
+    DEFAULT_VENDOR_RULES,
+    SandboxPattern,
+    VendorRule,
+    match_vendor,
+    parse_sandbox,
+)
 from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
 from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, Test
 
@@ -46,6 +53,14 @@ ACTION_SUBMIT = "submit"
 ACTION_SECURITY = "security"
 
 _VALUE_PREVIEW = 60
+
+
+@dataclass(frozen=True)
+class VendorMatch:
+    """A request a vendor rule covers; `sandbox` is the entry that lets it through."""
+
+    rule: VendorRule
+    sandbox: Optional[SandboxPattern] = None
 
 
 class GuardRefused(Exception):
@@ -77,7 +92,8 @@ class Guard:
 
     `base_url` and `environment` come from the project; with no project the
     host table alone decides. `security_values` is the set of fill values
-    that count as security payloads.
+    that count as security payloads. `vendor_sandboxes` are the project's
+    sandbox portals, whose vendor requests go through.
     """
 
     base_url: Optional[str] = None
@@ -88,6 +104,7 @@ class Guard:
     allow_vendor_submit: bool = False
     security_values: frozenset[str] = field(default_factory=_builtin_security_values)
     vendor_rules: tuple[VendorRule, ...] = DEFAULT_VENDOR_RULES
+    vendor_sandboxes: tuple[SandboxPattern, ...] = ()
 
     @classmethod
     def for_project(
@@ -119,6 +136,7 @@ class Guard:
             allow_security=allow_security,
             allow_vendor_submit=allow_vendor_submit,
             security_values=security_values(tables),
+            vendor_sandboxes=tuple(parse_sandbox(t) for t in project.vendor_sandboxes),
         )
 
     def classify(self, url: str) -> HostEnvironment:
@@ -128,17 +146,28 @@ class Guard:
         """True when a submit on `url` would be refused."""
         return not self.allow_submit and self.classify(url).environment == PRODUCTION
 
-    def vendor_block(self, method: str, url: str) -> Optional[VendorRule]:
-        """The vendor a `method` request to `url` would send data to, when blocked.
+    def vendor_check(self, method: str, url: str) -> Optional[VendorMatch]:
+        """The vendor rule a `method` request to `url` falls under, if it is guarded.
 
-        The project's own host is never a vendor: a site hosted on a vendor's
-        domain is the site under test.
+        None when the run allows vendor submits or no rule covers the
+        request. The project's own host is never a vendor: a site hosted on a
+        vendor's domain is the site under test. A match with `sandbox` set
+        goes through; one without is blocked.
         """
         if self.allow_vendor_submit:
             return None
         if self.base_url is not None and same_host(url, self.base_url):
             return None
-        return match_vendor(method, url, self.vendor_rules)
+        rule = match_vendor(method, url, self.vendor_rules)
+        if rule is None:
+            return None
+        sandbox = next((p for p in self.vendor_sandboxes if p.matches(url)), None)
+        return VendorMatch(rule=rule, sandbox=sandbox)
+
+    def vendor_block(self, method: str, url: str) -> Optional[VendorRule]:
+        """The vendor a `method` request to `url` would send data to, when blocked."""
+        match = self.vendor_check(method, url)
+        return match.rule if match is not None and match.sandbox is None else None
 
     def is_security_value(self, value: Optional[str]) -> bool:
         return value is not None and value in self.security_values
@@ -209,6 +238,8 @@ class Guard:
         out["allow_submit"] = self.allow_submit
         out["allow_security"] = self.allow_security
         out["allow_vendor_submit"] = self.allow_vendor_submit
+        if self.vendor_sandboxes:
+            out["vendor_sandboxes"] = [p.text for p in self.vendor_sandboxes]
         return out
 
     def _refuse(
