@@ -1,0 +1,207 @@
+"""One row per variant: what it filled, what the form did, and how it looked.
+
+Pure: built from a run result's `variants` rows plus the report's entries,
+outcomes, and skipped runs. A test without variants has no grid.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Iterable, Optional
+
+from ..compare import CONTENT_CHANGE, LAYOUT_BREAK, PASS, SIZE_SHIFT
+from ..driver.models import (
+    ACCEPTED,
+    DEFAULT_VARIANT,
+    VARIANT_RAN,
+    VERDICT_ACCEPTED_INVALID,
+    VERDICT_ERROR,
+    VERDICT_PASS,
+    VERDICT_REJECTED_VALID,
+    VERDICT_UNDETERMINED,
+)
+
+
+NOT_JUDGED = "not-judged"
+
+VERDICT_ORDER = {
+    LAYOUT_BREAK: 0,
+    CONTENT_CHANGE: 1,
+    SIZE_SHIFT: 2,
+    "no-baseline": 3,
+    "error": 4,
+    PASS: 5,
+}
+_OUTCOME_ORDER = {
+    VERDICT_ERROR: 0,
+    VERDICT_ACCEPTED_INVALID: 1,
+    VERDICT_REJECTED_VALID: 2,
+    VERDICT_UNDETERMINED: 3,
+    VERDICT_PASS: 4,
+}
+
+
+@dataclass(frozen=True)
+class VariantCell:
+    """What one variant did at one viewport, or at its worst over all of them.
+
+    `verdict`, `outcome`, `rule`, and `reason` come from the worst expected
+    outcome and `outcome_field` is the field it was judged on; all are None
+    when nothing was judged. `visual` is the worst capture verdict, None
+    without captures. `skipped` says why the viewport was not run.
+    """
+
+    viewport: Optional[str] = None
+    verdict: Optional[str] = None
+    outcome: Optional[str] = None
+    outcome_field: Optional[str] = None
+    rule: Optional[str] = None
+    reason: Optional[str] = None
+    visual: Optional[str] = None
+    skipped: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class VariantRow:
+    """One row of the grid.
+
+    `field`, `value`, and `expected` come from the first override that
+    carries an expectation, else the first override; `fill` holds them all.
+    The control has no field and expects `accepted` where it was judged.
+    `worst` sums up every viewport and `viewports` has one cell each, empty
+    when the test names no viewports. `status`, `status_step`, and
+    `status_reason` say whether the variant ran, stopped, or was skipped.
+    """
+
+    id: str
+    control: bool
+    field: Optional[str]
+    value: Optional[str]
+    expected: Optional[str]
+    fill: dict
+    status: str
+    status_step: Optional[int]
+    status_reason: Optional[str]
+    worst: VariantCell
+    viewports: tuple[VariantCell, ...] = ()
+    console_errors: int = 0
+    page_errors: int = 0
+    failed_requests: int = 0
+
+    @property
+    def count_key(self) -> str:
+        """What the row counts as: its outcome verdict, else why it has none."""
+        if self.worst.verdict is not None:
+            return self.worst.verdict
+        return self.status if self.status != VARIANT_RAN else NOT_JUDGED
+
+    def to_dict(self) -> dict:
+        worst = asdict(self.worst)
+        for key in ("viewport", "skipped"):
+            del worst[key]
+        return {
+            "id": self.id,
+            "control": self.control,
+            "field": self.field,
+            "value": self.value,
+            "expected": self.expected,
+            "fill": dict(self.fill),
+            **worst,
+            "viewports": [asdict(c) for c in self.viewports],
+            "status": self.status,
+            "status_step": self.status_step,
+            "status_reason": self.status_reason,
+            "console_errors": self.console_errors,
+            "page_errors": self.page_errors,
+            "failed_requests": self.failed_requests,
+        }
+
+
+def variant_grid(
+    runs: Iterable[dict],
+    entries: Iterable[dict],
+    outcomes: Iterable[dict],
+    skipped_runs: Iterable[dict] = (),
+) -> list[VariantRow]:
+    """Build the grid: the control first, then variants grouped by field.
+
+    Groups come in the order their field first appears, and variants keep the
+    test's order inside one. Every argument holds dicts in the shape a run
+    result or a report entry has.
+    """
+    entries, outcomes, skipped = list(entries), list(outcomes), list(skipped_runs)
+    names = list(
+        dict.fromkeys(
+            i["viewport"] for i in (*entries, *outcomes, *skipped) if i.get("viewport")
+        )
+    )
+
+    rows = []
+    for run in runs:
+        vid = run.get("id") or DEFAULT_VARIANT
+        mine = [
+            [i for i in items if (i.get("variant") or DEFAULT_VARIANT) == vid]
+            for items in (entries, outcomes, skipped)
+        ]
+        cells = tuple(
+            _cell(*([i for i in items if i.get("viewport") == name] for items in mine), viewport=name)
+            for name in names
+        )
+        rows.append(_row(run, vid, _cell(*mine), cells))
+
+    fields = list(dict.fromkeys(r.field for r in rows if not r.control))
+    return sorted(rows, key=lambda r: (not r.control, 0 if r.control else fields.index(r.field)))
+
+
+def variant_counts(rows: Iterable[VariantRow]) -> dict[str, int]:
+    """Rows by `count_key`; the counts add up to the number of rows."""
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.count_key] = counts.get(row.count_key, 0) + 1
+    return counts
+
+
+def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]) -> VariantRow:
+    fill = run.get("fill") or {}
+    control = vid == DEFAULT_VARIANT
+    selector = next((s for s, o in fill.items() if o.get("expect")), next(iter(fill), None))
+    override = fill.get(selector) or {}
+    expected = override.get("expect")
+    if control:
+        expected = ACCEPTED if worst.verdict is not None else None
+    return VariantRow(
+        id=vid,
+        control=control,
+        field=selector,
+        value=override.get("value"),
+        expected=expected,
+        fill=fill,
+        status=run.get("status") or VARIANT_RAN,
+        status_step=run.get("step_index"),
+        status_reason=run.get("reason"),
+        worst=worst,
+        viewports=cells,
+        console_errors=run.get("console_errors") or 0,
+        page_errors=run.get("page_errors") or 0,
+        failed_requests=run.get("failed_requests") or 0,
+    )
+
+
+def _cell(
+    entries: list[dict],
+    outcomes: list[dict],
+    skipped: list[dict],
+    viewport: Optional[str] = None,
+) -> VariantCell:
+    judged = min(outcomes, key=lambda o: _OUTCOME_ORDER.get(o.get("verdict"), 99), default={})
+    verdicts = [e.get("verdict") for e in entries]
+    return VariantCell(
+        viewport=viewport,
+        verdict=judged.get("verdict"),
+        outcome=judged.get("outcome"),
+        outcome_field=judged.get("selector"),
+        rule=judged.get("rule"),
+        reason=judged.get("reason"),
+        visual=min(verdicts, key=lambda v: VERDICT_ORDER.get(v, 99), default=None),
+        skipped=skipped[0].get("reason") if skipped else None,
+    )

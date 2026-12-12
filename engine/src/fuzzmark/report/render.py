@@ -7,7 +7,8 @@ served from any static host.
 
 Captures tagged with a `viewport` are grouped under per-viewport sections with
 their own verdict summaries; untagged captures render in a single flat list as
-before.
+before. A test with variants puts their grid first and groups captures by
+variant instead.
 """
 
 from __future__ import annotations
@@ -15,23 +16,16 @@ from __future__ import annotations
 import html
 import shutil
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from ..baselines import baseline_path as baseline_target_path
-from ..compare import (
-    CONTENT_CHANGE,
-    DEFAULT_THRESHOLD,
-    LAYOUT_BREAK,
-    PASS,
-    SIZE_SHIFT,
-    MaskRegion,
-    compare_images,
-)
+from ..compare import DEFAULT_THRESHOLD, MaskRegion, compare_images
+from ..driver.models import DEFAULT_VARIANT, VARIANT_RAN, VARIANT_SKIPPED, VARIANT_STOPPED
+from .grid import NOT_JUDGED, VERDICT_ORDER, VariantCell, VariantRow, variant_grid
 from .models import (
     ACCEPTED_INVALID,
     ASSERTION_FAILED,
     FINDING_VERDICTS,
-    NO_BASELINE,
     OUTCOME_ERROR,
     OUTCOME_PASS,
     OUTCOME_UNDETERMINED,
@@ -41,14 +35,6 @@ from .models import (
 )
 
 
-_VERDICT_ORDER = {
-    LAYOUT_BREAK: 0,
-    CONTENT_CHANGE: 1,
-    SIZE_SHIFT: 2,
-    NO_BASELINE: 3,
-    "error": 4,
-    PASS: 5,
-}
 _IMAGES_SUBDIR = "images"
 
 
@@ -110,6 +96,12 @@ def render_report(
         assertions=list(run_result.get("assertions", [])),
         outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
         novalidate=bool(run_result.get("novalidate")),
+        variants=variant_grid(
+            run_result.get("variants") or [],
+            [e.to_dict() for e in entries],
+            run_result.get("outcomes") or [],
+            run_result.get("skipped_runs") or [],
+        ),
         output_dir=str(out_dir),
     )
 
@@ -208,7 +200,7 @@ def _build_entry(
 
 def _ordered(entries: Iterable[ReportEntry]) -> list[ReportEntry]:
     return sorted(
-        entries, key=lambda e: (_VERDICT_ORDER.get(e.verdict, 99), e.step_index)
+        entries, key=lambda e: (VERDICT_ORDER.get(e.verdict, 99), e.step_index)
     )
 
 
@@ -248,7 +240,7 @@ def _summary_chips(counts: dict[str, int]) -> str:
     return "".join(
         f'<span class="chip chip-{html.escape(v)}">{html.escape(v)} '
         f'<b>{counts[v]}</b></span>'
-        for v in sorted(counts, key=lambda k: _VERDICT_ORDER.get(k, 99))
+        for v in sorted(counts, key=lambda k: VERDICT_ORDER.get(k, 99))
     )
 
 
@@ -259,7 +251,11 @@ def _render_html(report: Report) -> str:
     groups = _group_entries(report.entries)
     grouped = len(groups) > 1 or (groups and groups[0][0] is not None)
 
-    if grouped:
+    if report.variants:
+        sections = _render_grid(report) + "\n".join(
+            _render_variant_group(row, report.entries, base) for row in report.variants
+        )
+    elif grouped:
         sections = "\n".join(_render_viewport_group(vp, es, base) for vp, es in groups)
     else:
         entries = groups[0][1] if groups else []
@@ -299,9 +295,168 @@ def _render_viewport_group(
     )
 
 
-def _render_entry(entry: ReportEntry, base: Path) -> str:
+def _render_variant_group(row: VariantRow, entries: list[ReportEntry], base: Path) -> str:
+    """One variant's captures, where its grid row links to; nothing without any."""
+    mine = [e for e in entries if (e.variant or DEFAULT_VARIANT) == row.id]
+    if not mine:
+        return ""
+    body = "\n".join(_render_entry(e, base, name_viewport=True) for e in _ordered(mine))
+    return (
+        f'<section class="viewport-group" id="variant-{html.escape(row.id)}">'
+        f'<header class="viewport-head"><h2>{_row_name(row)}</h2>'
+        f'<div class="summary">{_summary_chips(_counts(mine))}</div></header>'
+        f"{body}</section>"
+    )
+
+
+_ROW_COUNT_TEXT = {
+    NOT_JUDGED: "no expectation",
+    VARIANT_STOPPED: "stopped",
+    VARIANT_SKIPPED: "skipped",
+}
+
+
+def _render_grid(report: Report) -> str:
+    """The table of variants: the control, then one group of rows per field."""
+    with_captures = {e.variant or DEFAULT_VARIANT for e in report.entries}
+    with_outcomes = {o.get("variant") or DEFAULT_VARIANT for o in report.outcomes}
+    bodies = []
+    group: list[str] = []
+    previous: object = object()
+    for row in report.variants:
+        key = (row.control, row.field)
+        if key != previous:
+            if group:
+                bodies.append(f"<tbody>{''.join(group)}</tbody>")
+            group = []
+            if not row.control:
+                group.append(
+                    f'<tr class="field"><th colspan="8">{html.escape(row.field or "")}</th></tr>'
+                )
+            previous = key
+        group.append(_render_grid_row(row, row.id in with_captures, row.id in with_outcomes))
+    bodies.append(f"<tbody>{''.join(group)}</tbody>")
+
+    counts = report.variant_counts
+    order = [*_OUTCOME_VERDICT_TEXT, NOT_JUDGED, VARIANT_STOPPED, VARIANT_SKIPPED]
+    chips = "".join(
+        f'<span class="chip chip-outcome-{key}">'
+        f"{_OUTCOME_VERDICT_TEXT.get(key) or _ROW_COUNT_TEXT[key]} <b>{counts[key]}</b></span>"
+        for key in order
+        if counts.get(key)
+    )
+    return (
+        '<section class="errors variants" id="variants"><h2>Variants</h2>'
+        f'<div class="summary">{chips}</div>'
+        "<table><thead><tr><th>variant</th><th>value</th><th>expected</th><th>outcome</th>"
+        "<th>verdict</th><th>visual</th><th>errors</th><th>run</th></tr></thead>"
+        f"{''.join(bodies)}</table></section>"
+    )
+
+
+def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool) -> str:
+    name = _row_name(row)
+    if has_captures:
+        name = f'<a href="#variant-{html.escape(row.id)}">{name}</a>'
+    verdict = _cell_html(row, lambda c: _outcome_chip(c.verdict))
+    if has_outcomes:
+        verdict = f'<a href="#outcome-{html.escape(row.id)}">{verdict}</a>'
+    finding = " finding" if row.worst.verdict in FINDING_VERDICTS else ""
+    cells = (
+        name,
+        _value_html(row),
+        html.escape(row.expected or ""),
+        _cell_html(row, lambda c: _outcome_html(row, c)),
+        verdict,
+        _cell_html(row, lambda c: _visual_chip(c.visual)),
+        html.escape(_errors_text(row)),
+        html.escape(_status_text(row)),
+    )
+    return f'<tr class="{html.escape(row.status)}{finding}">' + "".join(
+        f"<td>{c}</td>" for c in cells
+    ) + "</tr>"
+
+
+def _cell_html(row: VariantRow, show: Callable[[VariantCell], str]) -> str:
+    """What `show` gives for the row, or one line per viewport where they differ."""
+    if len({show(c) for c in row.viewports}) < 2:
+        return show(row.worst)
+    return "".join(
+        f'<div><span class="at">{html.escape(c.viewport or "")}</span> {show(c) or "&ndash;"}</div>'
+        for c in row.viewports
+    )
+
+
+def _row_name(row: VariantRow) -> str:
+    return "control" if row.control else html.escape(row.id)
+
+
+def _value_html(row: VariantRow) -> str:
+    if row.control:
+        return '<span class="note">as written</span>'
+    lines = [html.escape(_value_text(row.value))]
+    lines += [
+        f'<div class="note">{html.escape(sel)}: {html.escape(_value_text(o.get("value")))}</div>'
+        for sel, o in row.fill.items()
+        if sel != row.field
+    ]
+    return "".join(lines)
+
+
+def _value_text(value: Optional[str]) -> str:
+    return repr(value) if value else "(blank)"
+
+
+def _outcome_html(row: VariantRow, cell: VariantCell) -> str:
+    if cell.outcome is None:
+        return ""
+    text = html.escape(cell.outcome)
+    if row.field and cell.outcome_field and cell.outcome_field != row.field:
+        text += f" on {html.escape(cell.outcome_field)}"
+    why = cell.reason or cell.rule
+    return f'{text} <span class="note">{html.escape(why)}</span>' if why else text
+
+
+def _outcome_chip(verdict: Optional[str]) -> str:
+    if verdict is None:
+        return ""
+    text = _OUTCOME_VERDICT_TEXT.get(verdict, verdict)
+    return f'<span class="chip chip-outcome-{html.escape(verdict)}">{html.escape(text)}</span>'
+
+
+def _visual_chip(verdict: Optional[str]) -> str:
+    if verdict is None:
+        return ""
+    return f'<span class="chip chip-{html.escape(verdict)}">{html.escape(verdict)}</span>'
+
+
+def _errors_text(row: VariantRow) -> str:
+    counts = (
+        (row.console_errors, "console"),
+        (row.page_errors, "page"),
+        (row.failed_requests, "request"),
+    )
+    return ", ".join(f"{n} {what}" for n, what in counts if n) or "0"
+
+
+def _status_text(row: VariantRow) -> str:
+    reason = _SKIP_REASON_TEXT.get(row.status_reason or "", row.status_reason)
+    if row.status != VARIANT_RAN:
+        step = "" if row.status_step is None else f" at step {row.status_step}"
+        return f"{row.status}{step}" + (f": {reason}" if reason else "")
+    skipped = [
+        f"{c.viewport}: {_SKIP_REASON_TEXT.get(c.skipped, c.skipped)}"
+        for c in row.viewports
+        if c.skipped
+    ]
+    return f"ran; skipped at {'; '.join(skipped)}" if skipped else "ran"
+
+
+def _render_entry(entry: ReportEntry, base: Path, *, name_viewport: bool = False) -> str:
     verdict = html.escape(entry.verdict)
     name = f"{entry.name} [{entry.variant}]" if entry.variant else entry.name
+    if name_viewport and entry.viewport:
+        name = f"{name} at {entry.viewport}"
     head = (
         f'<header><h2>{html.escape(name)}</h2>'
         f'<span class="chip chip-{verdict}">{verdict}</span></header>'
@@ -343,7 +498,7 @@ def _render_errors(report: Report) -> str:
     if report.console_errors:
         items = "".join(
             f'<li><b>{html.escape(m.get("level", ""))}</b> '
-            f'{html.escape(m.get("text", ""))}</li>'
+            f'{html.escape(m.get("text", ""))}{_variant_note(m)}</li>'
             for m in report.console_errors
         )
         parts.append(f"<h3>Console</h3><ul>{items}</ul>")
@@ -354,7 +509,7 @@ def _render_errors(report: Report) -> str:
         rows = "".join(
             "<tr><td>{m}</td><td>{u}</td><td>{s}</td></tr>".format(
                 m=html.escape(r.get("method", "")),
-                u=html.escape(r.get("url", "")),
+                u=html.escape(r.get("url", "")) + _variant_note(r),
                 s=html.escape(str(r.get("status") or r.get("failure") or "")),
             )
             for r in report.failed_requests
@@ -446,7 +601,13 @@ def _render_outcomes(report: Report, base: Path) -> str:
     if not report.outcomes:
         return ""
     rows = []
+    anchored: set[str] = set()
     for o in report.outcomes:
+        vid = o.get("variant") or DEFAULT_VARIANT
+        anchor = ""
+        if report.variants and vid not in anchored:
+            anchored.add(vid)
+            anchor = f' id="outcome-{html.escape(vid)}"'
         verdict = str(o.get("verdict") or "")
         detail = o.get("evidence") or ""
         if o.get("reason"):
@@ -459,9 +620,10 @@ def _render_outcomes(report: Report, base: Path) -> str:
         )
         cls = "finding" if verdict in FINDING_VERDICTS else verdict
         rows.append(
-            '<tr class="{cls}"><td>{i}</td><td>{v}</td><td>{sel}</td><td>{val}</td>'
+            '<tr class="{cls}"{anchor}><td>{i}</td><td>{v}</td><td>{sel}</td><td>{val}</td>'
             "<td>{exp}</td><td>{out}</td><td>{verdict}</td><td>{detail}</td><td>{link}</td></tr>".format(
                 cls=html.escape(cls),
+                anchor=anchor,
                 i=html.escape(_step_label(o)),
                 v=html.escape(o.get("viewport") or ""),
                 sel=html.escape(str(o.get("selector") or "")),
@@ -521,6 +683,13 @@ def _step_label(item: dict) -> str:
     """The step an item came from, with its variant when it has one."""
     step = str(item.get("step_index", ""))
     return f"{step} [{item['variant']}]" if item.get("variant") else step
+
+
+def _variant_note(item: dict) -> str:
+    """The variant an error came from, for lists without a step column."""
+    if not item.get("variant"):
+        return ""
+    return f' <span class="note">[{html.escape(item["variant"])}]</span>'
 
 
 def _run_label(item: dict) -> str:
@@ -653,6 +822,18 @@ _PAGE = """<!doctype html>
   .chip-outcome-undetermined {{ background: var(--no-baseline); }}
   .outcomes tr.finding td {{ color: var(--finding); }}
   .outcomes tr.undetermined td {{ color: var(--muted); }}
+  .chip-outcome-not-judged, .chip-outcome-stopped, .chip-outcome-skipped {{ background: var(--no-baseline); }}
+  .variants {{ margin-bottom: 24px; overflow-x: auto; }}
+  .variants .summary {{ margin-bottom: 8px; }}
+  .variants td {{ vertical-align: top; white-space: nowrap; }}
+  .variants td:nth-child(2), .variants td:last-child {{ white-space: normal; overflow-wrap: anywhere; }}
+  .variants td:nth-child(2) {{ min-width: 180px; }}
+  .variants td:last-child {{ min-width: 140px; }}
+  .variants tr.field th {{ padding-top: 14px; color: var(--muted); }}
+  .variants tr.finding td:first-child {{ box-shadow: inset 3px 0 var(--finding); }}
+  .variants tr.skipped td {{ color: var(--muted); }}
+  .variants a {{ color: inherit; }}
+  .note, .at {{ color: var(--muted); }}
   .hint {{ color: var(--muted); margin: 8px 0 0; }}
   .viewport-group {{ margin-bottom: 24px; }}
   .viewport-head {{ display: flex; justify-content: space-between; align-items: center;

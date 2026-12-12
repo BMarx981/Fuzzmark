@@ -312,6 +312,12 @@ run's `variants` has one row per variant, the control first as `default`, with
 its overrides, a `status` (`ran`, `stopped`, or `skipped`, with the step and
 reason), and its error counts. Screenshots land under `@<id>/`.
 
+The report opens with a grid of those rows: the control, then the variants
+grouped by field, each with its value, expected outcome, actual outcome and
+the rule that decided it, outcome verdict, visual verdict, errors, and whether
+it ran. A row shows its worst result; where viewports differ, the cell lists
+each one. The row links to the variant's captures and outcomes below.
+
 ### Variant baselines
 
 The control keeps the baselines it would have without variants,

@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Optional
 
 from ..compare import CompareResult
+from .grid import VariantRow, variant_counts
 
 
 NO_BASELINE = "no-baseline"
@@ -94,7 +95,9 @@ class Report:
     `assertion_counts`, never in `verdict_counts`. `outcomes` are the run's
     expected-outcome results, counted by verdict in `outcome_counts`.
     `skipped_runs` are contexts the runner did not start because a rate
-    limit was spent.
+    limit was spent. `variants` is the grid of a test with variants, empty
+    for any other; `variant_counts` counts its rows by outcome verdict, or by
+    why a row has none (`stopped`, `skipped`, `not-judged`).
     """
 
     test_name: str
@@ -110,6 +113,7 @@ class Report:
     assertions: list[dict] = field(default_factory=list)
     outcomes: list[dict] = field(default_factory=list)
     novalidate: bool = False
+    variants: list[VariantRow] = field(default_factory=list)
     output_dir: str = ""
     index_path: str = ""
 
@@ -141,6 +145,10 @@ class Report:
         return counts
 
     @property
+    def variant_counts(self) -> dict[str, int]:
+        return variant_counts(self.variants)
+
+    @property
     def findings(self) -> list[dict]:
         return [o for o in self.outcomes if o.get("verdict") in FINDING_VERDICTS]
 
@@ -149,7 +157,7 @@ class Report:
         return bool(self.console_errors or self.page_errors or self.failed_requests)
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "test_name": self.test_name,
             "entries": [e.to_dict() for e in self.entries],
             "console_errors": list(self.console_errors),
@@ -169,3 +177,7 @@ class Report:
             "output_dir": self.output_dir,
             "index_path": self.index_path,
         }
+        if self.variants:
+            out["variants"] = [v.to_dict() for v in self.variants]
+            out["variant_counts"] = self.variant_counts
+        return out
