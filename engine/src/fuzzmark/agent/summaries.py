@@ -25,6 +25,7 @@ def run_progress(events: Iterable[dict]) -> dict:
     counts = {"console_errors": 0, "page_errors": 0, "failed_requests": 0, "blocked_requests": 0,
               "sandbox_requests": 0}
     spam: list[dict] = []
+    skipped: list[dict] = []
     assertions_failed = 0
     findings = 0
     for e in events:
@@ -49,8 +50,10 @@ def run_progress(events: Iterable[dict]) -> dict:
             assertions_failed += 1
         elif kind == "outcome" and e.get("verdict") in FINDING_VERDICTS:
             findings += 1
-        elif kind == "spam_check" and e.get("outcome") != "retrying":
+        elif kind == "spam_check" and e.get("outcome") not in ("retrying", "waiting_ahead"):
             spam.append({k: e.get(k) for k in ("selector", "wait_seconds", "outcome")})
+        elif kind == "run_skipped":
+            skipped.append(_prune({k: e.get(k) for k in ("viewport", "reason")}))
         elif kind == "blocked_request":
             counts["blocked_requests"] += 1
         elif kind == "sandbox_request":
@@ -67,7 +70,13 @@ def run_progress(events: Iterable[dict]) -> dict:
     if findings:
         out["findings"] = findings
     if spam:
-        out["spam_checks"] = spam
+        out["spam_checks"] = spam[-LIST_LIMIT:]
+        if len(spam) > LIST_LIMIT:
+            out["spam_checks_total"] = len(spam)
+    if skipped:
+        out["skipped_runs"] = skipped[:LIST_LIMIT]
+        if len(skipped) > LIST_LIMIT:
+            out["skipped_runs_total"] = len(skipped)
     return out
 
 
@@ -144,12 +153,18 @@ def report_summary(body: dict) -> dict:
                 "success text on the project; the user sets it"
             )
     for key in ("console_errors", "page_errors", "failed_requests", "spam_checks", "blocked_requests",
-                "sandbox_requests"):
+                "sandbox_requests", "skipped_runs"):
         items = report.get(key) or []
         if items:
             out[key] = items[:LIST_LIMIT]
             if len(items) > LIST_LIMIT:
                 out[f"{key}_total"] = len(items)
+    if report.get("skipped_runs"):
+        out["skipped_note"] = (
+            "some runs were not started because the site's spam protection or flood "
+            "control would refuse every further submit there (spam-limit, rate-limited); "
+            "tell the user, who can run again once the limit has passed"
+        )
     if report.get("blocked_requests"):
         out["blocked_note"] = (
             "requests to a known form vendor were not sent, on any environment, since "

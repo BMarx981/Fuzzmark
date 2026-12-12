@@ -593,7 +593,9 @@ class RunSpamCheck {
   final String? source;
   final String? viewport;
 
-  bool get isRetrying => outcome == 'retrying';
+  /// True while the wait is under way: a retry, or a limit an earlier
+  /// context met being waited out before the click.
+  bool get isRetrying => outcome == 'retrying' || outcome == 'waiting_ahead';
 
   factory RunSpamCheck.fromJson(Map<String, dynamic> json) => RunSpamCheck(
         stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
@@ -608,6 +610,32 @@ class RunSpamCheck {
 List<RunSpamCheck> _spamChecks(Object? raw) => (raw as List? ?? const [])
     .whereType<Map>()
     .map((c) => RunSpamCheck.fromJson(c.cast<String, dynamic>()))
+    .toList(growable: false);
+
+/// A run of the flow in one context the engine did not start, because an
+/// earlier context spent a rate limit at [stepIndex]: `spam-limit` or
+/// `rate-limited`.
+class RunSkippedRun {
+  const RunSkippedRun({
+    required this.stepIndex,
+    required this.reason,
+    this.viewport,
+  });
+
+  final int stepIndex;
+  final String reason;
+  final String? viewport;
+
+  factory RunSkippedRun.fromJson(Map<String, dynamic> json) => RunSkippedRun(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        reason: json['reason'] as String? ?? '',
+        viewport: json['viewport'] as String?,
+      );
+}
+
+List<RunSkippedRun> _skippedRuns(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((s) => RunSkippedRun.fromJson(s.cast<String, dynamic>()))
     .toList(growable: false);
 
 List<RunBlockedRequest> _blockedRequests(Object? raw) =>
@@ -637,6 +665,7 @@ class RunResult {
     this.blockedRequests = const [],
     this.sandboxRequests = const [],
     this.spamChecks = const [],
+    this.skippedRuns = const [],
     this.novalidate = false,
   });
 
@@ -648,6 +677,7 @@ class RunResult {
   final List<RunBlockedRequest> blockedRequests;
   final List<RunSandboxRequest> sandboxRequests;
   final List<RunSpamCheck> spamChecks;
+  final List<RunSkippedRun> skippedRuns;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
@@ -681,6 +711,7 @@ class RunResult {
       blockedRequests: _blockedRequests(result['blocked_requests']),
       sandboxRequests: _sandboxRequests(result['sandbox_requests']),
       spamChecks: _spamChecks(result['spam_checks']),
+      skippedRuns: _skippedRuns(result['skipped_runs']),
       novalidate: result['novalidate'] == true,
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
@@ -743,6 +774,7 @@ class RunReport {
     this.blockedRequests = const [],
     this.sandboxRequests = const [],
     this.spamChecks = const [],
+    this.skippedRuns = const [],
   });
 
   final String testName;
@@ -754,6 +786,7 @@ class RunReport {
   final List<RunBlockedRequest> blockedRequests;
   final List<RunSandboxRequest> sandboxRequests;
   final List<RunSpamCheck> spamChecks;
+  final List<RunSkippedRun> skippedRuns;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
@@ -796,6 +829,7 @@ class RunReport {
       blockedRequests: _blockedRequests(report['blocked_requests']),
       sandboxRequests: _sandboxRequests(report['sandbox_requests']),
       spamChecks: _spamChecks(report['spam_checks']),
+      skippedRuns: _skippedRuns(report['skipped_runs']),
       novalidate: report['novalidate'] == true,
       environment: report['environment'] is Map
           ? ResolvedEnvironment.fromJson(

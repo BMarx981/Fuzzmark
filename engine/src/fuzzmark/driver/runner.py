@@ -5,6 +5,9 @@ per viewport in its own context; otherwise it runs once at the runner's default
 viewport (legacy single-viewport behavior). Screenshots from `capture` steps
 land at `<out>/<viewport>/<step>.png` when viewports are configured, or flat
 `<out>/<step>.png` when not.
+
+Rate limits are remembered across contexts, since a fresh context does not
+reset them: Drupal Honeypot counts failures per account or anonymous IP.
 """
 
 from __future__ import annotations
@@ -23,8 +26,11 @@ from ..project.vendors import vendor_url_pattern
 from .guard import Guard
 from .outcomes import (
     DOM_QUIET_JS,
+    RATE_LIMIT_JS,
     REASON_NO_SUBMIT,
+    REASON_RATE_LIMITED,
     REASON_SEVERAL,
+    REASON_SPAM_LIMIT,
     REASON_UNREADABLE,
     REASON_VENDOR_BLOCKED,
     SNAPSHOT_JS,
@@ -33,6 +39,7 @@ from .outcomes import (
     compare,
     judge,
     other_field_rejected,
+    rate_limit_arg,
     snapshot_arg,
     value_change,
 )
@@ -57,7 +64,9 @@ from .models import (
     SELECT_OPTION,
     SPAM_OVER_CAP,
     SPAM_PASSED_ON_RETRY,
+    SPAM_RATE_LIMITED,
     SPAM_REJECTED_AGAIN,
+    SPAM_WAITED_AHEAD,
     SUBMIT,
     VISIT,
     WAIT,
@@ -71,6 +80,7 @@ from .models import (
     VERDICT_ERROR,
     VERDICT_PASS,
     VERDICT_UNDETERMINED,
+    SkippedRun,
     SpamCheck,
     Test,
     Viewport,
@@ -267,6 +277,130 @@ def _sleep_cancellable(
         _check_cancel(cancel)
 
 
+class _RateLimits:
+    """Rate limits met during one run, by the step index of the click that met them.
+
+    Shared by every context of the run, since the site counts per account or
+    visitor IP, not per browser context. `honeypot_s` is the longest limit
+    Drupal Honeypot stated at each step; `spent` names the steps where every
+    further submit would fail or raise the limit, with the reason.
+    """
+
+    def __init__(self) -> None:
+        self.honeypot_s: dict[int, int] = {}
+        self.spent: dict[int, str] = {}
+
+    def note_honeypot(self, idx: int, seconds: int, cap: int) -> None:
+        self.honeypot_s[idx] = max(seconds, self.honeypot_s.get(idx, 0))
+        if seconds > cap:
+            self.spent.setdefault(idx, REASON_SPAM_LIMIT)
+
+    def note_rate_limited(self, idx: int) -> None:
+        self.spent.setdefault(idx, REASON_RATE_LIMITED)
+
+    def blocking(self) -> Optional[tuple[int, str]]:
+        """The first spent step and its reason, or None when a new context may run."""
+        if not self.spent:
+            return None
+        idx = min(self.spent)
+        return idx, self.spent[idx]
+
+
+def _wait_ahead(
+    page,
+    step: FlowStep,
+    idx: int,
+    state: "_ViewportState",
+    limits: Optional[_RateLimits],
+    *,
+    viewport_tag: str | None,
+    spam_checks: Optional[list[SpamCheck]],
+    on_event: Optional[EventCallback],
+    cancel: Optional[threading.Event],
+) -> None:
+    """Before a click, wait out the Honeypot limit an earlier context met at this step.
+
+    Counts from the page's last navigation, which is no earlier than the
+    form was built, so the wait is never too short. A click refused for
+    being too soon would raise the limit for every later context.
+    """
+    limit = limits.honeypot_s.get(idx) if limits is not None else None
+    if limit is None or limit > _SPAM_RETRY_MAX_S:
+        return
+    remaining = limit + 1 - (time.monotonic() - state.loaded_at)
+    if remaining <= 0:
+        return
+    event = {
+        "event": "spam_check",
+        "index": idx,
+        "selector": step.selector,
+        "source": HONEYPOT,
+        "wait_seconds": limit,
+        "viewport": viewport_tag,
+    }
+    _emit(on_event, {**event, "outcome": "waiting_ahead"})
+    _sleep_cancellable(page, remaining, cancel)
+    if spam_checks is not None:
+        spam_checks.append(
+            SpamCheck(
+                step_index=idx,
+                selector=step.selector,
+                source=HONEYPOT,
+                wait_seconds=limit,
+                outcome=SPAM_WAITED_AHEAD,
+                viewport=viewport_tag,
+            )
+        )
+    _emit(on_event, {**event, "outcome": SPAM_WAITED_AHEAD})
+
+
+def _note_rate_limit(
+    page,
+    step: FlowStep,
+    idx: int,
+    limits: Optional[_RateLimits],
+    *,
+    viewport_tag: str | None,
+    spam_checks: Optional[list[SpamCheck]],
+    on_event: Optional[EventCallback],
+) -> None:
+    """After a click, record a flood-control refusal, so later contexts skip this submit."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        hit = page.evaluate(RATE_LIMIT_JS, rate_limit_arg())
+    except PlaywrightError:
+        return
+    if not hit:
+        return
+    if limits is not None:
+        limits.note_rate_limited(idx)
+    if spam_checks is not None:
+        spam_checks.append(
+            SpamCheck(
+                step_index=idx,
+                selector=step.selector,
+                source=hit[0],
+                wait_seconds=0,
+                outcome=SPAM_RATE_LIMITED,
+                viewport=viewport_tag,
+            )
+        )
+    _emit(
+        on_event,
+        {
+            "event": "spam_check",
+            "index": idx,
+            "selector": step.selector,
+            "source": hit[0],
+            "wait_seconds": 0,
+            "outcome": SPAM_RATE_LIMITED,
+            "evidence": hit[1],
+            "viewport": viewport_tag,
+        },
+    )
+
+
 def _honeypot_wait_seconds(page, *, timeout_ms: int) -> Optional[int]:
     """Return the delay in Drupal Honeypot's time-limit error, if the page shows one.
 
@@ -301,6 +435,7 @@ def _honor_spam_wait(
     spam_checks: Optional[list[SpamCheck]],
     on_event: Optional[EventCallback],
     cancel: Optional[threading.Event],
+    limits: Optional[_RateLimits] = None,
 ) -> Optional[str]:
     """Retry a click once after the delay a spam time-limit rejection asks for.
 
@@ -309,12 +444,15 @@ def _honor_spam_wait(
     once sufficed starts failing. Honoring the stated delay (plus one second
     for its whole-second clock) and clicking again gets the real submission
     result. Each rejection is recorded, and delays over `_SPAM_RETRY_MAX_S`
-    are recorded without a retry. Returns the spam outcome, or None when the
-    page showed no time-limit rejection.
+    are recorded without a retry. Each stated limit is noted in `limits`, so
+    later contexts wait it out first. Returns the spam outcome, or None when
+    the page showed no time-limit rejection.
     """
     wait_s = _honeypot_wait_seconds(page, timeout_ms=timeout_ms)
     if wait_s is None:
         return None
+    if limits is not None:
+        limits.note_honeypot(idx, wait_s, _SPAM_RETRY_MAX_S)
     event = {
         "event": "spam_check",
         "index": idx,
@@ -330,6 +468,8 @@ def _honor_spam_wait(
         _sleep_cancellable(page, wait_s + 1, cancel)
         redo()
         again = _honeypot_wait_seconds(page, timeout_ms=timeout_ms)
+        if again is not None and limits is not None:
+            limits.note_honeypot(idx, again, _SPAM_RETRY_MAX_S)
         outcome = SPAM_REJECTED_AGAIN if again is not None else SPAM_PASSED_ON_RETRY
     if spam_checks is not None:
         spam_checks.append(
@@ -454,6 +594,7 @@ class _ViewportState:
         self.responses = _SubmitResponses()
         self.step_index = 0
         self.vendor_blocked = False
+        self.loaded_at = time.monotonic()
 
     def mark_visit(self) -> None:
         self.console_mark = len(self.console_errors)
@@ -524,6 +665,13 @@ def run_flow(
     each field loses its `maxlength` before it is filled, so the server's
     validation is what the outcome judges.
 
+    Rate limits carry across contexts. A Honeypot limit stated at a click is
+    waited out before that click in every later context, recorded in
+    `spam_checks` as `waited_ahead`. A flood-control refusal is recorded as
+    `rate_limited`. Once a step's Honeypot limit passes the retry cap or its
+    flood limit is hit, later contexts are not started and are listed in
+    `RunResult.skipped_runs`.
+
     Requests that would send data to a known form vendor are aborted on
     every environment unless the guard allows vendor submits, and recorded
     in `RunResult.blocked_requests`. An expectation whose submit had one
@@ -560,6 +708,8 @@ def run_flow(
     outcomes: list[OutcomeResult] = []
     blocked_requests: list[BlockedRequest] = []
     sandbox_requests: list[SandboxRequest] = []
+    skipped_runs: list[SkippedRun] = []
+    limits = _RateLimits()
 
     _emit(
         on_event,
@@ -578,6 +728,24 @@ def run_flow(
         )
         try:
             for vp in viewports:
+                spent = limits.blocking()
+                if spent is not None:
+                    skip = SkippedRun(
+                        step_index=spent[0],
+                        reason=spent[1],
+                        viewport=vp.name if tag_with_viewport else None,
+                    )
+                    skipped_runs.append(skip)
+                    _emit(
+                        on_event,
+                        {
+                            "event": "run_skipped",
+                            "index": skip.step_index,
+                            "reason": skip.reason,
+                            "viewport": skip.viewport,
+                        },
+                    )
+                    continue
                 vp_out = out_dir / vp.name if tag_with_viewport else out_dir
                 vp_out.mkdir(parents=True, exist_ok=True)
                 _run_one_viewport(
@@ -602,6 +770,7 @@ def run_flow(
                     outcome_config=outcome_config,
                     blocked_requests=blocked_requests,
                     sandbox_requests=sandbox_requests,
+                    limits=limits,
                 )
         finally:
             browser.close()
@@ -615,6 +784,7 @@ def run_flow(
         spam_checks=spam_checks,
         blocked_requests=blocked_requests,
         sandbox_requests=sandbox_requests,
+        skipped_runs=skipped_runs,
         environment=guard.describe(test),
         assertions=assertions,
         outcomes=outcomes,
@@ -645,6 +815,7 @@ def _run_one_viewport(
     outcome_config: Optional[OutcomeConfig] = None,
     blocked_requests: Optional[list[BlockedRequest]] = None,
     sandbox_requests: Optional[list[SandboxRequest]] = None,
+    limits: Optional[_RateLimits] = None,
 ) -> None:
     guard = guard if guard is not None else Guard()
     blocked_requests = blocked_requests if blocked_requests is not None else []
@@ -739,6 +910,12 @@ def _run_one_viewport(
     )
     state.responses.attach(page)
 
+    def _on_navigated(frame) -> None:
+        if frame == page.main_frame:
+            state.loaded_at = time.monotonic()
+
+    page.on("framenavigated", _on_navigated)
+
     def _on_vendor_route(route) -> None:
         request = route.request
         match = guard.vendor_check(request.method, request.url)
@@ -828,6 +1005,7 @@ def _run_one_viewport(
                 spam_checks=spam_checks,
                 guard=guard,
                 state=state,
+                limits=limits,
             )
             _emit(
                 on_event,
@@ -859,9 +1037,22 @@ def _execute_step(
     spam_checks: Optional[list[SpamCheck]] = None,
     guard: Optional[Guard] = None,
     state: Optional[_ViewportState] = None,
+    limits: Optional[_RateLimits] = None,
 ) -> None:
     guard = guard if guard is not None else Guard()
     state = state if state is not None else _ViewportState([], [], [])
+
+    def _before_click() -> None:
+        _wait_ahead(
+            page, step, idx, state, limits,
+            viewport_tag=viewport_tag, spam_checks=spam_checks, on_event=on_event, cancel=cancel,
+        )
+
+    def _after_click() -> None:
+        _note_rate_limit(
+            page, step, idx, limits,
+            viewport_tag=viewport_tag, spam_checks=spam_checks, on_event=on_event,
+        )
 
     if step.kind == VISIT:
         _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
@@ -924,6 +1115,8 @@ def _execute_step(
             action = lambda: getattr(locator, step.action)(timeout=timeout_ms)
         if state.novalidate:
             _bypass_validation(page)
+        if step.action == CLICK:
+            _before_click()
         before = _snapshot_before(page, state) if submits else None
         spam = None
         if submits:
@@ -941,7 +1134,9 @@ def _execute_step(
                     spam_checks=spam_checks,
                     on_event=on_event,
                     cancel=cancel,
+                    limits=limits,
                 )
+                _after_click()
         finally:
             if submits:
                 state.end_submit()
@@ -954,6 +1149,7 @@ def _execute_step(
 
     if step.kind == SUBMIT:
         guard.check_submit(page.url, step_index=idx, selector=step.selector)
+        _before_click()
         before = _snapshot_before(page, state)
         state.begin_submit()
         try:
@@ -968,7 +1164,9 @@ def _execute_step(
                 spam_checks=spam_checks,
                 on_event=on_event,
                 cancel=cancel,
+                limits=limits,
             )
+            _after_click()
         finally:
             state.end_submit()
         _judge_pending(

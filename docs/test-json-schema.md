@@ -148,6 +148,18 @@ When Honeypot still refuses a click and states a longer limit, the driver
 waits that long and clicks once more; each such wait is listed in the run's
 `spam_checks` and in the app's Spam protection panel, live while it waits.
 
+Honeypot counts failed submissions per account, or per IP for anonymous
+visitors, so a fresh browser context does not reset its limit. When a test
+runs at several viewports, a limit one context met is waited out before the
+same click in each later context (`waited_ahead` in `spam_checks`), so they
+are not refused and the limit stops rising. Drupal's contact flood control
+(by default 5 sent messages an hour) is listed as `rate_limited`, and an
+expectation it refused is `undetermined` with reason `rate-limited`, not a
+rejection. Once Honeypot asks for longer than the driver's 60-second cap, or
+the flood limit is hit, the later contexts are not started; each is listed in
+the run's `skipped_runs` with its viewport and reason (`spam-limit` or
+`rate-limited`). `fuzzmark check` lists skipped runs without failing.
+
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `kind` | `"wait"` | yes | |

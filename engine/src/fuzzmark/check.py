@@ -37,6 +37,7 @@ class CheckResult:
     failed_assertions: tuple[str, ...] = ()
     findings: tuple[str, ...] = ()
     undetermined: tuple[str, ...] = ()
+    skipped: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -85,7 +86,9 @@ def check_test(
         describes each failed check as `step <index> <check>`; `findings`
         describes each finding as `step <index> <verdict>` and `undetermined`
         each undetermined outcome as `step <index> undetermined (<reason>)`,
-        which does not fail the gate. Labels are tagged `@<viewport>` when set.
+        which does not fail the gate. `skipped` describes each context the
+        runner did not start as `step <index> skipped (<reason>)`, which does
+        not fail it either. Labels are tagged `@<viewport>` when set.
     """
     run = _run_flow(
         test,
@@ -116,6 +119,10 @@ def check_test(
         for o in report.outcomes
         if o.get("verdict") == VERDICT_UNDETERMINED
     )
+    skipped = tuple(
+        _tag(f"step {s.get('step_index')} skipped ({s.get('reason')})", s)
+        for s in report.skipped_runs
+    )
     return CheckResult(
         run=run,
         report=report,
@@ -123,6 +130,7 @@ def check_test(
         failed_assertions=failed_assertions,
         findings=findings,
         undetermined=undetermined,
+        skipped=skipped,
     )
 
 

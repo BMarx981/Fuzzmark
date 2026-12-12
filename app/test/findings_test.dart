@@ -338,6 +338,52 @@ void main() {
     expect(spamLabel(3), '3 spam checks');
   });
 
+  testWidgets('the spam panel shows limits carried across runs and runs not started',
+      (tester) async {
+    final merged = mergeSpamChecks(
+      mergeSpamChecks(const [], [
+        RunSpamCheck.fromJson(
+            {..._spam, 'outcome': 'waiting_ahead', 'viewport': 'mobile'}),
+      ]),
+      [
+        RunSpamCheck.fromJson(
+            {..._spam, 'outcome': 'waited_ahead', 'viewport': 'mobile'}),
+      ],
+    );
+    expect(merged.map((c) => c.outcome), ['waited_ahead']);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildLightTheme(),
+      home: Scaffold(
+        body: SpamChecksPanel(
+          checks: [
+            ...merged,
+            RunSpamCheck.fromJson({
+              'step_index': 2,
+              'selector': '#send',
+              'source': 'drupal-contact-flood',
+              'wait_seconds': 0,
+              'outcome': 'rate_limited',
+              'viewport': 'desktop',
+            }),
+          ],
+          skipped: [
+            RunSkippedRun.fromJson(
+                {'step_index': 2, 'reason': 'rate-limited', 'viewport': 'tablet'}),
+          ],
+        ),
+      ),
+    ));
+    expect(find.text('waited out ahead of the click'), findsOneWidget);
+    expect(find.text('refused: too many messages sent'), findsOneWidget);
+    expect(find.text('asked to wait 0 s'), findsNothing);
+    expect(
+        find.text("tablet not run: step 2, the site's flood control refused "
+            'more messages'),
+        findsOneWidget);
+    expect(find.textContaining('were not started'), findsOneWidget);
+  });
+
   testWidgets('blocked vendor requests get their own panel and explain the undetermined',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

@@ -313,6 +313,7 @@ class _LiveResultView extends StatelessWidget {
     final blocked = result?.blockedRequests ?? state.blockedRequests;
     final sandbox = result?.sandboxRequests ?? state.sandboxRequests;
     final spam = result?.spamChecks ?? state.spamChecks;
+    final skipped = result?.skippedRuns ?? const <RunSkippedRun>[];
     final findings = outcomes.where((o) => o.isFinding).length;
     final failedChecks = assertions.where((a) => !a.passed).length;
     return Column(
@@ -381,7 +382,8 @@ class _LiveResultView extends StatelessWidget {
                   assertions: assertions,
                   novalidate: result?.novalidate ?? false,
                 ),
-              if (spam.isNotEmpty) SpamChecksPanel(checks: spam),
+              if (spam.isNotEmpty || skipped.isNotEmpty)
+                SpamChecksPanel(checks: spam, skipped: skipped),
               if (blocked.isNotEmpty) BlockedRequestsPanel(requests: blocked),
               if (sandbox.isNotEmpty) SandboxRequestsPanel(requests: sandbox),
               for (final cap in captures) _CaptureTile(capture: cap),

@@ -92,7 +92,15 @@ HONEYPOT = "honeypot"
 SPAM_PASSED_ON_RETRY = "passed_on_retry"
 SPAM_REJECTED_AGAIN = "rejected_again"
 SPAM_OVER_CAP = "over_cap"
-SPAM_OUTCOMES = (SPAM_PASSED_ON_RETRY, SPAM_REJECTED_AGAIN, SPAM_OVER_CAP)
+SPAM_WAITED_AHEAD = "waited_ahead"
+SPAM_RATE_LIMITED = "rate_limited"
+SPAM_OUTCOMES = (
+    SPAM_PASSED_ON_RETRY,
+    SPAM_REJECTED_AGAIN,
+    SPAM_OVER_CAP,
+    SPAM_WAITED_AHEAD,
+    SPAM_RATE_LIMITED,
+)
 
 DEFAULT_VARIANT = "default"
 MAX_VARIANTS = 100
@@ -220,11 +228,15 @@ class Test:
 
 @dataclass(frozen=True)
 class SpamCheck:
-    """A spam-protection rejection met after a click, and what the runner did.
+    """A spam-protection or rate limit met at a click, and what the runner did.
 
     `wait_seconds` is the delay the site asked for. `outcome` is one of
     `SPAM_OUTCOMES`: the single retry after that delay passed, the retry was
-    rejected again, or the delay exceeded the runner's cap so no retry ran.
+    rejected again, or the delay exceeded the runner's cap so no retry ran;
+    `waited_ahead` when an earlier context's stated limit was waited out
+    before the click, so it was not refused; `rate_limited` when the site
+    refused because too many messages were sent (`source` names the rule,
+    and `wait_seconds` is 0 since no delay was stated).
     """
 
     step_index: int
@@ -232,6 +244,20 @@ class SpamCheck:
     source: str
     wait_seconds: int
     outcome: str
+    viewport: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class SkippedRun:
+    """A run of the flow in one context that the runner did not start.
+
+    An earlier context met a limit at `step_index` that every further submit
+    there would fail or raise: `reason` is `spam-limit` (Honeypot asked for
+    more than the retry cap) or `rate-limited` (the site's flood control).
+    """
+
+    step_index: int
+    reason: str
     viewport: Optional[str] = None
 
 
@@ -363,6 +389,7 @@ class RunResult:
     `blocked_requests` are the requests to known form vendors the driver
     aborted; they are not counted as failed requests. `sandbox_requests` are
     the vendor requests the project's `vendor_sandboxes` let through.
+    `skipped_runs` are the contexts not run because a rate limit was spent.
     """
 
     test_name: str
@@ -373,6 +400,7 @@ class RunResult:
     spam_checks: list[SpamCheck] = field(default_factory=list)
     blocked_requests: list[BlockedRequest] = field(default_factory=list)
     sandbox_requests: list[SandboxRequest] = field(default_factory=list)
+    skipped_runs: list[SkippedRun] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[AssertionResult] = field(default_factory=list)
     outcomes: list[OutcomeResult] = field(default_factory=list)

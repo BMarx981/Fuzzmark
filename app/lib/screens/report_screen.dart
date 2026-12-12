@@ -268,8 +268,12 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                         assertions: report.assertions,
                         novalidate: report.novalidate,
                       ),
-                    if (report.spamChecks.isNotEmpty)
-                      SpamChecksPanel(checks: report.spamChecks),
+                    if (report.spamChecks.isNotEmpty ||
+                        report.skippedRuns.isNotEmpty)
+                      SpamChecksPanel(
+                        checks: report.spamChecks,
+                        skipped: report.skippedRuns,
+                      ),
                     if (report.blockedRequests.isNotEmpty)
                       BlockedRequestsPanel(requests: report.blockedRequests),
                     if (report.sandboxRequests.isNotEmpty)

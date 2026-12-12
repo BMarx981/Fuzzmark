@@ -13,8 +13,8 @@ matches decides the outcome:
 
 Only signals that appeared after the submit count: the runner snapshots the
 page just before the click and again after, and every rule compares the two.
-Spam protection and CAPTCHAs never produce a rejection: when either was met,
-a rule-4 rejection becomes `undetermined` with that reason.
+Spam protection, rate limits, and CAPTCHAs never produce a rejection: when
+one was met, a rule-4 rejection becomes `undetermined` with that reason.
 
 The signal tables are maintained like the crawl exclude list in
 `scanner/exclude.py`: each row is named and described, and each must have a
@@ -54,6 +54,8 @@ REASON_VALUE_CHANGED = "value-changed"
 REASON_OTHER_FIELD = "other-field-rejected"
 REASON_UNREADABLE = "page-unreadable"
 REASON_VENDOR_BLOCKED = "vendor-blocked"
+REASON_RATE_LIMITED = "rate-limited"
+REASON_SPAM_LIMIT = "spam-limit"
 
 RULE_SERVER_ERROR = "5xx"
 RULE_SUCCESS_SELECTOR = "success-selector"
@@ -182,12 +184,29 @@ CAPTCHA_RULES: tuple[SignalRule, ...] = (
 )
 
 
+RATE_LIMIT_RULES: tuple[SignalRule, ...] = (
+    SignalRule(
+        name="drupal-contact-flood",
+        description=(
+            "Drupal core contact form flood control: more sent messages than "
+            "contact.settings flood.limit within flood.interval (5 an hour by default)"
+        ),
+        pattern=r"You cannot send more than \d+ messages? in [^.]+\. Try again later\.",
+    ),
+)
+
+
 CF7_SPAM_STATUSES = frozenset({"spam"})
 CF7_FAILED_STATUSES = frozenset({"failed", "aborted"})
 
 
 ALL_RULES: tuple[SignalRule, ...] = (
-    ERROR_SCREEN_RULES + SUCCESS_RULES + FIELD_WRAPPER_RULES + FORM_ERROR_RULES + CAPTCHA_RULES
+    ERROR_SCREEN_RULES
+    + SUCCESS_RULES
+    + FIELD_WRAPPER_RULES
+    + FORM_ERROR_RULES
+    + CAPTCHA_RULES
+    + RATE_LIMIT_RULES
 )
 
 
@@ -229,7 +248,23 @@ def snapshot_arg(selector: str, config: OutcomeConfig, *, before: bool) -> dict:
         "wrappers": [[r.name, r.selector] for r in FIELD_WRAPPER_RULES],
         "formErrors": [[r.name, r.selector] for r in FORM_ERROR_RULES],
         "captchas": [[r.name, r.selector] for r in CAPTCHA_RULES],
+        "rateLimits": rate_limit_arg(),
     }
+
+
+def rate_limit_arg() -> list[list[str]]:
+    """The argument `RATE_LIMIT_JS` takes, and the snapshot's rate-limit rows."""
+    return [[r.name, r.pattern] for r in RATE_LIMIT_RULES]
+
+
+RATE_LIMIT_JS = r"""(rules) => {
+  const body = document.body ? (document.body.innerText || '') : '';
+  for (const [name, pattern] of rules) {
+    const m = new RegExp(pattern).exec(body);
+    if (m) return [name, m[0].length > 200 ? m[0].slice(0, 197) + '...' : m[0]];
+  }
+  return null;
+}"""
 
 
 SNAPSHOT_JS = r"""(arg) => {
@@ -322,6 +357,11 @@ SNAPSHOT_JS = r"""(arg) => {
   }
 
   const captchas = arg.captchas.filter(([, sel]) => query(sel).length).map(([name]) => name);
+  const rateLimits = [];
+  for (const [name, pattern] of arg.rateLimits || []) {
+    const m = new RegExp(pattern).exec(body);
+    if (m) rateLimits.push([name, clip(m[0])]);
+  }
   const cf7 = document.querySelector('form.wpcf7-form[data-status]');
 
   return {
@@ -333,6 +373,7 @@ SNAPSHOT_JS = r"""(arg) => {
     success,
     formErrors,
     captchas,
+    rateLimits,
     cf7Status: cf7 ? cf7.getAttribute('data-status') : null,
   };
 }"""
@@ -449,6 +490,8 @@ def judge(
 
 
 def _blocked_reason(before: dict, after: dict, spam: bool) -> Optional[str]:
+    if _new_pairs(before.get("rateLimits") or [], after.get("rateLimits") or []):
+        return REASON_RATE_LIMITED
     if (before.get("captchas") or after.get("captchas")):
         return REASON_CAPTCHA
     if spam or after.get("cf7Status") in CF7_SPAM_STATUSES:

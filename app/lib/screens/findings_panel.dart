@@ -229,14 +229,29 @@ const _spamOutcomeText = {
   'passed_on_retry': 'passed on retry',
   'rejected_again': 'rejected again after waiting',
   'over_cap': "not retried: delay over the runner's cap",
+  'waiting_ahead': 'waiting out the limit first',
+  'waited_ahead': 'waited out ahead of the click',
+  'rate_limited': 'refused: too many messages sent',
+};
+
+const _skipReasonText = {
+  'spam-limit': "Honeypot asked for longer than the runner's cap",
+  'rate-limited': "the site's flood control refused more messages",
 };
 
 /// Spam-protection time limits the runner met (Drupal Honeypot), shared by
 /// the run and report screens. A check still `retrying` is a wait under way.
 class SpamChecksPanel extends StatelessWidget {
-  const SpamChecksPanel({super.key, required this.checks});
+  const SpamChecksPanel({
+    super.key,
+    required this.checks,
+    this.skipped = const [],
+  });
 
   final List<RunSpamCheck> checks;
+
+  /// Runs the engine did not start because a limit was spent.
+  final List<RunSkippedRun> skipped;
 
   @override
   Widget build(BuildContext context) {
@@ -279,13 +294,33 @@ class SpamChecksPanel extends StatelessWidget {
                       fontSize: 12,
                     ),
                   ),
-                  Text(
-                    'asked to wait ${s.waitSeconds} s',
-                    style: FuzzText.caption.copyWith(color: c.textSecondary),
-                  ),
+                  if (s.waitSeconds > 0)
+                    Text(
+                      'asked to wait ${s.waitSeconds} s',
+                      style: FuzzText.caption.copyWith(color: c.textSecondary),
+                    ),
                   outcomeBadge(context, 'spam',
                       text: _spamOutcomeText[s.outcome] ?? s.outcome),
                 ],
+              ),
+            ),
+          for (final s in skipped)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text(
+                '${s.viewport ?? 'This run'} not run: step ${s.stepIndex}, '
+                '${_skipReasonText[s.reason] ?? s.reason}',
+                style: FuzzText.caption.copyWith(color: c.textPrimary),
+              ),
+            ),
+          if (skipped.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Every further submit there would be refused or raise the '
+                "limit, so the runs after it were not started. Run again once "
+                "the site's limit has passed.",
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
               ),
             ),
           if (unresolved)

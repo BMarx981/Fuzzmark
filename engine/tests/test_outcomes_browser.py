@@ -73,6 +73,11 @@ RULE_CASES: dict[str, tuple[str, str]] = {
         "formErrors",
     ),
     "role-alert": ('<div role="alert">Something went wrong.</div>', "formErrors"),
+    "drupal-contact-flood": (
+        '<div class="messages messages--error"><div role="alert">You cannot send more than '
+        '<em class="placeholder">5</em> messages in 1 hour. Try again later.</div></div>',
+        "rateLimits",
+    ),
     "recaptcha": ('<div class="g-recaptcha" data-sitekey="x"></div>', "captchas"),
     "hcaptcha": ('<div class="h-captcha" data-sitekey="x"></div>', "captchas"),
     "turnstile": ('<div class="cf-turnstile" data-sitekey="x"></div>', "captchas"),

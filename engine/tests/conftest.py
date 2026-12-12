@@ -155,6 +155,25 @@ _AJAX_FORM_HTML = b'''<!doctype html>
 
 _HONEYPOT_TOKENS: dict[str, float] = {}
 _HONEYPOT_LOCK = threading.Lock()
+_FLOOD_SENT: dict[str, int] = {}
+
+
+def _flood_page(key: str, limit: int, message: str, sent: bool) -> bytes:
+    error = (
+        ""
+        if sent or not message
+        else f'<div class="messages messages--error"><div role="alert">{html.escape(message)}</div></div>'
+    )
+    form = (
+        ""
+        if sent
+        else (
+            f'<form method="post" action="/flood-submit?key={html.escape(key)}&amp;limit={limit}">'
+            '<input id="email" name="email"><button id="send" type="submit">Send message</button></form>'
+        )
+    )
+    done = "<p>Your message has been sent.</p>" if sent else ""
+    return f"<!doctype html><html><body>{error}{done}{form}</body></html>".encode()
 
 
 def _honeypot_page(status: str, message: str, form: str) -> bytes:
@@ -206,6 +225,9 @@ class _FixtureHandler(BaseHTTPRequestHandler):
     The status-code form posts to `/status-submit?code=N`, which answers with
     status N; with `mode=fetch` the form posts by fetch and stays on the page.
 
+    The flood form (`/flood-form.html?key=K&limit=N`) sends N messages per
+    key and then answers with Drupal's contact flood-control error.
+
     The Honeypot form issues a token on GET and rejects a POST that arrives
     sooner than `wait` seconds after it (or every POST when `always=1`). A
     rejection restarts the token's clock and re-renders the form with the
@@ -224,6 +246,23 @@ class _FixtureHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(length)
             self._send(code, "text/html; charset=utf-8", f"<p>Status {code}</p>".encode())
+            return
+        if parsed.path == "/flood-submit":
+            query = parse_qs(parsed.query)
+            key = query.get("key", [""])[0]
+            limit = int(query.get("limit", ["5"])[0])
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            with _HONEYPOT_LOCK:
+                sent = _FLOOD_SENT.get(key, 0) < limit
+                if sent:
+                    _FLOOD_SENT[key] = _FLOOD_SENT.get(key, 0) + 1
+            message = (
+                ""
+                if sent
+                else f"You cannot send more than {limit} messages in 1 hour. Try again later."
+            )
+            self._send(200, "text/html; charset=utf-8", _flood_page(key, limit, message, sent))
             return
         if parsed.path != "/honeypot-submit":
             self._send(404, "text/plain", b"not found")
@@ -263,6 +302,12 @@ class _FixtureHandler(BaseHTTPRequestHandler):
                 _HONEYPOT_TOKENS[token] = time.time()
             form = _honeypot_form(parse_qs(parsed.query), token, "")
             self._send(200, "text/html; charset=utf-8", _honeypot_page("idle", "", form))
+            return
+        if parsed.path == "/flood-form.html":
+            query = parse_qs(parsed.query)
+            key = query.get("key", [""])[0]
+            limit = int(query.get("limit", ["5"])[0])
+            self._send(200, "text/html; charset=utf-8", _flood_page(key, limit, "", False))
             return
         if parsed.path == "/status-form.html":
             query = parse_qs(parsed.query)

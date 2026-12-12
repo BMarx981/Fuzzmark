@@ -85,6 +85,8 @@ class Report:
     entries: their verdicts (`pass`, `assertion-failed`) are counted in
     `assertion_counts`, never in `verdict_counts`. `outcomes` are the run's
     expected-outcome results, counted by verdict in `outcome_counts`.
+    `skipped_runs` are contexts the runner did not start because a rate
+    limit was spent.
     """
 
     test_name: str
@@ -95,6 +97,7 @@ class Report:
     spam_checks: list[dict] = field(default_factory=list)
     blocked_requests: list[dict] = field(default_factory=list)
     sandbox_requests: list[dict] = field(default_factory=list)
+    skipped_runs: list[dict] = field(default_factory=list)
     environment: Optional[dict] = None
     assertions: list[dict] = field(default_factory=list)
     outcomes: list[dict] = field(default_factory=list)
@@ -147,6 +150,7 @@ class Report:
             "spam_checks": list(self.spam_checks),
             "blocked_requests": list(self.blocked_requests),
             "sandbox_requests": list(self.sandbox_requests),
+            "skipped_runs": list(self.skipped_runs),
             "environment": self.environment,
             "assertions": list(self.assertions),
             "assertion_counts": self.assertion_counts,

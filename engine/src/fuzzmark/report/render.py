@@ -104,6 +104,7 @@ def render_report(
         spam_checks=list(run_result.get("spam_checks", [])),
         blocked_requests=list(run_result.get("blocked_requests", [])),
         sandbox_requests=list(run_result.get("sandbox_requests", [])),
+        skipped_runs=list(run_result.get("skipped_runs", [])),
         environment=run_result.get("environment"),
         assertions=list(run_result.get("assertions", [])),
         outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
@@ -358,6 +359,13 @@ _SPAM_OUTCOME_TEXT = {
     "passed_on_retry": "passed on retry",
     "rejected_again": "rejected again after waiting",
     "over_cap": "not retried: delay over the runner's cap",
+    "waited_ahead": "waited out ahead of the click",
+    "rate_limited": "refused: too many messages sent",
+}
+
+_SKIP_REASON_TEXT = {
+    "spam-limit": "Honeypot asked for longer than the runner's cap",
+    "rate-limited": "the site's flood control refused more messages",
 }
 
 
@@ -497,24 +505,44 @@ def _render_environment(report: Report) -> str:
 
 
 def _render_spam_checks(report: Report) -> str:
-    if not report.spam_checks:
+    if not report.spam_checks and not report.skipped_runs:
         return ""
     rows = "".join(
-        "<tr><td>{i}</td><td>{v}</td><td>{sel}</td><td>{src}</td><td>{w}s</td><td>{o}</td></tr>".format(
+        "<tr><td>{i}</td><td>{v}</td><td>{sel}</td><td>{src}</td><td>{w}</td><td>{o}</td></tr>".format(
             i=html.escape(str(c.get("step_index", ""))),
             v=html.escape(c.get("viewport") or ""),
             sel=html.escape(c.get("selector") or ""),
             src=html.escape(c.get("source") or ""),
-            w=html.escape(str(c.get("wait_seconds", ""))),
+            w=html.escape(f"{c.get('wait_seconds')}s" if c.get("wait_seconds") else ""),
             o=html.escape(_SPAM_OUTCOME_TEXT.get(c.get("outcome", ""), c.get("outcome", ""))),
         )
         for c in report.spam_checks
     )
-    return (
-        '<section class="errors spam-checks"><h2>Spam protection</h2>'
+    table = (
         "<table><thead><tr><th>step</th><th>viewport</th><th>selector</th>"
         "<th>source</th><th>asked to wait</th><th>outcome</th></tr></thead>"
-        f"<tbody>{rows}</tbody></table></section>"
+        f"<tbody>{rows}</tbody></table>"
+        if report.spam_checks
+        else ""
+    )
+    skipped = ""
+    if report.skipped_runs:
+        items = "".join(
+            "<li>{v} not run: step {i}, {r}</li>".format(
+                v=html.escape(s.get("viewport") or "this run"),
+                i=html.escape(str(s.get("step_index", ""))),
+                r=html.escape(_SKIP_REASON_TEXT.get(s.get("reason", ""), s.get("reason", ""))),
+            )
+            for s in report.skipped_runs
+        )
+        skipped = (
+            f'<ul class="skipped-runs">{items}</ul>'
+            "<p>Every further submit there would be refused or raise the limit; "
+            "run again later, once the site's limit has passed.</p>"
+        )
+    return (
+        '<section class="errors spam-checks"><h2>Spam protection</h2>'
+        f"{table}{skipped}</section>"
     )
 
 
