@@ -94,6 +94,9 @@ SPAM_REJECTED_AGAIN = "rejected_again"
 SPAM_OVER_CAP = "over_cap"
 SPAM_OUTCOMES = (SPAM_PASSED_ON_RETRY, SPAM_REJECTED_AGAIN, SPAM_OVER_CAP)
 
+DEFAULT_VARIANT = "default"
+MAX_VARIANTS = 100
+
 
 @dataclass(frozen=True)
 class Viewport:
@@ -149,12 +152,48 @@ class FlowStep:
 
 
 @dataclass(frozen=True)
+class FillOverride:
+    """The value a variant puts in one `fill` step, and what a correct form does with it.
+
+    It replaces the step's value and expectation together: an override with
+    no `expect` leaves the step with none.
+    """
+
+    value: str
+    expect: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        out: dict = {"value": self.value}
+        if self.expect is not None:
+            out["expect"] = self.expect
+        return out
+
+
+@dataclass(frozen=True)
+class Variant:
+    """One more run of a test's flow, with some `fill` steps given other values.
+
+    `fill` maps a selector to its override, in the order the JSON gave them.
+    Each selector is filled by exactly one `fill` step of the flow.
+    """
+
+    id: str
+    fill: dict[str, FillOverride]
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "fill": {sel: o.to_dict() for sel, o in self.fill.items()}}
+
+
+@dataclass(frozen=True)
 class Test:
     """A named flow. Serializes back to the same shape `load_test` accepts.
 
     `novalidate` bypasses the browser's own form validation, so fuzzed values
     reach the server: every form gets `noValidate` before each submit or
     interaction, and each filled field loses its `maxlength` before the fill.
+
+    `variants` run the flow again with other fill values. The flow as written
+    is the default variant, the known-good control.
     """
 
     __test__ = False
@@ -164,6 +203,7 @@ class Test:
     viewports: tuple[Viewport, ...] = ()
     session: Optional[str] = None
     novalidate: bool = False
+    variants: tuple[Variant, ...] = ()
 
     def to_dict(self) -> dict:
         out: dict = {"name": self.name, "flow": [s.to_dict() for s in self.flow]}
@@ -173,6 +213,8 @@ class Test:
             out["session"] = self.session
         if self.novalidate:
             out["novalidate"] = True
+        if self.variants:
+            out["variants"] = [v.to_dict() for v in self.variants]
         return out
 
 

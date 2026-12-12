@@ -534,6 +534,11 @@ def run_flow(
     """
     from playwright.sync_api import sync_playwright
 
+    if test.variants:
+        raise ValueError(
+            f"test {test.name!r} has variants, which this engine does not run yet; "
+            "remove 'variants' to run the flow as written"
+        )
     guard = guard if guard is not None else Guard()
     guard.preflight(test)
 

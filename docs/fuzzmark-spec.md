@@ -137,7 +137,7 @@ A **test** is a named flow. A **flow** is an ordered list of steps. Step kinds:
 - **Wait** a fixed number of seconds (for time-based spam protection on forms).
 - **Capture** the current screen.
 
-The same flow with different field values is a different test. This is the core of how the user expresses "each test has these fields filled or left empty." Tests are saved per project and re-runnable.
+The same flow with different field values is a different case. This is the core of how the user expresses "each test has these fields filled or left empty." A test may carry **variants**: the flow holds known-good values, and each variant names fill steps by selector and gives them other values with their own expected outcomes, so one test covers many values (see §11, item 11). Tests are saved per project and re-runnable.
 
 **Storage format.** Tests are stored as **JSON** — one human-readable, hand-editable file per test (or per suite). The format is the single source of truth: a user can edit a test in place in the app, edit the JSON directly in an editor, commit it to version control, or run it through the app, and all paths operate on the same file. The schema is stable and documented so direct editing is safe — see [`test-json-schema.md`](test-json-schema.md) for the field-by-field reference.
 
@@ -255,6 +255,7 @@ Suggestion
 
 Test
   id, name, flow[]
+  variants[]         (id, fill: { selector: { value, expect } })
 
 FlowStep
   kind             (visit | fill | interact | submit | capture)

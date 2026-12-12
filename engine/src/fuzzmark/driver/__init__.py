@@ -1,6 +1,6 @@
 """Drive a real browser through a flow: visit, fill, interact, submit, wait, capture, expect."""
 
-from .flow import check_expectations, load_test, parse_test
+from .flow import check_expectations, load_test, parse_test, resolve_variant
 from .guard import (
     ALLOW_SECURITY_FLAG,
     ALLOW_SUBMIT_FLAG,
@@ -12,6 +12,7 @@ from .guard import (
 from .outcomes import OutcomeConfig
 from .models import (
     ACCEPTED,
+    DEFAULT_VARIANT,
     EXPECTATIONS,
     FINDING_VERDICTS,
     OUTCOME_ERROR,
@@ -41,6 +42,7 @@ from .models import (
     FILL,
     INTERACT,
     INTERACT_ACTIONS,
+    MAX_VARIANTS,
     SELECT_OPTION,
     SPAM_OUTCOMES,
     SPAM_OVER_CAP,
@@ -54,10 +56,12 @@ from .models import (
     BlockedRequest,
     SandboxRequest,
     CaptureArtifact,
+    FillOverride,
     FlowStep,
     RunResult,
     SpamCheck,
     Test,
+    Variant,
     Viewport,
 )
 from .runner import run_flow
@@ -87,7 +91,12 @@ __all__ = [
     "ALLOW_VENDOR_SUBMIT_FLAG",
     "load_test",
     "parse_test",
+    "resolve_variant",
     "Test",
+    "Variant",
+    "FillOverride",
+    "DEFAULT_VARIANT",
+    "MAX_VARIANTS",
     "FlowStep",
     "RunResult",
     "CaptureArtifact",

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from ..compare import MaskRegion
@@ -23,23 +24,30 @@ from .models import (
     CHECK_RESPONSE_STATUS,
     CHECK_TEXT_VISIBLE,
     CHECK_URL,
+    DEFAULT_VARIANT,
     EXPECT,
     EXPECT_CHECKS,
     FILL,
     INTERACT,
     INTERACT_ACTIONS,
+    MAX_VARIANTS,
     STEP_KINDS,
     SUBMIT,
     VISIT,
     WAIT,
     WAITING_CHECKS,
+    FillOverride,
     FlowStep,
     Test,
+    Variant,
     Viewport,
 )
 
 
 _VIEWPORT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+_VARIANT_KEYS = frozenset({"id", "fill"})
+_OVERRIDE_KEYS = frozenset({"value", "expect"})
 
 _STATUS_CLASS_RE = re.compile(r"^[1-5]xx$")
 
@@ -84,13 +92,21 @@ def parse_test(raw: dict) -> Test:
         raise ValueError("test must have a non-empty 'flow' list")
 
     steps = [_parse_step(s, i) for i, s in enumerate(flow_raw)]
-    if not any(s.kind in (CAPTURE, EXPECT) or s.expect is not None for s in steps):
+    if steps[0].kind != VISIT:
+        raise ValueError("flow must begin with a 'visit' step")
+    variants = _parse_variants(raw.get("variants"), steps)
+    if not any(s.kind in (CAPTURE, EXPECT) or s.expect is not None for s in steps) and not any(
+        o.expect is not None for v in variants for o in v.fill.values()
+    ):
         raise ValueError(
             "flow must contain at least one 'capture' or 'expect' step, or a 'fill' with 'expect'"
         )
-    if steps[0].kind != VISIT:
-        raise ValueError("flow must begin with a 'visit' step")
     check_expectations(steps)
+    for variant in variants:
+        try:
+            check_expectations(_apply_variant(steps, variant))
+        except ValueError as exc:
+            raise ValueError(f"variant {variant.id!r}: {exc}") from exc
 
     names = [s.name for s in steps if s.kind == CAPTURE]
     if len(names) != len(set(names)):
@@ -103,8 +119,124 @@ def parse_test(raw: dict) -> Test:
         raise ValueError("'novalidate' must be true or false")
 
     return Test(
-        name=name, flow=steps, viewports=viewports, session=session, novalidate=novalidate
+        name=name,
+        flow=steps,
+        viewports=viewports,
+        session=session,
+        novalidate=novalidate,
+        variants=variants,
     )
+
+
+def resolve_variant(test: Test, variant_id: str) -> list[FlowStep]:
+    """The flow `test` runs for `variant_id`: the flow as written for `default`,
+    else the flow with that variant's overrides applied. Pure.
+
+    Raises `ValueError` for an id the test does not have.
+    """
+    if variant_id == DEFAULT_VARIANT:
+        return list(test.flow)
+    for variant in test.variants:
+        if variant.id == variant_id:
+            return _apply_variant(test.flow, variant)
+    raise ValueError(f"test {test.name!r} has no variant {variant_id!r}")
+
+
+def _apply_variant(steps: list[FlowStep], variant: Variant) -> list[FlowStep]:
+    """Put each override's value and expectation on the fill step it names."""
+    out = []
+    for step in steps:
+        override = variant.fill.get(step.selector) if step.kind == FILL else None
+        if override is not None:
+            step = replace(step, value=override.value, expect=override.expect)
+        out.append(step)
+    return out
+
+
+def _parse_variants(raw: object, steps: list[FlowStep]) -> tuple[Variant, ...]:
+    """Validate the `variants` list against the flow it overrides.
+
+    The flow of a test with variants is the known-good control, so its fills
+    carry no `expect`. Each override names a selector that exactly one fill
+    step fills; an edited flow that breaks that is refused, never repaired.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("'variants' must be a non-empty list when present")
+    if len(raw) > MAX_VARIANTS:
+        raise ValueError(f"a test may have at most {MAX_VARIANTS} variants; this one has {len(raw)}")
+    for i, step in enumerate(steps):
+        if step.kind == FILL and step.expect is not None:
+            raise ValueError(
+                f"step {i} (fill) sets 'expect', but a test with variants keeps its "
+                "expectations on the variants: the flow holds known-good values and is the control"
+            )
+    fill_steps: dict[str, list[int]] = {}
+    for i, step in enumerate(steps):
+        if step.kind == FILL:
+            fill_steps.setdefault(step.selector, []).append(i)
+
+    variants: list[Variant] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(raw):
+        variant = _parse_variant(item, idx, fill_steps)
+        if variant.id in seen:
+            raise ValueError(f"variant ids must be unique within a test; {variant.id!r} repeats")
+        seen.add(variant.id)
+        variants.append(variant)
+    return tuple(variants)
+
+
+def _parse_variant(raw: object, idx: int, fill_steps: dict[str, list[int]]) -> Variant:
+    where = f"variants[{idx}]"
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: must be an object")
+    unknown = raw.keys() - _VARIANT_KEYS
+    if unknown:
+        raise ValueError(f"{where}: unknown keys {sorted(unknown)}; a variant has 'id' and 'fill'")
+    vid = raw.get("id")
+    if not isinstance(vid, str) or not _VIEWPORT_NAME_RE.match(vid):
+        raise ValueError(f"{where}: 'id' must match [A-Za-z0-9][A-Za-z0-9_-]*")
+    if vid == DEFAULT_VARIANT:
+        raise ValueError(f"{where}: 'id' cannot be {DEFAULT_VARIANT!r}, which names the flow as written")
+    where = f"variant {vid!r}"
+    fill_raw = raw.get("fill")
+    if not isinstance(fill_raw, dict) or not fill_raw:
+        raise ValueError(f"{where}: 'fill' must be a non-empty object of selector to override")
+
+    overrides: dict[str, FillOverride] = {}
+    for selector, override_raw in fill_raw.items():
+        if not selector.strip():
+            raise ValueError(f"{where}: an override's selector must be non-empty")
+        found = fill_steps.get(selector, [])
+        if not found:
+            raise ValueError(
+                f"{where} overrides {selector!r}, but no fill step in the flow fills it; "
+                "a variant can only change a value the flow fills"
+            )
+        if len(found) > 1:
+            raise ValueError(
+                f"{where} overrides {selector!r}, which steps {found} all fill; "
+                "a variant can only override a field the flow fills once"
+            )
+        overrides[selector] = _parse_override(override_raw, f"{where} {selector!r}")
+    return Variant(id=vid, fill=overrides)
+
+
+def _parse_override(raw: object, where: str) -> FillOverride:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: an override must be an object with 'value' and optional 'expect'")
+    unknown = raw.keys() - _OVERRIDE_KEYS
+    if unknown:
+        raise ValueError(f"{where}: unknown keys {sorted(unknown)}; an override has 'value' and 'expect'")
+    value = raw.get("value")
+    if not isinstance(value, str):
+        raise ValueError(f"{where}: 'value' must be a string (empty means leave it blank)")
+    expect = raw.get("expect")
+    if expect is not None and expect not in EXPECTATIONS:
+        raise ValueError(f"{where}: 'expect' must be one of {list(EXPECTATIONS)}")
+    return FillOverride(value=value, expect=expect)
 
 
 def check_expectations(steps: list[FlowStep]) -> None:

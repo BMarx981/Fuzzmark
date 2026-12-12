@@ -32,6 +32,7 @@ A test is a JSON object. The required top-level keys are `name` and `flow`; the 
 | `flow` | array | yes | Non-empty list of step objects. |
 | `session` | string | no | Path to a Playwright `storage_state` JSON (produced by `fuzzmark session …`). Replayed into the browser context so the flow runs authenticated. Overrides the CLI `--session` flag when set. |
 | `novalidate` | boolean | no | Default `false`. When `true`, the browser's own form validation is bypassed so values reach the server: every form gets `noValidate` before each submit or interaction, and each field loses its `maxlength` before it is filled. Outcomes then judge the server's validation. Site scripts that validate are left alone, and a native number, date, or colour input still refuses a value it can't hold. |
+| `variants` | array | no | More runs of the same flow with other fill values; see [Variants](#variants). |
 
 ## Flow rules
 
@@ -47,8 +48,9 @@ The loader enforces these whole-flow invariants:
 - **Capture step `name`s must be unique** within a flow — they key screenshots,
   baselines, and report entries.
 
-The runner walks the flow in order, top to bottom. The same flow with different
-field values is a different test.
+The runner walks the flow in order, top to bottom. To run the same flow with
+other field values, give the test `variants` rather than saving a copy per
+value.
 
 ## Step kinds
 
@@ -209,6 +211,70 @@ assertion. All but the last two checks retry for up to `timeout_s` seconds (defa
 { "kind": "expect", "check": "text_visible", "text": "Thank you" }
 { "kind": "expect", "check": "response_status", "status": "2xx" }
 ```
+
+## Variants
+
+A test can carry many values for its fields without a copy per value. The
+flow holds known-good values; each variant names fill steps by selector and
+gives them other values, each with its own expectation.
+
+```json
+{
+  "name": "contact-email",
+  "flow": [
+    { "kind": "visit", "url": "https://fuzzmark-drupal.ddev.site/contact" },
+    { "kind": "fill", "selector": "#edit-name", "value": "Ada Lovelace" },
+    { "kind": "fill", "selector": "#edit-mail", "value": "ada@example.com" },
+    { "kind": "interact", "selector": "#edit-submit", "action": "click" },
+    { "kind": "capture", "name": "after-submit" }
+  ],
+  "variants": [
+    { "id": "email-plus", "fill": { "#edit-mail": { "value": "ada+tag@example.com", "expect": "accepted" } } },
+    { "id": "email-no-at", "fill": { "#edit-mail": { "value": "ada.example.com", "expect": "rejected" } } }
+  ]
+}
+```
+
+A variant object:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `id` | string | yes | Matches `[A-Za-z0-9][A-Za-z0-9_-]*`, unique within the test. `default` is reserved for the flow as written. |
+| `fill` | object | yes | Non-empty. Each key is the selector of a `fill` step in the flow; each value is an override. |
+
+An override:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `value` | string | yes | Replaces the fill step's value. Empty means leave it blank. |
+| `expect` | string | no | `"accepted"` or `"rejected"`, as on a `fill` step. |
+
+The loader holds variants to these rules:
+
+- At most 100 variants. Variant and override objects take only the keys
+  above, so a misspelled key is an error, not silently ignored.
+- **The flow is the control.** In a test with variants, no `fill` step in the
+  flow sets `expect`: the flow holds known-good values, and expectations live
+  on the variants.
+- **An override names exactly one fill step.** Its selector must be the
+  selector of one `fill` step in the flow, not an `interact` and not a
+  selector the flow fills twice. A variant changes values the flow already
+  fills; it cannot add a step.
+- **An override replaces the value and the expectation together.** One
+  without `expect` leaves that step with none, since an expectation belongs
+  to a value.
+- **Each variant's flow passes the flow rules.** With its overrides applied,
+  every variant must satisfy the rules above, so at most one override per
+  submit carries `expect`. Other overrides in the same variant may change
+  known-good values without one.
+
+Variants are matched to steps by selector, not position, so inserting or
+reordering steps leaves them on their fields. If an edit leaves an override
+whose selector no fill step fills, or two do, the test is refused on load,
+naming the variant and the selector; fix the variant or the flow.
+
+The engine does not run variants yet: a run of a test with variants is
+refused, rather than running only the flow as written.
 
 ## Worked example
 
