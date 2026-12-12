@@ -76,3 +76,16 @@ def test_extract_site_finds_form_on_contact_page(fixture_site_url: str) -> None:
         if name != "contact.html"
     )
     assert other_pages_have_no_fields
+
+
+def test_crawl_counts_the_fields_the_extractor_finds(fixture_site_url: str) -> None:
+    site = crawl(
+        fixture_site_url,
+        CrawlBounds(max_depth=3, max_pages=50, respect_robots=False),
+    ).to_dict()
+    counts = {p["url"]: p["field_count"] for p in site["pages"] if p["error"] is None}
+    extracted = {
+        p["url"]: p["field_count"] for p in extract_site(site)["pages"] if "error" not in p
+    }
+    assert counts == extracted
+    assert sorted(set(counts.values())) == [0, 2]

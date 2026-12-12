@@ -379,6 +379,15 @@ def _to_field(raw: dict) -> Field:
     )
 
 
+def count_fields(page) -> int:
+    """Count the fields `extract_fields` would return for a page already loaded.
+
+    Takes a Playwright page and clicks nothing, so it matches a call without
+    `reveal`.
+    """
+    return len(page.evaluate(_EXTRACT_JS))
+
+
 def extract_fields(
     url: str,
     timeout_ms: int = 15000,

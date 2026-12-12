@@ -21,6 +21,13 @@ final engineBootProvider = FutureProvider<void>((ref) async {
   await ref.read(engineProvider).start();
 });
 
+/// The pages of a project's saved scan, by project path. Invalidate it when a
+/// scan or a test is saved. Only read it for a project that has a scan.
+final scannedPagesProvider =
+    FutureProvider.autoDispose.family<List<ScannedPage>, String>(
+  (ref, projectPath) => ref.watch(apiProvider).listScannedPages(projectPath),
+);
+
 /// Resolved on app boot in `main` and injected via `ProviderScope` overrides;
 /// reading without an override is a programming error.
 final recentsProvider = Provider<RecentProjects>((ref) {

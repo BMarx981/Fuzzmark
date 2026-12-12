@@ -18,6 +18,7 @@ from typing import Callable, Optional
 from urllib.robotparser import RobotFileParser
 
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
+from ..extractor.fields import count_fields
 from ..extractor.models import CTA
 from ..jobs import JobCancelled
 from .access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access
@@ -53,6 +54,7 @@ class FetchResult:
     error: str | None = None
     final_url: str | None = None
     access: str | None = None
+    field_count: int | None = None
 
 
 FetchPage = Callable[[str], FetchResult]
@@ -143,6 +145,7 @@ def bfs_crawl(
             ctas=list(result.ctas),
             error=result.error,
             access=result.access,
+            field_count=result.field_count if result.access is None else None,
         )
         if url == landing and result.access == LOGIN_REQUIRED:
             site.login_expired = True
@@ -227,6 +230,7 @@ def _browser_fetcher(
     a script that sends an expired session to the login page is noticed.
     """
     from playwright.sync_api import (
+        Error as PlaywrightError,
         TimeoutError as PlaywrightTimeoutError,
         sync_playwright,
     )
@@ -234,6 +238,12 @@ def _browser_fetcher(
     pw = sync_playwright().start()
     browser = pw.chromium.launch(headless=headless)
     context = browser.new_context(storage_state=session)
+
+    def field_count(page) -> int | None:
+        try:
+            return count_fields(page)
+        except PlaywrightError:
+            return None
 
     def fetch(url: str) -> FetchResult:
         page = context.new_page()
@@ -260,6 +270,7 @@ def _browser_fetcher(
                     status=response.status if response is not None else None,
                     login_form=bool(page.evaluate(LOGIN_FORM_JS)),
                 ),
+                field_count=field_count(page),
             )
         except Exception as exc:
             return FetchResult(error=str(exc))

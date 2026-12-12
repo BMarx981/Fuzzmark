@@ -318,6 +318,17 @@ class TestBfsCrawl:
         assert site.pages[0].error == "boom"
         assert site.pages[0].links == []
 
+    def test_field_count_is_of_the_page_itself(self):
+        pages = {
+            "http://x/": FetchResult(links=["/form", "/members", "/gone"], field_count=0),
+            "http://x/form": FetchResult(field_count=4),
+            # What loaded was the login form, so its fields are not this page's.
+            "http://x/members": FetchResult(access="login-required", field_count=2),
+        }
+        site = bfs_crawl("http://x/", CrawlBounds(), _StubFetcher(pages))
+        assert [p.field_count for p in site.pages] == [0, 4, None, None]
+        assert site.to_dict()["pages"][1]["field_count"] == 4
+
     def test_rate_limit_sleeps_between_visits(self):
         pages = {"http://x/": _r("/a"), "http://x/a": _r()}
         sleeps: list[float] = []

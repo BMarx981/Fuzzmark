@@ -29,6 +29,8 @@ class Page:
 
     `access` is `login-required` when the URL led to a login instead of the
     page, `access-denied` when the server refused it, and None otherwise.
+    `field_count` is None when the fields were not counted: the fetch failed,
+    or what loaded was a login or a refusal rather than this page.
     """
 
     url: str
@@ -39,6 +41,7 @@ class Page:
     ctas: list[CTA] = field(default_factory=list)
     error: Optional[str] = None
     access: Optional[str] = None
+    field_count: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -1,0 +1,221 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/project_screen.dart';
+import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/state/page_tree.dart';
+import 'package:fuzzmark_app/state/providers.dart';
+import 'package:fuzzmark_app/theme.dart';
+
+const _base = 'https://site.test/';
+
+Map<String, dynamic> _page(
+  String path, {
+  String? parent,
+  String? title,
+  int? fields,
+  String? access,
+  List<String> tests = const [],
+}) =>
+    {
+      'url': '$_base$path',
+      'depth': 0,
+      'title': title,
+      'error': null,
+      'parent_url': parent == null ? null : '$_base$parent',
+      'field_count': fields,
+      'access': access,
+      'tests': tests,
+    };
+
+List<(String, int)> _tree(List<Map<String, dynamic>> pages) =>
+    buildPageTree(pages.map(ScannedPage.fromJson).toList())
+        .map((n) => (n.page.url.substring(_base.length), n.level))
+        .toList();
+
+/// Pumps the project screen over an engine that answers the pages call with
+/// whatever [pages] returns at the time; null means it fails.
+Future<void> _pump(
+  WidgetTester tester,
+  List<Map<String, dynamic>>? Function() pages, {
+  List<String> tests = const [],
+  String? scan = 'scan.json',
+}) async {
+  tester.view.physicalSize = const Size(1200, 1000);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final api = FuzzmarkApi(
+    baseUri: Uri.parse('http://engine'),
+    client: MockClient((request) async {
+      expect(request.url.path, '/api/projects/pages');
+      final body = pages();
+      return body == null
+          ? http.Response('{"error": "scan file not found"}', 400)
+          : http.Response(jsonEncode({'base_url': _base, 'pages': body}), 200);
+    }),
+  );
+  await tester.pumpWidget(ProviderScope(
+    overrides: [apiProvider.overrideWithValue(api)],
+    child: MaterialApp(
+      theme: buildLightTheme(),
+      home: ProjectScreen(
+        project: FuzzmarkProject.fromJson({
+          'path': '/work/site/project.json',
+          'name': 'site',
+          'base_url': _base,
+          'scan': scan,
+          'tests': tests,
+        }),
+        onClose: () {},
+        onSwitchProject: (_) async {},
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('buildPageTree', () {
+    test('puts each page under the one it was found on, in scan order', () {
+      expect(
+        _tree([
+          _page(''),
+          _page('a', parent: ''),
+          _page('b', parent: ''),
+          _page('a/1', parent: 'a'),
+          _page('a/1/x', parent: 'a/1'),
+          _page('a/2', parent: 'a'),
+        ]),
+        [('', 0), ('a', 1), ('a/1', 2), ('a/1/x', 3), ('a/2', 2), ('b', 1)],
+      );
+    });
+
+    test('a page whose parent was not saved starts at the top level', () {
+      expect(
+        _tree([
+          _page(''),
+          _page('deep', parent: 'left-out'),
+          _page('deep/1', parent: 'deep'),
+        ]),
+        [('', 0), ('deep', 0), ('deep/1', 1)],
+      );
+    });
+
+    test('pages that name each other as parent all show once', () {
+      expect(
+        _tree([
+          _page('a', parent: 'b'),
+          _page('b', parent: 'a'),
+          _page('c', parent: 'c'),
+        ]),
+        [('c', 0), ('a', 0), ('b', 1)],
+      );
+    });
+  });
+
+  testWidgets('pages show their fields and tests; other tests are apart',
+      (tester) async {
+    await _pump(
+      tester,
+      () => [
+        _page('', title: 'Home', fields: 0),
+        _page('contact',
+            parent: '', title: 'Contact', fields: 4, tests: ['tests/contact.json']),
+        _page('search?q=1', parent: '', fields: 1),
+        _page('members', parent: '', title: 'Log in', access: 'login-required'),
+      ],
+      tests: ['tests/contact.json', 'tests/old.json'],
+    );
+    expect(find.text('4 pages · 2 with form fields'), findsOneWidget);
+    expect(find.text('no fields'), findsOneWidget);
+    expect(find.text('4 fields'), findsOneWidget);
+    expect(find.text('1 field'), findsOneWidget);
+    expect(find.text('needs a login'), findsOneWidget);
+    expect(find.text('/contact'), findsOneWidget);
+    expect(find.text('/search?q=1'), findsOneWidget);
+
+    final other = tester.getTopLeft(find.text('Other tests')).dy;
+    expect(tester.getTopLeft(find.text('tests/contact.json')).dy, lessThan(other));
+    expect(tester.getTopLeft(find.text('tests/old.json')).dy, greaterThan(other));
+
+    await tester.tap(find.byTooltip('Run test').first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath,
+        'tests/contact.json');
+  });
+
+  testWidgets('a scan without counts asks for a re-scan instead of saying zero',
+      (tester) async {
+    await _pump(tester, () => [_page('', title: 'Home')]);
+    expect(find.textContaining('re-scan to see which have form fields'),
+        findsOneWidget);
+    expect(find.text('no fields'), findsNothing);
+    expect(find.textContaining('No tests yet'), findsOneWidget);
+    expect(find.text('Other tests'), findsNothing);
+  });
+
+  testWidgets('tests stay reachable when the scan cannot be read',
+      (tester) async {
+    var broken = true;
+    await _pump(
+      tester,
+      () => broken ? null : [_page('', title: 'Home', tests: ['tests/a.json'])],
+      tests: ['tests/a.json'],
+    );
+    expect(find.text('scan file not found'), findsOneWidget);
+    expect(find.text('tests/a.json'), findsOneWidget);
+
+    broken = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('scan file not found'), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('tests/a.json'), findsOneWidget);
+  });
+
+  testWidgets('without a scan there is nothing to load, and tests still list',
+      (tester) async {
+    await _pump(tester, () => fail('asked for pages'),
+        scan: null, tests: ['tests/a.json']);
+    expect(find.text('No pages yet'), findsOneWidget);
+    expect(find.text('tests/a.json'), findsOneWidget);
+  });
+
+  testWidgets('a long site scrolls, and deep pages keep their title',
+      (tester) async {
+    final pages = [
+      _page('', title: 'Home', fields: 0),
+      for (var i = 1; i < 60; i++)
+        _page('p$i',
+            parent: i == 1 ? '' : 'p${i - 1}', title: 'Page $i', fields: 1),
+    ];
+    await _pump(tester, () => pages);
+    await tester.scrollUntilVisible(find.text('Page 59'), 400,
+        scrollable: find.byType(Scrollable).first);
+    expect(tester.getSize(find.text('Page 59')).width, greaterThan(40));
+  });
+
+  testWidgets('settings start closed and open with everything in them',
+      (tester) async {
+    await _pump(tester, () => [_page('')]);
+    expect(find.text('Vendor sandboxes'), findsNothing);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Environment',
+      'Success signal',
+      'Vendor sandboxes',
+      'Login',
+      'Project file',
+      'Scan file',
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+  });
+}

@@ -115,8 +115,10 @@ void main() {
 
     expect(find.byType(ScanScreen), findsNothing);
     expect(find.text('new shop'), findsOneWidget);
-    expect(find.text('/work/new/project.json'), findsOneWidget);
     expect(find.text('old shop'), findsNothing);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('/work/new/project.json'), findsOneWidget);
     expect(find.textContaining('Created "new shop"'), findsOneWidget);
     expect(recents.paths.first, '/work/new/project.json');
 
@@ -140,8 +142,8 @@ void main() {
     await tester.tap(find.text('Save 1 page'));
     await tester.pumpAndSettle();
     expect(engine.sentTo('/api/projects/scan/save').single['path'], _old['path']);
-    expect(find.text('/work/new/project.json'), findsOneWidget);
-    expect(find.text('(not saved yet)'), findsOneWidget);
+    expect(find.text('new shop'), findsOneWidget);
+    expect(find.text('No pages yet'), findsOneWidget);
   });
 
   testWidgets('staying with an unsaved scan creates nothing', (tester) async {

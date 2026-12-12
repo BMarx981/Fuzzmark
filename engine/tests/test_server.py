@@ -353,6 +353,43 @@ class TestPagesRoute:
         ]
         assert body["pages"][0]["title"] == "Home"
 
+    def test_pages_carry_parent_access_and_field_count(self, tmp_path: Path) -> None:
+        path = self._project_with_scan(tmp_path)
+        scan = json.loads((tmp_path / "scan.json").read_text(encoding="utf-8"))
+        scan["pages"][1] |= {"field_count": 3, "access": "login-required"}
+        (tmp_path / "scan.json").write_text(json.dumps(scan), encoding="utf-8")
+        home, about = dispatch("POST", "/api/projects/pages", {"path": path})["pages"]
+        assert about["parent_url"] == "http://example.test/"
+        assert (about["field_count"], about["access"]) == (3, "login-required")
+        # A scan saved before counts were recorded says nothing, not zero.
+        assert (home["field_count"], home["access"]) == (None, None)
+
+    def _save_test(self, path: str, name: str, *urls: str) -> None:
+        flow = [{"kind": "visit", "url": u} for u in urls]
+        test = {"name": name, "flow": [*flow, {"kind": "capture", "name": "c"}]}
+        dispatch("POST", "/api/projects/tests/save", {"path": path, "test": test})
+
+    def test_pages_list_the_tests_that_visit_them(self, tmp_path: Path) -> None:
+        path = self._project_with_scan(tmp_path)
+        self._save_test(path, "both", "http://example.test", "http://example.test/about#team")
+        self._save_test(path, "slash", "http://EXAMPLE.test/about/?utm_source=x")
+        self._save_test(path, "twice", "http://example.test/about", "http://example.test/about")
+        self._save_test(path, "elsewhere", "http://example.test/about/team")
+        self._save_test(path, "broken", "http://example.test/about")
+        (tmp_path / "tests" / "broken.json").write_text("{", encoding="utf-8")
+        home, about = dispatch("POST", "/api/projects/pages", {"path": path})["pages"]
+        assert home["tests"] == ["tests/both.json"]
+        assert about["tests"] == ["tests/both.json", "tests/slash.json", "tests/twice.json"]
+
+    def test_a_page_with_its_own_slash_url_keeps_its_tests(self, tmp_path: Path) -> None:
+        path = self._project_with_scan(tmp_path)
+        scan = json.loads((tmp_path / "scan.json").read_text(encoding="utf-8"))
+        scan["pages"].append({"url": "http://example.test/about/", "depth": 1})
+        (tmp_path / "scan.json").write_text(json.dumps(scan), encoding="utf-8")
+        self._save_test(path, "slash", "http://example.test/about/")
+        pages = dispatch("POST", "/api/projects/pages", {"path": path})["pages"]
+        assert [p["tests"] for p in pages] == [[], [], ["tests/slash.json"]]
+
     def test_requires_saved_scan(self, tmp_path: Path) -> None:
         path = str(tmp_path / "project.json")
         dispatch(

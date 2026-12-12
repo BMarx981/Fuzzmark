@@ -1,0 +1,269 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../api/client.dart';
+import '../state/page_tree.dart';
+import '../theme/fuzzmark_tokens.dart';
+
+/// Past this depth pages stop indenting, so their titles keep their room.
+const _maxIndentLevel = 6;
+const _indent = 20.0;
+
+/// The saved scan as a tree: each page with its form field count and, under
+/// it, the tests that visit it.
+class PagesSection extends StatelessWidget {
+  const PagesSection({super.key, required this.pages, required this.onRunTest});
+
+  final List<ScannedPage> pages;
+  final ValueChanged<String> onRunTest;
+
+  String _summary() {
+    final total = pages.length == 1 ? '1 page' : '${pages.length} pages';
+    if (pages.every((p) => p.fieldCount == null)) {
+      return '$total · re-scan to see which have form fields';
+    }
+    final withFields = pages.where((p) => (p.fieldCount ?? 0) > 0).length;
+    return '$total · $withFields with form fields';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Pages', style: FuzzText.title.copyWith(color: c.textPrimary)),
+        const SizedBox(height: 2),
+        Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
+        const SizedBox(height: FuzzSpace.sm),
+        _Card(children: [
+          for (final (:page, :level) in buildPageTree(pages))
+            _PageRow(page: page, level: level, onRunTest: onRunTest),
+        ]),
+      ],
+    );
+  }
+}
+
+/// Tests as a plain list, for the ones no scanned page can show.
+class TestsSection extends StatelessWidget {
+  const TestsSection({
+    super.key,
+    required this.title,
+    required this.tests,
+    required this.onRunTest,
+    this.note,
+  });
+
+  final String title;
+  final String? note;
+  final List<String> tests;
+  final ValueChanged<String> onRunTest;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title, style: FuzzText.title.copyWith(color: c.textPrimary)),
+        if (note case final note?) ...[
+          const SizedBox(height: 2),
+          Text(note, style: FuzzText.caption.copyWith(color: c.textMuted)),
+        ],
+        const SizedBox(height: FuzzSpace.sm),
+        _Card(children: [
+          for (final t in tests)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: FuzzSpace.md, vertical: 4),
+              child: _TestRow(test: t, onRun: () => onRunTest(t)),
+            ),
+        ]),
+      ],
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, child) in children.indexed) ...[
+              if (i > 0) Divider(height: 1, color: c.border),
+              child,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PageRow extends StatelessWidget {
+  const _PageRow({
+    required this.page,
+    required this.level,
+    required this.onRunTest,
+  });
+
+  final ScannedPage page;
+  final int level;
+  final ValueChanged<String> onRunTest;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final path = _pathOf(page.url);
+    final title = page.title;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        FuzzSpace.md + _indent * math.min(level, _maxIndentLevel),
+        10,
+        FuzzSpace.md,
+        10,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              if (level > 0) ...[
+                Icon(Icons.subdirectory_arrow_right,
+                    size: 14, color: c.textMuted),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Tooltip(
+                  message: page.url,
+                  waitDuration: const Duration(milliseconds: 600),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title == null || title.isEmpty ? path : title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FuzzText.body.copyWith(color: c.textPrimary),
+                      ),
+                      if (title != null && title.isNotEmpty)
+                        Text(
+                          path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: FuzzText.mono.copyWith(color: c.textMuted),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_status(context) case final status?) ...[
+                const SizedBox(width: FuzzSpace.sm),
+                status,
+              ],
+            ],
+          ),
+          for (final t in page.tests)
+            _TestRow(test: t, onRun: () => onRunTest(t)),
+        ],
+      ),
+    );
+  }
+
+  /// The field count, or why there is none; null for a page from a scan that
+  /// did not count fields.
+  Widget? _status(BuildContext context) {
+    final c = context.fuzz;
+    Widget note(String text) =>
+        Text(text, style: FuzzText.caption.copyWith(color: c.textMuted));
+    if (page.access == 'login-required') return note('needs a login');
+    if (page.access == 'access-denied') return note('access denied');
+    return switch (page.fieldCount) {
+      null => null,
+      0 => note('no fields'),
+      final n => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: c.accentBg,
+            borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+          ),
+          child: Text(
+            n == 1 ? '1 field' : '$n fields',
+            style: FuzzText.caption
+                .copyWith(color: c.accentText, fontWeight: FontWeight.w500),
+          ),
+        ),
+    };
+  }
+}
+
+class _TestRow extends StatelessWidget {
+  const _TestRow({required this.test, required this.onRun});
+
+  final String test;
+  final VoidCallback onRun;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: onRun,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.description_outlined,
+                      size: 16, color: c.textSecondary),
+                  const SizedBox(width: FuzzSpace.sm),
+                  Expanded(
+                    child: Text(
+                      test,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: FuzzText.mono.copyWith(color: c.textPrimary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Run test',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.play_arrow, color: c.accentText),
+          onPressed: onRun,
+        ),
+      ],
+    );
+  }
+}
+
+/// The URL without its scheme and host, which the project shows once above.
+String _pathOf(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return url;
+  final path = uri.path.isEmpty ? '/' : uri.path;
+  return uri.hasQuery ? '$path?${uri.query}' : path;
+}

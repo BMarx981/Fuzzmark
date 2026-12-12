@@ -103,7 +103,7 @@ void main() {
     expect(find.byType(ScanScreen), findsNothing);
     expect(engine.saved?['page_count'], 2);
     expect(find.textContaining('Saved 2 pages'), findsOneWidget);
-    expect(find.text('Run a scan first to enable the test builder.'), findsNothing);
+    expect(find.text('No pages yet'), findsNothing);
     expect(find.text('Re-scan'), findsOneWidget);
   });
 

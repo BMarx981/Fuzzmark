@@ -162,6 +162,9 @@ void main() {
     // Projects screen: open the project from recents.
     await _waitFor(tester, find.text(projectPath));
     await _tap(tester, find.text(projectPath));
+    await _waitFor(tester, find.text('Settings'));
+    expect(find.textContaining('local environment'), findsOneWidget);
+    await _tap(tester, find.text('Settings'));
     await _waitFor(tester, find.text('Success signal'));
     expect(find.textContaining('local · ${Uri.parse(_site).host} (from the host table)'), findsOneWidget);
     expect(find.text('(none: CMS rules only)'), findsOneWidget);

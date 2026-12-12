@@ -5,6 +5,7 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'pages_section.dart';
 import 'run_screen.dart';
 import 'scan_screen.dart';
 import 'test_builder_screen.dart';
@@ -28,13 +29,19 @@ class ProjectScreen extends ConsumerStatefulWidget {
 class _ProjectScreenState extends ConsumerState<ProjectScreen> {
   late FuzzmarkProject _project = widget.project;
 
+  /// A scan or a test was saved, so the pages need reading again.
+  void _contentUpdated(FuzzmarkProject project) {
+    setState(() => _project = project);
+    ref.invalidate(scannedPagesProvider(project.path));
+  }
+
   Future<void> _openScan() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ScanScreen(
           project: _project,
           onClose: () => Navigator.of(context).pop(),
-          onProjectUpdated: (p) => setState(() => _project = p),
+          onProjectUpdated: _contentUpdated,
           onSwitchProject: widget.onSwitchProject,
         ),
       ),
@@ -47,7 +54,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         builder: (_) => TestBuilderScreen(
           project: _project,
           onClose: () => Navigator.of(context).pop(),
-          onProjectUpdated: (p) => setState(() => _project = p),
+          onProjectUpdated: _contentUpdated,
         ),
       ),
     );
@@ -143,165 +150,191 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
         title: Text(_project.name, style: FuzzText.title.copyWith(color: c.textPrimary)),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(FuzzSpace.lg),
-                  decoration: BoxDecoration(
-                    color: c.surface2,
-                    borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-                    border: Border.all(color: c.border, width: 0.5),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      body: SingleChildScrollView(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 840),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      _row(context, 'Base URL', _project.baseUrl),
-                      const SizedBox(height: FuzzSpace.md),
-                      _row(context, 'File', _project.path),
-                      const SizedBox(height: FuzzSpace.md),
-                      _row(context, 'Scan', scan ?? '(not saved yet)'),
-                      const SizedBox(height: FuzzSpace.md),
-                      _row(
-                        context,
-                        'Login',
-                        _project.hasLogin
-                            ? 'saved: scans and tests run logged in'
-                            : '(none: log in from the scan screen)',
+                      Expanded(
+                        child: SelectableText(
+                          _project.baseUrl,
+                          style: FuzzText.mono.copyWith(color: c.textSecondary),
+                        ),
                       ),
-                      const SizedBox(height: FuzzSpace.md),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _row(context, 'Environment', _environmentText()),
-                                const SizedBox(height: FuzzSpace.md),
-                                _row(context, 'Success signal', _successText()),
-                              ],
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _editSettings,
-                            icon: const Icon(Icons.tune, size: 16),
-                            label: const Text('Edit'),
-                          ),
-                        ],
+                      const SizedBox(width: 12),
+                      FilledButton.tonalIcon(
+                        onPressed: scan == null ? null : _openTestBuilder,
+                        icon: const Icon(Icons.add),
+                        label: const Text('New test'),
                       ),
-                      const SizedBox(height: FuzzSpace.md),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: _row(context, 'Vendor sandboxes', _sandboxesText()),
-                          ),
-                          TextButton.icon(
-                            onPressed: _editSandboxes,
-                            icon: const Icon(Icons.dns_outlined, size: 16),
-                            label: const Text('Edit sandboxes'),
-                          ),
-                        ],
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        onPressed: _openScan,
+                        icon: const Icon(Icons.travel_explore),
+                        label: Text(scan == null ? 'Run scan' : 'Re-scan'),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 24),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _openScan,
-                      icon: const Icon(Icons.travel_explore),
-                      label: Text(scan == null ? 'Run scan' : 'Re-scan'),
+                  const SizedBox(height: FuzzSpace.lg),
+                  _settingsPanel(context),
+                  const SizedBox(height: 24),
+                  if (scan == null) ...[
+                    const FuzzStateCard(
+                      kind: FuzzStateKind.empty,
+                      title: 'No pages yet',
+                      message: 'Run a scan to find the site\'s pages. '
+                          'Tests are built from them.',
                     ),
-                    FilledButton.tonalIcon(
-                      onPressed: scan == null ? null : _openTestBuilder,
-                      icon: const Icon(Icons.add),
-                      label: const Text('New test'),
-                    ),
-                  ],
-                ),
-                if (scan == null) ...[
-                  const SizedBox(height: FuzzSpace.sm),
-                  Text(
-                    'Run a scan first to enable the test builder.',
-                    style: FuzzText.caption.copyWith(color: c.textMuted),
-                  ),
+                    ..._testsSection('Tests', tests),
+                  ] else
+                    ..._pages(context, tests),
                 ],
-                const SizedBox(height: 24),
-                Text('Tests', style: FuzzText.title.copyWith(color: c.textPrimary)),
-                const SizedBox(height: FuzzSpace.sm),
-                if (tests.isEmpty)
-                  FuzzStateCard(
-                    kind: FuzzStateKind.empty,
-                    title: 'No tests yet',
-                    message: 'Use "New test" to build one against a scanned page.',
-                    actionLabel: scan == null ? null : 'New test',
-                    actionIcon: scan == null ? null : Icons.add,
-                    onAction: scan == null ? null : _openTestBuilder,
-                  )
-                else
-                  Container(
-                    decoration: BoxDecoration(
-                      color: c.surface2,
-                      borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-                      border: Border.all(color: c.border, width: 0.5),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        FuzzTableRow(
-                          header: true,
-                          cells: const [
-                            FuzzCell(Text('Test'), flex: 5),
-                            FuzzCell(Text(''), flex: 1),
-                          ],
-                        ),
-                        for (final t in tests)
-                          FuzzTableRow(
-                            cells: [
-                              FuzzCell(
-                                InkWell(
-                                  onTap: () => _openRun(t),
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.description_outlined, size: 16, color: c.textSecondary),
-                                      const SizedBox(width: FuzzSpace.sm),
-                                      Expanded(
-                                        child: Text(t, style: FuzzText.mono.copyWith(color: c.textPrimary)),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                flex: 5,
-                              ),
-                              FuzzCell(
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: IconButton(
-                                    tooltip: 'Run test',
-                                    icon: Icon(Icons.play_arrow, color: c.accentText),
-                                    onPressed: () => _openRun(t),
-                                  ),
-                                ),
-                                flex: 1,
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _testsSection(String title, List<String> tests, {String? note}) => [
+        if (tests.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          TestsSection(
+              title: title, note: note, tests: tests, onRunTest: _openRun),
+        ],
+      ];
+
+  /// The site's pages with their tests, then the tests on none of them. When
+  /// the pages can't be read, every test is still listed.
+  List<Widget> _pages(BuildContext context, List<String> tests) {
+    final provider = scannedPagesProvider(_project.path);
+    return ref.watch(provider).when(
+          loading: () => const [
+            FuzzStateCard(
+              kind: FuzzStateKind.loading,
+              title: 'Loading pages…',
+              message: 'Reading the saved scan.',
+            ),
+          ],
+          error: (e, _) => [
+            FuzzErrorBanner(
+                message: e is EngineApiException ? e.message : e.toString()),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => ref.invalidate(provider),
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Try again'),
+              ),
+            ),
+            ..._testsSection('Tests', tests),
+          ],
+          data: (pages) {
+            final onPages = {for (final p in pages) ...p.tests};
+            return [
+              if (tests.isEmpty) ...[
+                Text(
+                  'No tests yet. Use "New test" to build one for a page.',
+                  style: FuzzText.body
+                      .copyWith(color: context.fuzz.textSecondary),
+                ),
+                const SizedBox(height: FuzzSpace.md),
+              ],
+              PagesSection(pages: pages, onRunTest: _openRun),
+              ..._testsSection(
+                'Other tests',
+                tests.where((t) => !onPages.contains(t)).toList(),
+                note: 'These visit no page in the saved scan, or their file '
+                    'can\'t be read.',
+              ),
+            ];
+          },
+        );
+  }
+
+  Widget _settingsPanel(BuildContext context) {
+    final c = context.fuzz;
+    final environment = _project.resolvedEnvironment?.environment ?? 'unknown';
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
+          shape: const Border(),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+          collapsedIconColor: c.textSecondary,
+          iconColor: c.textSecondary,
+          title: Text('Settings',
+              style: FuzzText.heading.copyWith(color: c.textPrimary)),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              '$environment environment · '
+              '${_project.hasLogin ? 'login saved' : 'no login'}',
+              style: FuzzText.caption.copyWith(color: c.textMuted),
+            ),
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _row(context, 'Environment', _environmentText()),
+                      const SizedBox(height: FuzzSpace.md),
+                      _row(context, 'Success signal', _successText()),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _editSettings,
+                  icon: const Icon(Icons.tune, size: 16),
+                  label: const Text('Edit'),
+                ),
+              ],
+            ),
+            const SizedBox(height: FuzzSpace.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _row(context, 'Vendor sandboxes', _sandboxesText()),
+                ),
+                TextButton.icon(
+                  onPressed: _editSandboxes,
+                  icon: const Icon(Icons.dns_outlined, size: 16),
+                  label: const Text('Edit sandboxes'),
+                ),
+              ],
+            ),
+            const SizedBox(height: FuzzSpace.md),
+            _row(
+              context,
+              'Login',
+              _project.hasLogin
+                  ? 'saved: scans and tests run logged in'
+                  : '(none: log in from the scan screen)',
+            ),
+            const SizedBox(height: FuzzSpace.md),
+            _row(context, 'Project file', _project.path),
+            const SizedBox(height: FuzzSpace.md),
+            _row(context, 'Scan file', _project.scan ?? '(not saved yet)'),
+          ],
         ),
       ),
     );

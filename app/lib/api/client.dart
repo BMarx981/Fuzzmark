@@ -130,6 +130,9 @@ class ScannedPage {
     required this.error,
     required this.ctas,
     this.access,
+    this.parentUrl,
+    this.fieldCount,
+    this.tests = const [],
   });
 
   final String url;
@@ -142,6 +145,16 @@ class ScannedPage {
   /// refusal instead of this page; null when it saw the page.
   final String? access;
 
+  /// The page this one was found on; null for where the scan started.
+  final String? parentUrl;
+
+  /// How many form fields the page has, or null when the scan didn't count.
+  final int? fieldCount;
+
+  /// Project-relative paths of the tests that visit this page. Only set on
+  /// pages read from a saved scan.
+  final List<String> tests;
+
   /// Whether the scan saw the page itself.
   bool get isReachable => error == null && access == null;
 
@@ -151,6 +164,11 @@ class ScannedPage {
         title: json['title'] as String?,
         error: json['error'] as String?,
         access: json['access'] as String?,
+        parentUrl: json['parent_url'] as String?,
+        fieldCount: (json['field_count'] as num?)?.toInt(),
+        tests: (json['tests'] as List? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
         ctas: (json['ctas'] as List? ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(ExtractedCta.fromJson)

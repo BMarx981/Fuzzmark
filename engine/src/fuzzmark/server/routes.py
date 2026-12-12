@@ -23,6 +23,7 @@ from ..driver import (
     GuardRefused,
     OutcomeConfig,
     RunResult,
+    VISIT,
     load_test,
     parse_test,
     select_variants,
@@ -54,7 +55,7 @@ from ..project import (
 )
 from ..project.update import SETTINGS
 from ..report import Report, render_report
-from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl
+from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl, normalize_url
 from ..sessions import (
     LoginResult,
     SessionError,
@@ -347,7 +348,10 @@ def _projects_pages(payload: dict) -> dict:
     """Return the pages of a project's saved scan, sans the link graph.
 
     The Test builder uses this to populate its page picker without re-running
-    the crawl. Returns 400 when the project has no scan saved or the file
+    the crawl, and the project screen to show the site as a tree. Each page
+    lists the project-relative paths of the `tests` that visit it. Its
+    `field_count` is null when the scan did not count fields, as in scans
+    saved before counts were recorded. Returns 400 when the project has no scan saved or the file
     referenced by the project no longer exists.
     """
     path = _require_str(payload, "path")
@@ -374,11 +378,54 @@ def _projects_pages(payload: dict) -> dict:
                 "url": raw.get("url"),
                 "depth": raw.get("depth"),
                 "title": raw.get("title"),
+                "parent_url": raw.get("parent_url"),
+                "field_count": raw.get("field_count"),
+                "access": raw.get("access"),
                 "ctas": ctas,
                 "error": raw.get("error"),
+                "tests": [],
             }
         )
+    _attach_tests(project, pages)
     return {"base_url": site_map.get("base_url", project.base_url), "pages": pages}
+
+
+def _attach_tests(project: Project, pages: list[dict]) -> None:
+    """List each test under the scanned pages its flow visits.
+
+    URLs are compared the way the crawl de-duplicates them. A URL that matches
+    no page is tried again without its trailing slash, since a site usually
+    redirects one form to the other and the scan holds only one. A test that
+    does not load, or visits no scanned page, is listed nowhere.
+    """
+    exact: dict[str, dict] = {}
+    loose: dict[str, dict] = {}
+    for page in pages:
+        url = _page_key(page["url"])
+        if url is not None:
+            exact.setdefault(url, page)
+            loose.setdefault(url.rstrip("/"), page)
+    for rel, resolved in zip(project.tests, project.tests_resolved):
+        try:
+            test = load_test(resolved)
+        except (ValueError, OSError):
+            continue
+        for step in test.flow:
+            url = _page_key(step.url) if step.kind == VISIT else None
+            if url is None:
+                continue
+            page = exact.get(url) or loose.get(url.rstrip("/"))
+            if page is not None and rel not in page["tests"]:
+                page["tests"].append(rel)
+
+
+def _page_key(url: object) -> Optional[str]:
+    if not isinstance(url, str):
+        return None
+    try:
+        return normalize_url(url)
+    except ValueError:
+        return None
 
 
 def _jobs_extract_start(payload: dict) -> dict:
