@@ -369,6 +369,12 @@ The MVP bar is **catch, not classify**. Correctly distinguishing size-shift from
 
        Fixes found here land in this step's commit, with the spec and CLAUDE.md marking the phase done.
 
+12. **Navigation** — the site's pages become the center of the project screen, so each screen leads to the next one. Today a finished scan ends at a button named after a file, the project screen shows the scan as a path, and nothing ties a test to its page. Built before item 11's step 7, since both change how the user enters and leaves the test builder. One step per commit:
+    1. **Leaving the scan.** The save button reads "Save pages and continue"; it saves the selected pages and returns to the project screen, where "New test" is enabled. Leaving the scan screen with a finished scan that isn't saved asks first, and offers to save, to leave without saving, or to stay. A scan with no page that could be saved never asks.
+    2. **Pages on the project screen.** The saved scan as a tree built from each page's `parent_url`, each page with its form field count and the tests that visit it. The scanner records the count per page; a page from an older scan shows no count rather than zero. Environment, success signal, sandboxes, login, and file path move into a collapsed settings section.
+    3. **Opening a page.** A page shows its tests, with "New test" (the builder opens with that page picked), "Run" on each test, and "Open in browser".
+    4. **After saving a test.** The builder offers "Run now" alongside returning to the project screen.
+
 ---
 
 ## 12. Open questions

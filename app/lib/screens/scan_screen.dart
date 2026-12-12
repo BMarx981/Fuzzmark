@@ -172,14 +172,43 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       if (!mounted) return;
       _projectUpdated(updated);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Saved ${_selected.length} pages to scan.json')),
+        SnackBar(
+            content: Text('Saved ${_pageCount(_selected.length)}. '
+                'Use "New test" to build a test for one.')),
       );
+      widget.onClose();
     } on EngineApiException catch (e) {
       _setLocalError(e.message);
     } catch (e) {
       _setLocalError(e.toString());
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// Closes the screen, asking first when that would lose a finished scan.
+  Future<void> _leave() async {
+    final result = ref.read(scanControllerProvider(_projectPath)).result;
+    if (!_hasUnsavedPages(result)) {
+      widget.onClose();
+      return;
+    }
+    final choice = await showDialog<_LeaveChoice>(
+      context: context,
+      builder: (_) => _LeaveDialog(
+        pageCount: result!.pages.length,
+        selectedCount: _selected.length,
+        hasSavedScan: _project.scan != null,
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case _LeaveChoice.save:
+        await _saveSelection();
+      case _LeaveChoice.discard:
+        widget.onClose();
+      case null:
+        break;
     }
   }
 
@@ -256,13 +285,23 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.fuzz;
     ref.listen<ScanState>(
       scanControllerProvider(_projectPath),
       _onControllerState,
     );
     final state = ref.watch(scanControllerProvider(_projectPath));
     final busy = state.isBusy || _saving;
+    return PopScope(
+      canPop: !busy && !_hasUnsavedPages(state.result),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !busy) _leave();
+      },
+      child: _scaffold(context, state, busy),
+    );
+  }
+
+  Widget _scaffold(BuildContext context, ScanState state, bool busy) {
+    final c = context.fuzz;
     final errorMessage = _localError ?? state.errorMessage;
     return Scaffold(
       backgroundColor: c.surface0,
@@ -274,7 +313,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: busy ? null : widget.onClose,
+          onPressed: busy ? null : _leave,
         ),
         title: Text('Scan — ${widget.project.name}',
             style: FuzzText.title.copyWith(color: c.textPrimary)),
@@ -556,8 +595,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             const Spacer(),
             FilledButton.icon(
               onPressed: _saving || _selected.isEmpty ? null : _saveSelection,
-              icon: const Icon(Icons.save),
-              label: const Text('Save scan.json'),
+              icon: const Icon(Icons.arrow_forward),
+              label: const Text('Save pages and continue'),
             ),
           ],
         ),
@@ -605,7 +644,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
     final n = result.loginRequiredCount;
     if (n == 0) return null;
-    final pages = n == 1 ? '1 page' : '$n pages';
+    final pages = _pageCount(n);
     return result.loggedIn
         ? '$pages asked for a login even though the scan was logged in. The '
             'account may not have access, or the site ended the session.'
@@ -750,6 +789,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 }
 
+String _pageCount(int n) => n == 1 ? '1 page' : '$n pages';
+
+/// Whether a finished scan holds a page that could be saved. Saving closes
+/// the screen, so a result still on it has not been saved.
+bool _hasUnsavedPages(ScanResult? result) =>
+    result != null && result.pages.any((p) => p.error == null);
+
 String _pageLine(String url, String? access) => switch (access) {
       'login-required' => 'needs a login: $url',
       'access-denied' => 'access denied: $url',
@@ -778,6 +824,51 @@ Widget _statusBanner(BuildContext context,
       ],
     ),
   );
+}
+
+enum _LeaveChoice { save, discard }
+
+/// Asks what to do with a finished scan before the screen closes. Pops with
+/// null to stay.
+class _LeaveDialog extends StatelessWidget {
+  const _LeaveDialog({
+    required this.pageCount,
+    required this.selectedCount,
+    required this.hasSavedScan,
+  });
+
+  final int pageCount;
+  final int selectedCount;
+  final bool hasSavedScan;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Leave without saving this scan?'),
+      content: SizedBox(
+        width: 420,
+        child: Text(
+          'This scan found ${_pageCount(pageCount)}. '
+          '${hasSavedScan ? 'If you leave without saving, the project keeps the pages from its last saved scan.' : 'If you leave without saving, you will need to scan again before you can build a test.'}',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Stay'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_LeaveChoice.discard),
+          child: const Text('Leave without saving'),
+        ),
+        if (selectedCount > 0)
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(_LeaveChoice.save),
+            child: Text('Save ${_pageCount(selectedCount)}'),
+          ),
+      ],
+    );
+  }
 }
 
 class _SaveAsDraft {
