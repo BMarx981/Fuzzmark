@@ -12,9 +12,13 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
     required this.project,
     required this.onClose,
     required this.onProjectUpdated,
+    this.initialPageUrl,
   });
 
   final FuzzmarkProject project;
+
+  /// The page to start on, as if the user had picked it from the list.
+  final String? initialPageUrl;
   final VoidCallback onClose;
   final ValueChanged<FuzzmarkProject> onProjectUpdated;
 
@@ -23,6 +27,7 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
 }
 
 class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
+  final _pagesScroll = ScrollController();
   List<ScannedPage>? _pages;
   ScannedPage? _selectedPage;
   bool _loadingPages = false;
@@ -57,6 +62,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   @override
   void dispose() {
+    _pagesScroll.dispose();
     for (final c in _values.values) {
       c.dispose();
     }
@@ -95,7 +101,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     try {
       final pages = await ref.read(apiProvider).listScannedPages(widget.project.path);
       if (!mounted) return;
-      setState(() => _pages = pages);
+      setState(() {
+        _pages = pages;
+        _loadingPages = false;
+      });
+      _startOnInitialPage(pages);
     } on EngineApiException catch (e) {
       _setError(e.message);
     } catch (e) {
@@ -103,6 +113,20 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     } finally {
       if (mounted) setState(() => _loadingPages = false);
     }
+  }
+
+  void _startOnInitialPage(List<ScannedPage> pages) {
+    final index = pages.indexWhere((p) => p.url == widget.initialPageUrl);
+    if (index < 0) return;
+    _pickPage(pages[index]);
+    // Rows are equally tall, so scrolling as far through the list as the page
+    // is brings its row into view.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pagesScroll.hasClients || pages.length < 2) return;
+      _pagesScroll.jumpTo(_pagesScroll.position.maxScrollExtent *
+          index /
+          (pages.length - 1));
+    });
   }
 
   Future<void> _pickPage(ScannedPage page) async {
@@ -353,6 +377,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       );
     }
     return ListView.separated(
+      controller: _pagesScroll,
       itemCount: pages.length,
       separatorBuilder: (_, _) => Divider(height: 1, color: c.border),
       itemBuilder: (_, i) {

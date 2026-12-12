@@ -1,0 +1,242 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/page_screen.dart';
+import 'package:fuzzmark_app/screens/project_screen.dart';
+import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/test_builder_screen.dart';
+import 'package:fuzzmark_app/state/providers.dart';
+import 'package:fuzzmark_app/theme.dart';
+
+const _base = 'https://site.test/';
+
+Map<String, dynamic> _page(
+  String path, {
+  String? title,
+  int? fields,
+  String? access,
+  List<String> tests = const [],
+}) =>
+    {
+      'url': '$_base$path',
+      'depth': 1,
+      'title': title,
+      'error': null,
+      'parent_url': path.isEmpty ? null : _base,
+      'field_count': fields,
+      'access': access,
+      'ctas': [
+        {'selector': '#send', 'kind': 'button', 'label': 'Send'},
+      ],
+      'tests': tests,
+    };
+
+/// Answers like the engine. Saving a test adds it to the page it visits.
+class _Engine {
+  _Engine(this.pages);
+
+  final List<Map<String, dynamic>> pages;
+  final tests = <String>[];
+  final extracted = <String>[];
+  final opened = <Uri>[];
+  bool browserOpens = true;
+
+  Map<String, dynamic> get project => {
+        'path': '/work/site/project.json',
+        'name': 'site',
+        'base_url': _base,
+        'scan': 'scan.json',
+        'tests': tests,
+      };
+
+  FuzzmarkApi api() => FuzzmarkApi(
+        baseUri: Uri.parse('http://engine'),
+        client: MockClient.streaming((request, bytes) async {
+          final path = request.url.path;
+          final text = await bytes.bytesToString();
+          final body = text.isEmpty
+              ? <String, dynamic>{}
+              : jsonDecode(text) as Map<String, dynamic>;
+          http.StreamedResponse send(String body, [int status = 200]) =>
+              http.StreamedResponse(Stream.value(utf8.encode(body)), status);
+          http.StreamedResponse reply(Object json) => send(jsonEncode(json));
+          if (path.endsWith('/events')) {
+            final event = {
+              'event': 'finished',
+              'result': {'fields': <Object>[]},
+            };
+            return send('data: ${jsonEncode(event)}\n\n');
+          }
+          switch (path) {
+            case '/api/projects/pages':
+              return reply({'base_url': _base, 'pages': pages});
+            case '/api/jobs/extract':
+              extracted.add(body['url'] as String);
+              return reply({'job_id': 'extract', 'kind': 'extract'});
+            case '/api/projects/tests/save':
+              final test = body['test'] as Map<String, dynamic>;
+              final file = 'tests/${test['name']}.json';
+              final url = ((test['flow'] as List).first as Map)['url'];
+              tests.add(file);
+              (pages.firstWhere((p) => p['url'] == url)['tests'] as List).add(file);
+              return reply(project);
+          }
+          return send('{"error": "no route $path"}', 404);
+        }),
+      );
+}
+
+/// Opens the project screen, then the page called [label] from its tree.
+Future<void> _openPage(WidgetTester tester, _Engine engine, String label) async {
+  tester.view.physicalSize = const Size(1200, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      apiProvider.overrideWithValue(engine.api()),
+      openUrlProvider.overrideWithValue((uri) async {
+        engine.opened.add(uri);
+        return engine.browserOpens;
+      }),
+    ],
+    child: MaterialApp(
+      theme: buildLightTheme(),
+      home: ProjectScreen(
+        project: FuzzmarkProject.fromJson(engine.project),
+        onClose: () {},
+        onSwitchProject: (_) async {},
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(find.text(label), 400,
+      scrollable: find.byType(Scrollable).first);
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+  expect(find.byType(PageScreen), findsOneWidget);
+}
+
+/// Opens the builder from the page and waits for its fields. Closing a job's
+/// event stream finishes in real time, which the fake clock never reaches.
+Future<void> _newTest(WidgetTester tester) async {
+  await tester.tap(find.text('New test'));
+  await tester.pump();
+  for (var i = 0; i < 50 && find.text('Send').evaluate().isEmpty; i++) {
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+  }
+  await tester.pumpAndSettle();
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(find.byIcon(Icons.arrow_back));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('a new test starts on the page and shows there once saved',
+      (tester) async {
+    final engine = _Engine([
+      _page('', title: 'Home', fields: 0),
+      _page('contact', title: 'Contact', fields: 4, tests: <String>[]),
+    ]);
+    await _openPage(tester, engine, 'Contact');
+    expect(find.text('${_base}contact'), findsOneWidget);
+    expect(find.text('4 form fields.'), findsOneWidget);
+    expect(find.text('No tests for this page yet'), findsOneWidget);
+
+    await _newTest(tester);
+    expect(engine.extracted, ['${_base}contact']);
+    expect(find.text('Pick a page'), findsNothing);
+
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    await tester.tap(find.text('Save test'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TestBuilderScreen), findsNothing);
+    expect(find.byType(PageScreen), findsOneWidget);
+    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+    expect(find.text('No tests for this page yet'), findsNothing);
+
+    await _back(tester);
+    expect(find.byType(PageScreen), findsNothing);
+    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+  });
+
+  testWidgets('running a test comes back to the page', (tester) async {
+    await _openPage(
+      tester,
+      _Engine([
+        _page('', title: 'Home', tests: ['tests/home.json']),
+        _page('contact', title: 'Contact', tests: ['tests/contact.json']),
+      ]),
+      'Contact',
+    );
+    expect(find.text('tests/home.json'), findsNothing);
+    await tester.tap(find.byTooltip('Run test'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath,
+        'tests/contact.json');
+    await _back(tester);
+    expect(find.byType(PageScreen), findsOneWidget);
+  });
+
+  testWidgets('the page opens in the browser, or says it could not',
+      (tester) async {
+    final engine = _Engine([_page('a?b=1', title: 'A')]);
+    await _openPage(tester, engine, 'A');
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(engine.opened, [Uri.parse('${_base}a?b=1')]);
+    expect(find.textContaining('Could not open'), findsNothing);
+
+    engine.browserOpens = false;
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not open'), findsOneWidget);
+  });
+
+  testWidgets('only web pages and files are handed to the system',
+      (tester) async {
+    final page = _page('', title: 'Odd')..['url'] = 'tel:+15551234567';
+    final engine = _Engine([page]);
+    await _openPage(tester, engine, 'Odd');
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(engine.opened, isEmpty);
+    expect(find.textContaining('Could not open'), findsOneWidget);
+  });
+
+  testWidgets('a page behind a login says how to reach it', (tester) async {
+    await _openPage(
+      tester,
+      _Engine([_page('members', title: 'Members', access: 'login-required')]),
+      'Members',
+    );
+    expect(find.textContaining('saw a login instead of this page'), findsOneWidget);
+  });
+
+  for (final n in [1, 40, 80]) {
+    testWidgets('the builder shows page $n of 80 picked in its list',
+        (tester) async {
+      final engine = _Engine([
+        for (var i = 1; i <= 80; i++) _page('p$i', title: 'Page $i', fields: 1),
+      ]);
+      await _openPage(tester, engine, 'Page $n');
+      await _newTest(tester);
+      expect(engine.extracted, ['${_base}p$n']);
+      final row = find.widgetWithText(ListTile, 'Page $n').hitTestable();
+      expect(row, findsOneWidget);
+      expect(tester.widget<ListTile>(row).selected, isTrue);
+    });
+  }
+}

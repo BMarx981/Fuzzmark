@@ -158,6 +158,17 @@ class ScannedPage {
   /// Whether the scan saw the page itself.
   bool get isReachable => error == null && access == null;
 
+  /// The URL without its scheme and host.
+  String get path {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    return uri.hasQuery ? '$path?${uri.query}' : path;
+  }
+
+  /// What to call the page: its title, or its path when it has none.
+  String get label => title?.isNotEmpty == true ? title! : path;
+
   factory ScannedPage.fromJson(Map<String, dynamic> json) => ScannedPage(
         url: json['url'] as String,
         depth: (json['depth'] as num).toInt(),

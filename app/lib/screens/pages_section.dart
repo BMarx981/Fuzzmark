@@ -11,11 +11,17 @@ const _maxIndentLevel = 6;
 const _indent = 20.0;
 
 /// The saved scan as a tree: each page with its form field count and, under
-/// it, the tests that visit it.
+/// it, the tests that visit it. Clicking a page opens it.
 class PagesSection extends StatelessWidget {
-  const PagesSection({super.key, required this.pages, required this.onRunTest});
+  const PagesSection({
+    super.key,
+    required this.pages,
+    required this.onOpenPage,
+    required this.onRunTest,
+  });
 
   final List<ScannedPage> pages;
+  final ValueChanged<ScannedPage> onOpenPage;
   final ValueChanged<String> onRunTest;
 
   String _summary() {
@@ -39,7 +45,12 @@ class PagesSection extends StatelessWidget {
         const SizedBox(height: FuzzSpace.sm),
         _Card(children: [
           for (final (:page, :level) in buildPageTree(pages))
-            _PageRow(page: page, level: level, onRunTest: onRunTest),
+            _PageRow(
+              page: page,
+              level: level,
+              onOpen: () => onOpenPage(page),
+              onRunTest: onRunTest,
+            ),
         ]),
       ],
     );
@@ -122,30 +133,27 @@ class _PageRow extends StatelessWidget {
   const _PageRow({
     required this.page,
     required this.level,
+    required this.onOpen,
     required this.onRunTest,
   });
 
   final ScannedPage page;
   final int level;
+  final VoidCallback onOpen;
   final ValueChanged<String> onRunTest;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final path = _pathOf(page.url);
-    final title = page.title;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        FuzzSpace.md + _indent * math.min(level, _maxIndentLevel),
-        10,
-        FuzzSpace.md,
-        10,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
+    final left = FuzzSpace.md + _indent * math.min(level, _maxIndentLevel);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: onOpen,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(left, 10, FuzzSpace.sm, 10),
+            child: Row(children: [
               if (level > 0) ...[
                 Icon(Icons.subdirectory_arrow_right,
                     size: 14, color: c.textMuted),
@@ -159,14 +167,14 @@ class _PageRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        title == null || title.isEmpty ? path : title,
+                        page.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: FuzzText.body.copyWith(color: c.textPrimary),
                       ),
-                      if (title != null && title.isNotEmpty)
+                      if (page.label != page.path)
                         Text(
-                          path,
+                          page.path,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: FuzzText.mono.copyWith(color: c.textMuted),
@@ -179,12 +187,20 @@ class _PageRow extends StatelessWidget {
                 const SizedBox(width: FuzzSpace.sm),
                 status,
               ],
-            ],
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, size: 18, color: c.textMuted),
+            ]),
           ),
-          for (final t in page.tests)
-            _TestRow(test: t, onRun: () => onRunTest(t)),
-        ],
-      ),
+        ),
+        if (page.tests.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(left, 0, FuzzSpace.md, 6),
+            child: Column(children: [
+              for (final t in page.tests)
+                _TestRow(test: t, onRun: () => onRunTest(t)),
+            ]),
+          ),
+      ],
     );
   }
 
@@ -258,12 +274,4 @@ class _TestRow extends StatelessWidget {
       ],
     );
   }
-}
-
-/// The URL without its scheme and host, which the project shows once above.
-String _pathOf(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null) return url;
-  final path = uri.path.isEmpty ? '/' : uri.path;
-  return uri.hasQuery ? '$path?${uri.query}' : path;
 }

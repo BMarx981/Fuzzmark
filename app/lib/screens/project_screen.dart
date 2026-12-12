@@ -5,6 +5,7 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'page_screen.dart';
 import 'pages_section.dart';
 import 'run_screen.dart';
 import 'scan_screen.dart';
@@ -48,11 +49,27 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     );
   }
 
-  Future<void> _openTestBuilder() async {
+  Future<void> _openPage(ScannedPage page) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PageScreen(
+          projectPath: _project.path,
+          page: page,
+          onClose: () => Navigator.of(context).pop(),
+          onNewTest: () => _openTestBuilder(page: page),
+          onRunTest: _openRun,
+        ),
+      ),
+    );
+  }
+
+  /// Opens the test builder, on [page] when there is one.
+  Future<void> _openTestBuilder({ScannedPage? page}) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => TestBuilderScreen(
           project: _project,
+          initialPageUrl: page?.url,
           onClose: () => Navigator.of(context).pop(),
           onProjectUpdated: _contentUpdated,
         ),
@@ -247,7 +264,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                 ),
                 const SizedBox(height: FuzzSpace.md),
               ],
-              PagesSection(pages: pages, onRunTest: _openRun),
+              PagesSection(
+                  pages: pages, onOpenPage: _openPage, onRunTest: _openRun),
               ..._testsSection(
                 'Other tests',
                 tests.where((t) => !onPages.contains(t)).toList(),

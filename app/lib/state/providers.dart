@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api/client.dart';
 import '../engine/engine_process.dart';
@@ -26,6 +27,11 @@ final engineBootProvider = FutureProvider<void>((ref) async {
 final scannedPagesProvider =
     FutureProvider.autoDispose.family<List<ScannedPage>, String>(
   (ref, projectPath) => ref.watch(apiProvider).listScannedPages(projectPath),
+);
+
+/// Opens a URL in the user's own browser; false when nothing could open it.
+final openUrlProvider = Provider<Future<bool> Function(Uri)>(
+  (ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
 );
 
 /// Resolved on app boot in `main` and injected via `ProviderScope` overrides;
