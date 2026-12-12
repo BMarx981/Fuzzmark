@@ -63,10 +63,18 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
     setState(() => _open = project);
   }
 
+  /// Open a project just created from another one's scan screen, closing the
+  /// screens that still belong to the old project.
   Future<void> _switchProject(FuzzmarkProject project) async {
     await ref.read(recentsProvider).add(project.path);
     if (!mounted) return;
     setState(() => _open = project);
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(
+          content: Text('Created "${project.name}". '
+              'Run a scan to find its pages.')),
+    );
   }
 
   void _closeProject() {
@@ -104,6 +112,7 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
         data: (_) => _open == null
             ? ProjectsScreen(onOpen: _openProject)
             : ProjectScreen(
+                key: ObjectKey(_open),
                 project: _open!,
                 onClose: _closeProject,
                 onSwitchProject: _switchProject,

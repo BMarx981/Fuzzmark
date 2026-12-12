@@ -152,12 +152,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   Future<void> _cancelScan() => _controller.cancel();
 
-  Future<void> _saveSelection() async {
+  /// Saves the selected pages to the project; false when that failed.
+  Future<bool> _savePages() async {
     final result = ref.read(scanControllerProvider(_projectPath)).result;
-    if (result == null) return;
+    if (result == null) return false;
     if (_selected.isEmpty) {
       _showError('Select at least one page before saving');
-      return;
+      return false;
     }
     setState(() {
       _saving = true;
@@ -169,14 +170,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             projectPath: widget.project.path,
             siteMap: filtered,
           );
-      if (!mounted) return;
+      if (!mounted) return false;
       _projectUpdated(updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Saved ${_pageCount(_selected.length)}. '
-                'Use "New test" to build a test for one.')),
-      );
-      widget.onClose();
+      return true;
     } on EngineApiException catch (e) {
       _setLocalError(e.message);
     } catch (e) {
@@ -184,23 +180,39 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+    return false;
   }
 
-  /// Closes the screen, asking first when that would lose a finished scan.
-  Future<void> _leave() async {
+  Future<void> _saveSelection() async {
+    if (!await _savePages() || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text('Saved ${_pageCount(_selected.length)}. '
+              'Use "New test" to build a test for one.')),
+    );
+    widget.onClose();
+  }
+
+  /// Asks what to do with a finished scan that isn't saved; null to stay.
+  /// Answers discard without asking when there is nothing to lose.
+  Future<_LeaveChoice?> _askAboutUnsaved() async {
     final result = ref.read(scanControllerProvider(_projectPath)).result;
-    if (!_hasUnsavedPages(result)) {
-      widget.onClose();
-      return;
+    if (result == null || !_hasUnsavedPages(result)) {
+      return _LeaveChoice.discard;
     }
-    final choice = await showDialog<_LeaveChoice>(
+    return showDialog<_LeaveChoice>(
       context: context,
       builder: (_) => _LeaveDialog(
-        pageCount: result!.pages.length,
+        pageCount: result.pages.length,
         selectedCount: _selected.length,
         hasSavedScan: _project.scan != null,
       ),
     );
+  }
+
+  /// Closes the screen, asking first when that would lose a finished scan.
+  Future<void> _leave() async {
+    final choice = await _askAboutUnsaved();
     if (!mounted) return;
     switch (choice) {
       case _LeaveChoice.save:
@@ -212,6 +224,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
   }
 
+  /// Creates a project for the edited URL and opens it in place of this one,
+  /// which keeps its own URL and, if the user saves it, this scan.
   Future<void> _saveAsNewProject() async {
     final draft = await showDialog<_SaveAsDraft>(
       context: context,
@@ -222,7 +236,11 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             : _baseUrl.text.trim(),
       ),
     );
-    if (draft == null) return;
+    if (draft == null || !mounted) return;
+    final choice = await _askAboutUnsaved();
+    if (choice == null || !mounted) return;
+    if (choice == _LeaveChoice.save && !await _savePages()) return;
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _localError = null;
