@@ -79,7 +79,7 @@ _EXTRACT_CTAS_JS = splice(r"""
     const tag = el.tagName.toLowerCase();
     if (tag === 'button') return 'button';
     if (tag === 'input') {
-      const t = (el.getAttribute('type') || 'submit').toLowerCase();
+      const t = el.type;
       if (t === 'submit' || t === 'button') return 'button';
       return null;
     }

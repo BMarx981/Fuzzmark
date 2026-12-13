@@ -101,6 +101,25 @@ def test_native_form_fixture_has_one_submit_cta(fixture_form_url: str) -> None:
     assert ctas[0].label == "Send"
 
 
+def test_inputs_without_a_button_type_are_fields(tmp_path) -> None:
+    """A missing, empty, or unknown input type means text, not submit."""
+    html = tmp_path / "typeless.html"
+    html.write_text(
+        """<!doctype html>
+        <form>
+          <input id="missing" name="a">
+          <input id="empty" name="b" type="">
+          <input id="unknown" name="c" type="fancy">
+          <input id="upper" type="SUBMIT" value="Send">
+          <button id="typeless">Go</button>
+        </form>
+        """,
+        encoding="utf-8",
+    )
+    ctas = extract_ctas(html.as_uri())
+    assert [c.selector for c in ctas] == ["#upper", "#typeless"]
+
+
 def test_extracts_onclick_div(fixture_ctas_url: str) -> None:
     """A styled <div class="btn" onclick> is detected as a button."""
     ctas = extract_ctas(fixture_ctas_url)
