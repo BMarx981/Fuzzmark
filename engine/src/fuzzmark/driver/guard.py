@@ -42,6 +42,7 @@ from ..project.vendors import (
     parse_sandbox,
 )
 from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
+from .payloads import has_placeholder
 from .flow import resolve_variant
 from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, FlowStep, Test
 
@@ -110,7 +111,8 @@ class Guard:
 
     `base_url` and `environment` come from the project; with no project the
     host table alone decides. `security_values` is the set of fill values
-    that count as security payloads. `vendor_sandboxes` are the project's
+    that count as security payloads, retired ones included; a value carrying
+    the `{fzm}` placeholder counts too. `vendor_sandboxes` are the project's
     sandbox portals, whose vendor requests go through.
     """
 
@@ -188,7 +190,8 @@ class Guard:
         return match.rule if match is not None and match.sandbox is None else None
 
     def is_security_value(self, value: Optional[str]) -> bool:
-        return value is not None and value in self.security_values
+        """True for a table's security value, a retired one, or any value carrying `{fzm}`."""
+        return value is not None and (value in self.security_values or has_placeholder(value))
 
     def check_submit(
         self, url: str, *, step_index: int, selector: Optional[str], clicked: bool = False

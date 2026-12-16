@@ -14,6 +14,15 @@ A row's expectation defaults to its category's (see `engine.suggest`). Rows
 set `expect` only to override it: values a real visitor sends that a form
 must accept, and values whose validity depends on the site's own policy,
 which carry `NO_EXPECT`.
+
+Security rows that inject markup or script carry the `{fzm}` placeholder,
+which the runner replaces with a token naming the test, variant, and field
+(see `driver/payloads.py`). They call `__fzm`, a function only Fuzzmark's
+browser defines, and mark their element with `data-fzm`, so a payload left
+in a site's database does nothing visible when a person views it. No row
+opens a dialog or sends a request to another host. The literal payloads they
+replaced are in `RETIRED_SECURITY_VALUES`, which the environment guard still
+refuses on production.
 """
 
 from __future__ import annotations
@@ -53,10 +62,40 @@ _LAYOUT: tuple[Suggestion, ...] = (
 )
 
 
+_TOKEN = "{fzm}"
+
+_SCRIPT_TAG = Suggestion(
+    SECURITY, f"<script data-fzm=\"{_TOKEN}\">__fzm('{_TOKEN}')</script>", "script tag"
+)
+_IMG_ONERROR = Suggestion(
+    SECURITY,
+    f"<img src=x data-fzm=\"{_TOKEN}\" onerror=\"__fzm('{_TOKEN}')\">",
+    "image onerror",
+)
+_ATTRIBUTE_BREAKOUT = Suggestion(
+    SECURITY,
+    f"\" autofocus onfocus=\"__fzm('{_TOKEN}')\" data-fzm=\"{_TOKEN}",
+    "attribute breakout",
+)
+_JAVASCRIPT_URL = Suggestion(SECURITY, f"javascript:__fzm('{_TOKEN}')", "javascript: URL")
+_SQL_STYLE = Suggestion(SECURITY, "' OR '1'='1 --", "SQL-style payload")
+_SQL_QUOTE = Suggestion(SECURITY, f"{_TOKEN}'\"", "SQL quote break")
+
+
+RETIRED_SECURITY_VALUES: frozenset[str] = frozenset({
+    "<script>alert(1)</script>",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+})
+
+
 _GENERIC_TEXT: tuple[Suggestion, ...] = (
-    Suggestion(SECURITY, "<script>alert(1)</script>", "script tag"),
-    Suggestion(SECURITY, "' OR '1'='1 --", "SQL-style payload"),
-    Suggestion(SECURITY, "javascript:alert(1)", "javascript: URL"),
+    _SCRIPT_TAG,
+    _IMG_ONERROR,
+    _ATTRIBUTE_BREAKOUT,
+    _JAVASCRIPT_URL,
+    _SQL_STYLE,
+    _SQL_QUOTE,
     Suggestion(I18N, "naïve café", "accented Latin"),
     Suggestion(I18N, "日本語テスト", "CJK characters"),
     Suggestion(I18N, "مرحبا بالعالم", "RTL Arabic"),
@@ -110,8 +149,8 @@ _URL: tuple[Suggestion, ...] = (
     Suggestion(FORMAT_INVALID, "https://exa mple.com", "internal whitespace"),
     Suggestion(TYPE_SPECIFIC, "https://例え.テスト/パス", "internationalized host", expect=ACCEPTED),
     Suggestion(TYPE_SPECIFIC, "https://user:pass@example.com", "userinfo in authority"),
-    Suggestion(SECURITY, "javascript:alert(1)", "javascript: URL"),
-    Suggestion(SECURITY, "data:text/html,<script>alert(1)</script>", "data: URL with script"),
+    _JAVASCRIPT_URL,
+    Suggestion(SECURITY, f"data:text/html,<script>__fzm('{_TOKEN}')</script>", "data: URL with script"),
     Suggestion(SECURITY, "file:///etc/passwd", "file: URL"),
 )
 
@@ -123,8 +162,9 @@ _PASSWORD: tuple[Suggestion, ...] = (
     Suggestion(TYPE_SPECIFIC, " leading space", "leading whitespace"),
     Suggestion(TYPE_SPECIFIC, "trailing space ", "trailing whitespace"),
     Suggestion(TYPE_SPECIFIC, "a" * 200, "very long password"),
-    Suggestion(SECURITY, "' OR '1'='1 --", "SQL-style payload"),
-    Suggestion(SECURITY, "<script>alert(1)</script>", "script tag"),
+    _SQL_STYLE,
+    _SQL_QUOTE,
+    _SCRIPT_TAG,
     Suggestion(I18N, "пароль🔑", "non-ASCII password"),
 )
 

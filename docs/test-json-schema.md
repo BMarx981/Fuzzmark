@@ -108,6 +108,29 @@ domain, is still judged. When a request to a known form vendor was blocked
 during the submit (see the vendor guard in `project-json-schema.md`), the
 verdict is `undetermined` with reason `vendor-blocked`. To test the server's validation as well as the browser's, set `novalidate` on the test.
 
+#### The `{fzm}` placeholder
+
+Security suggestions that inject markup or script carry the placeholder
+`{fzm}`. Keep it as written: just before filling, the runner replaces it
+with a token made from the test name, the variant id (`default` for the
+control), and the step's selector, `fzm` plus 8 hex characters. The token is
+the same on every run, so captures stay stable, and a token seen in a page
+names the test, variant, and field it came from.
+
+```json
+{ "kind": "fill", "selector": "#edit-name", "value": "<img src=x data-fzm=\"{fzm}\" onerror=\"__fzm('{fzm}')\">" }
+```
+
+The payloads call `__fzm`, which exists only in Fuzzmark's browser, so a
+payload stored by the site does nothing visible when a person views it. No
+built-in payload opens a dialog or sends a request to another host. Any
+value carrying `{fzm}` counts as a security payload, so the environment
+guard refuses it on production, as it does every built-in security value and
+the retired ones (`<script>alert(1)</script>`, `javascript:alert(1)`, and the
+`data:` URL that called `alert`). The run result lists each token it filled
+in `payload_tokens`, with the step, selector, and variant; a run that filled
+none leaves the key out.
+
 ### `interact`
 
 Click a button, toggle a checkbox, or choose a select option. Use `fill` for

@@ -286,6 +286,21 @@ class SkippedRun:
 
 
 @dataclass(frozen=True)
+class PayloadToken:
+    """The token a tokened security payload carried in one fill.
+
+    The fill at `step_index` filled `selector` with a value whose `{fzm}`
+    placeholder became `token`. One row per variant and step, whatever the
+    number of viewports, since the token is the same at each.
+    """
+
+    token: str
+    step_index: int
+    selector: str
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class VariantConsoleMessage(ConsoleMessage):
     """A console message met while running `variant`."""
 
@@ -468,6 +483,9 @@ class RunResult:
     For a test with variants, `variants` holds one row per variant, the
     control first, and every item a variant produced names it in `variant`.
     `page_errors` are plain strings, so only the rows say whose they are.
+
+    `payload_tokens` lists the tokens tokened security payloads were filled
+    with; a run that filled none leaves the key out.
     """
 
     test_name: str
@@ -484,6 +502,7 @@ class RunResult:
     outcomes: list[OutcomeResult] = field(default_factory=list)
     novalidate: bool = False
     variants: list[VariantRun] = field(default_factory=list)
+    payload_tokens: list[PayloadToken] = field(default_factory=list)
 
     @property
     def failed_assertions(self) -> list[AssertionResult]:
@@ -500,6 +519,8 @@ class RunResult:
     def to_dict(self) -> dict:
         out = asdict(self)
         del out["variants"]
+        if not self.payload_tokens:
+            del out["payload_tokens"]
         for items in out.values():
             if isinstance(items, list):
                 for item in items:

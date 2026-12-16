@@ -17,7 +17,7 @@ from .models import (
     SECURITY,
     Suggestion,
 )
-from .tables import TEXTAREA_TABLE, TYPE_TABLES
+from .tables import RETIRED_SECURITY_VALUES, TEXTAREA_TABLE, TYPE_TABLES
 
 
 _TYPED_INPUTS = frozenset(
@@ -231,11 +231,12 @@ def security_values(
     """Every security-category value in the built-in tables, plus those in `tables`.
 
     The environment guard matches fill values against this set, since a saved
-    `fill` step keeps only its value, not the category it came from.
+    `fill` step keeps only its value, not the category it came from. Retired
+    built-in values are included, so tests saved with them stay guarded.
     """
     rows: list[Suggestion] = list(TEXTAREA_TABLE)
     for table in TYPE_TABLES.values():
         rows.extend(table)
     for table in (tables or {}).values():
         rows.extend(table)
-    return frozenset(s.value for s in rows if s.category == SECURITY)
+    return RETIRED_SECURITY_VALUES | frozenset(s.value for s in rows if s.category == SECURITY)

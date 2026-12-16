@@ -32,6 +32,7 @@ from .models import (
     VERDICT_REJECTED_VALID,
     VERDICT_UNDETERMINED,
     OutcomeResult,
+    PayloadToken,
     ASSERTION_FAILED,
     ASSERTION_PASS,
     CAPTURE,
@@ -78,6 +79,7 @@ from .models import (
     VariantRun,
     Viewport,
 )
+from .payloads import PLACEHOLDER, fill_value, has_placeholder, payload_token
 from .runner import run_flow
 
 __all__ = [
@@ -143,6 +145,11 @@ __all__ = [
     "SPAM_WAITED_AHEAD",
     "SPAM_RATE_LIMITED",
     "SkippedRun",
+    "PayloadToken",
+    "PLACEHOLDER",
+    "fill_value",
+    "has_placeholder",
+    "payload_token",
     "Viewport",
     "STEP_KINDS",
     "INTERACT_ACTIONS",

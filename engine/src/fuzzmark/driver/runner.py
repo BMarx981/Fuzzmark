@@ -29,6 +29,7 @@ from ..jobs import JobCancelled
 from ..project.vendors import vendor_url_pattern
 from .flow import resolve_variant
 from .guard import Guard, GuardRefused
+from .payloads import fill_value, has_placeholder, payload_token
 from .outcomes import (
     DOM_QUIET_JS,
     RATE_LIMIT_JS,
@@ -96,6 +97,7 @@ from .models import (
     VERDICT_PASS,
     VERDICT_UNDETERMINED,
     FillOverride,
+    PayloadToken,
     SkippedRun,
     SpamCheck,
     Test,
@@ -615,8 +617,14 @@ class _ViewportState:
         novalidate: bool = False,
         control: bool = False,
         control_refused: frozenset[int] = frozenset(),
+        test_name: str = "",
+        variant: Optional[str] = None,
+        payload_tokens: Optional[list[PayloadToken]] = None,
     ) -> None:
         self.control = control
+        self.test_name = test_name
+        self.variant = variant
+        self.payload_tokens = payload_tokens if payload_tokens is not None else []
         self.control_refused = control_refused
         self.console_errors = console_errors
         self.page_errors = page_errors
@@ -650,6 +658,24 @@ class _ViewportState:
         if self.control:
             fill = FlowStep(kind=FILL, selector=step.selector, value="", expect=ACCEPTED)
             self.pending.append(_Pending(idx, fill, control=True))
+
+    def fill_value(self, step: FlowStep, idx: int) -> str:
+        """The value to fill for `step`, its placeholder replaced by this field's token.
+
+        The first time a step is filled with a token in this variant, the
+        token is recorded in `payload_tokens`.
+        """
+        if not has_placeholder(step.value):
+            return step.value or ""
+        selector = step.selector or ""
+        token = payload_token(self.test_name, self.variant, selector)
+        if not any(
+            t.step_index == idx and t.variant == self.variant for t in self.payload_tokens
+        ):
+            self.payload_tokens.append(
+                PayloadToken(token=token, step_index=idx, selector=selector, variant=self.variant)
+            )
+        return fill_value(step.value, token)
 
     def begin_submit(self) -> None:
         self.responses.open()
@@ -758,6 +784,7 @@ def run_flow(
     blocked_requests: list[BlockedRequest] = []
     sandbox_requests: list[SandboxRequest] = []
     skipped_runs: list[SkippedRun] = []
+    payload_tokens: list[PayloadToken] = []
     limits = _RateLimits()
 
     variant_steps = sum(1 for s in test.flow if s.kind != EXPECT)
@@ -842,6 +869,7 @@ def run_flow(
                     control=variant is None and test.has_control,
                     variant=vid,
                     control_refused=control_refused.get(viewport_tag, frozenset()),
+                    payload_tokens=payload_tokens,
                 )
             except _VariantStopped as exc:
                 stopped = stopped or exc
@@ -917,6 +945,7 @@ def run_flow(
         outcomes=outcomes,
         novalidate=test.novalidate,
         variants=variant_runs,
+        payload_tokens=payload_tokens,
     )
 
 
@@ -965,6 +994,7 @@ def _run_one_viewport(
     control: bool = False,
     variant: Optional[str] = None,
     control_refused: frozenset[int] = frozenset(),
+    payload_tokens: Optional[list[PayloadToken]] = None,
 ) -> None:
     """Run the flow once in a fresh context.
 
@@ -1065,6 +1095,9 @@ def _run_one_viewport(
         novalidate=test.novalidate,
         control=control,
         control_refused=control_refused,
+        test_name=test.name,
+        variant=variant,
+        payload_tokens=payload_tokens,
     )
     state.responses.attach(page)
 
@@ -1236,9 +1269,11 @@ def _execute_step(
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         if state.novalidate:
             locator.evaluate(_DROP_MAXLENGTH_JS, timeout=timeout_ms)
-        locator.fill(step.value or "", timeout=timeout_ms)
+        value = state.fill_value(step, idx)
+        locator.fill(value, timeout=timeout_ms)
         if step.expect is not None:
-            state.pending.append(_pending_fill(locator, step, idx, timeout_ms=timeout_ms))
+            filled = step if value == step.value else replace(step, value=value)
+            state.pending.append(_pending_fill(locator, filled, idx, timeout_ms=timeout_ms))
         return
 
     def _click_again(settle: bool = False) -> None:

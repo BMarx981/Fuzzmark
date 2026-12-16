@@ -58,10 +58,16 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — Phase 11 (variants) done; no next phase planned
+## Scope guardrails — current phase: security oracles
 
-- No phase is in progress. Plan the next one in the spec's §11 before
-  building anything new.
+- In scope: security oracles, the spec's §11, item 14. Tokened payloads
+  that call a function only Fuzzmark's browser defines, then oracles for
+  executed script, injected markup, and database error pages, with their
+  report, agent, skill, and app surfaces. Approved; build the steps in
+  order, one step per commit.
+- An oracle must never fire on an escaped or refused payload. No payload
+  calls `alert` or reaches another host, and the guard keeps refusing every
+  security value on production, the retired literal ones included.
 - Done: Phase 11 (variants), with the spec's item 12 (navigation) and item
   13 (one baseline per capture). Tests without variants stay unchanged: same
   result shape, same baseline keys, same agent output. Two tests in a
@@ -73,8 +79,9 @@ playwright install chromium
   guard, project logins, and the small gaps batch. Session files hold live
   cookies: never commit, print, or put one in a job result. Only the user
   edits `environment` and `vendor_sandboxes`; the allow flags stay CLI-only.
-- Out of scope: security oracles, an in-app chat panel, replaying flows to
-  land on a screen, and variants that override clicks or select options.
+- Out of scope: time-based and blind SQL injection, callbacks to an outside
+  host, an in-app chat panel, replaying flows to land on a screen, and
+  variants that override clicks or select options.
 - `file://` targets count as `local`; fixtures and the smoke test use them.
 - Diff definition of done still holds: zero false positives across 20
   identical captures of an unchanged page, and 100% catch on the breakage
