@@ -104,7 +104,8 @@ class TestSaveTest:
         out = toolset.call("save_test", {"test": changed, "overwrite": True})
         assert out["saved"]["captures"] == ["after-submit", "end"]
 
-        custom = toolset.call("save_test", {"test": {**CHECKOUT, "name": "Pay"},
+        pay_flow = [*CHECKOUT["flow"][:-1], {"kind": "capture", "name": "pay-after-submit"}]
+        custom = toolset.call("save_test", {"test": {**CHECKOUT, "name": "Pay", "flow": pay_flow},
                                             "filename": "tests/flows/pay.json"})
         assert custom["saved"]["path"] == "tests/flows/pay.json"
         with pytest.raises(EngineError, match="non-escaping"):

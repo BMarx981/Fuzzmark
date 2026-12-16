@@ -19,7 +19,10 @@ them in and the rules that go with them.
      `extract_fields` / `extract_ctas` on the page → `suggest_values` →
      `save_test`. Fix and resave if the engine rejects it. A long value
      comes as a `value_ref`; put that on the fill step or variant override in
-     place of `value`.
+     place of `value`. Name each capture after its test (`contact-email-after-submit`,
+     not `after-submit`): every test in a project shares one baselines folder,
+     so a capture name another test already uses is refused. Rename your own
+     capture; never edit the other test.
 3. `run_test`. If it comes back still running, call `wait_job` with its
    `job_id` until it finishes.
 4. Read the report. For every capture in `needs_review`, call `view_capture`

@@ -14,7 +14,16 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
-from ..baselines import ApprovalResult, apply_approval, plan_approval
+from ..baselines import (
+    ApprovalResult,
+    approval_keys,
+    apply_approval,
+    baseline_keys,
+    conflict_message,
+    find_conflicts,
+    other_project_tests,
+    plan_approval,
+)
 from ..compare import DEFAULT_THRESHOLD, MaskRegion
 from ..driver import (
     CAPTURE,
@@ -541,6 +550,9 @@ def _projects_tests_save(payload: dict) -> dict:
     is guaranteed loadable. The file is placed at `<source_dir>/<filename>`
     (default `tests/<sanitized-name>.json`). The project file's `tests` list
     is updated to include the relative path.
+
+    A test that would share a baseline file with another test in the project
+    answers 409; with `force`, the file it replaces does not count.
     """
     path = _require_str(payload, "path")
     test_raw = payload.get("test")
@@ -568,6 +580,9 @@ def _projects_tests_save(payload: dict) -> dict:
     target = project_file.parent / filename
     if target.exists() and not overwrite:
         raise RouteError(400, f"refusing to overwrite existing file: {target}")
+    _refuse_shared_baselines(
+        _load_project(path), baseline_keys(validated), validated.name, exclude_path=target
+    )
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
@@ -598,6 +613,9 @@ def _jobs_run_start(payload: dict) -> dict:
 
     `variants: [id, ...]` runs only those of the test's variants; the control
     always runs. An unknown id answers 400.
+
+    When the project has a baselines folder, a test that would share a
+    baseline file with another of its tests answers 409.
     """
     path = _require_str(payload, "path")
     test_rel = _require_str(payload, "test")
@@ -622,6 +640,8 @@ def _jobs_run_start(payload: dict) -> dict:
         guard.preflight(test)
     except GuardRefused as exc:
         raise RouteError(403, str(exc)) from exc
+    if project.baselines_resolved is not None:
+        _refuse_shared_baselines(project, baseline_keys(test), test.name, exclude_path=test_path)
 
     run_dir = project.source_dir / DEFAULT_RUNS_DIR / safe_name(test_path.stem)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -769,6 +789,10 @@ def _projects_baselines_approve(payload: dict) -> dict:
     `variants: [id, ...]` whitelists (`default` is the control) and a
     `dry_run` flag, mirroring the CLI. `origin` (`app` | `agent`, default
     `app`) is recorded with the approval for the review state.
+
+    Captures that would overwrite another test's baseline answer 409. The
+    run's own test is `test` when given, else the project's test of the
+    run's name.
     """
     path = _require_str(payload, "path")
     origin = payload.get("origin", "app")
@@ -793,6 +817,18 @@ def _projects_baselines_approve(payload: dict) -> dict:
     dry_run = bool(payload.get("dry_run", False))
 
     plan = plan_approval(run_result, baselines, capture_names=capture_names, variants=variants)
+    test_rel = payload.get("test")
+    _refuse_shared_baselines(
+        project,
+        approval_keys(run_result, plan),
+        str(run_result.get("test_name") or ""),
+        exclude_path=(
+            _resolve_project_relative(project, test_rel, "test")
+            if isinstance(test_rel, str) and test_rel
+            else None
+        ),
+        exclude_name=str(run_result.get("test_name") or ""),
+    )
     result = apply_approval(plan, dry_run=dry_run)
     if not dry_run:
         review_state.record_approval(
@@ -803,6 +839,23 @@ def _projects_baselines_approve(payload: dict) -> dict:
             origin=origin,
         )
     return result.to_dict()
+
+
+def _refuse_shared_baselines(
+    project: Project,
+    keys: list,
+    test_name: str,
+    *,
+    exclude_path: Path | None = None,
+    exclude_name: str | None = None,
+) -> None:
+    """Answer 409 when `keys` include a baseline another test in the project uses."""
+    if not keys:
+        return
+    others = other_project_tests(project, exclude_path=exclude_path, exclude_name=exclude_name)
+    conflicts = find_conflicts(keys, others)
+    if conflicts:
+        raise RouteError(409, conflict_message(test_name, conflicts))
 
 
 def _opt_names(payload: dict, key: str) -> list[str] | None:

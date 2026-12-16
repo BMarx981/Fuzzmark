@@ -231,7 +231,7 @@ class TestToolset:
             return {"name": "Long", "flow": [
                 {"kind": "visit", "url": "http://x/"},
                 {"kind": "fill", "selector": "#email", **fill},
-                {"kind": "capture", "name": "filled"},
+                {"kind": "capture", "name": "long-filled"},
             ]}
 
         toolset.call("save_test", {"test": test({"value_ref": row["value_ref"]})})

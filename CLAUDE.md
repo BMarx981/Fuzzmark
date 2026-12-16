@@ -69,6 +69,10 @@ playwright install chromium
   the runner multiplies submits.
 - Keep tests without variants unchanged: same result shape, same baseline
   keys, same agent output. No migration.
+- Before step 7: the spec's item 12 (navigation) and item 13 (one baseline
+  per capture). Two tests in a project never share a baseline file: save,
+  run against the project's baselines, and approve refuse it (409, or exit
+  2 on the CLI) rather than changing the key. Item 13 is done.
 - Done: Phase 10 (findings): the environment guard, layout payloads,
   `expect` steps, expected outcomes, `novalidate`, the third-party form
   guard, project logins, and the small gaps batch. Session files hold live

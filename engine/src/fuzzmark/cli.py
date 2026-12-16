@@ -14,7 +14,16 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from .agent import EngineLocator, run_stdio_server
-from .baselines import apply_approval, plan_approval
+from .baselines import (
+    BaselineKey,
+    approval_keys,
+    apply_approval,
+    baseline_keys,
+    conflict_message,
+    find_conflicts,
+    other_project_tests,
+    plan_approval,
+)
 from .capture import capture_page
 from .check import check_test
 from .compare import DEFAULT_THRESHOLD, MaskRegion, compare_images, parse_mask_spec
@@ -207,6 +216,9 @@ def _cmd_check(args: argparse.Namespace) -> None:
     session = _resolve_session_arg(args, project)
     masks = _parse_named_masks(args.mask or [])
     baselines = _resolve_baselines_arg(args.baselines, project)
+    _refuse_shared_baselines(
+        project, baselines, baseline_keys(test), test.name, exclude_path=Path(args.test)
+    )
     report_dir = Path(args.report_out) if args.report_out else Path(args.out) / "report"
     try:
         check = check_test(
@@ -252,6 +264,30 @@ def _guard_from_args(args: argparse.Namespace, project: Project | None) -> Guard
 def _outcome_config(project: Project | None) -> OutcomeConfig:
     """The project's success selector and text, for judging expected outcomes."""
     return OutcomeConfig.for_project(project) if project is not None else OutcomeConfig()
+
+
+def _refuse_shared_baselines(
+    project: Project | None,
+    baselines: str | None,
+    keys: list[BaselineKey],
+    test_name: str,
+    *,
+    exclude_path: Path | None = None,
+    exclude_name: str | None = None,
+) -> None:
+    """Exit with `USAGE_EXIT` when `keys` include another project test's baseline.
+
+    Checked only against the project's own baselines folder.
+    """
+    if project is None or not baselines or project.baselines_resolved is None:
+        return
+    if Path(baselines).resolve() != project.baselines_resolved.resolve():
+        return
+    others = other_project_tests(project, exclude_path=exclude_path, exclude_name=exclude_name)
+    conflicts = find_conflicts(keys, others)
+    if conflicts:
+        sys.stderr.write(conflict_message(test_name, conflicts) + "\n")
+        sys.exit(USAGE_EXIT)
 
 
 def _exit_refused(exc: GuardRefused) -> NoReturn:
@@ -523,6 +559,10 @@ def _cmd_approve(args: argparse.Namespace) -> None:
             "approve: --baselines is required (or set 'baselines' in --project)"
         )
     plan = plan_approval(data, baselines, capture_names=captures, variants=_split_csv(args.variants))
+    test_name = str(data.get("test_name") or "")
+    _refuse_shared_baselines(
+        project, baselines, approval_keys(data, plan), test_name, exclude_name=test_name
+    )
     result = apply_approval(plan, dry_run=args.dry_run)
     json.dump(result.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")

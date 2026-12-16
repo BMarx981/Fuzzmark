@@ -207,7 +207,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       builder: (_) => _SaveTestDialog(initialName: _defaultName(page)),
     );
     if (draft == null) return;
-    final captureName = draft.captureName.isEmpty ? 'after-fill' : draft.captureName;
+    final captureName =
+        draft.captureName.isEmpty ? captureNameFor(draft.name) : draft.captureName;
     final test = {
       'name': draft.name,
       'flow': [
@@ -992,6 +993,15 @@ class _SaveTestDraft {
   final bool novalidate;
 }
 
+/// The default capture name for a test: its name made filename-safe, the way
+/// the engine names its files, so two tests built here never share a baseline.
+String captureNameFor(String testName) {
+  final cleaned = testName
+      .replaceAll(RegExp(r'[^\p{L}\p{N}_.-]', unicode: true), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '');
+  return cleaned.isEmpty ? 'test' : cleaned;
+}
+
 class _SaveTestDialog extends StatefulWidget {
   const _SaveTestDialog({required this.initialName});
 
@@ -1005,7 +1015,8 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
   late final TextEditingController _name =
       TextEditingController(text: widget.initialName);
   late final TextEditingController _capture =
-      TextEditingController(text: 'after-fill');
+      TextEditingController(text: captureNameFor(widget.initialName));
+  bool _captureEdited = false;
   final TextEditingController _filename = TextEditingController();
   final TextEditingController _wait = TextEditingController();
   final _form = GlobalKey<FormState>();
@@ -1044,11 +1055,19 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
                 decoration: const InputDecoration(labelText: 'Test name'),
                 validator: (v) =>
                     (v == null || v.trim().isEmpty) ? 'Required' : null,
+                onChanged: (v) {
+                  if (!_captureEdited) _capture.text = captureNameFor(v.trim());
+                },
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _capture,
-                decoration: const InputDecoration(labelText: 'Capture name'),
+                decoration: const InputDecoration(
+                  labelText: 'Capture name',
+                  helperText:
+                      'Names the approved screenshot, so no two tests in the project can share one',
+                ),
+                onChanged: (_) => _captureEdited = true,
               ),
               const SizedBox(height: 12),
               TextFormField(

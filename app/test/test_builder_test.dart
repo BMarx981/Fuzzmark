@@ -58,6 +58,7 @@ final _jobResults = <String, Map<String, dynamic>>{
 /// Answers the builder's calls and keeps the saved test.
 class _Engine {
   Map<String, dynamic>? saved;
+  String? saveRefusal;
 
   FuzzmarkApi api() => FuzzmarkApi(
         baseUri: Uri.parse('http://engine'),
@@ -89,6 +90,9 @@ class _Engine {
           } else if (path.startsWith('/api/jobs/')) {
             final kind = path.split('/').last;
             reply = {'job_id': kind, 'kind': kind};
+          } else if (path == '/api/projects/tests/save' && saveRefusal != null) {
+            return http.StreamedResponse(
+                Stream.value(utf8.encode(jsonEncode({'error': saveRefusal}))), 409);
           } else if (path == '/api/projects/tests/save') {
             saved = payload['test'] as Map<String, dynamic>;
             reply = _projectJson;
@@ -137,9 +141,16 @@ Future<_Engine> _open(WidgetTester tester) async {
   return engine;
 }
 
-Future<void> _save(WidgetTester tester, {bool novalidate = false}) async {
+Future<void> _save(WidgetTester tester,
+    {bool novalidate = false, String? name, String? capture}) async {
   await tester.tap(find.text('Save test'));
   await tester.pumpAndSettle();
+  if (capture != null) {
+    await tester.enterText(find.widgetWithText(TextFormField, 'Capture name'), capture);
+  }
+  if (name != null) {
+    await tester.enterText(find.widgetWithText(TextFormField, 'Test name'), name);
+  }
   if (novalidate) {
     await tester.tap(find.text('Bypass browser validation'));
     await tester.pumpAndSettle();
@@ -149,6 +160,9 @@ Future<void> _save(WidgetTester tester, {bool novalidate = false}) async {
   await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
   await tester.pumpAndSettle();
 }
+
+String _captureName(Map<String, dynamic> test) =>
+    (test['flow'] as List).cast<Map<String, dynamic>>().last['name'] as String;
 
 Map<String, dynamic> _step(Map<String, dynamic> test, String selector) =>
     (test['flow'] as List).cast<Map<String, dynamic>>().firstWhere((s) => s['selector'] == selector);
@@ -229,5 +243,49 @@ void main() {
       {'kind': 'interact', 'selector': '#news', 'action': 'uncheck'},
       {'kind': 'interact', 'selector': '#plan', 'action': 'check'},
     ]);
+  });
+  testWidgets('the capture is named after the test', (tester) async {
+    final engine = await _open(tester);
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect(_captureName(engine.saved!), 'contact-smoke');
+  });
+
+  testWidgets('the capture name follows the test name', (tester) async {
+    final engine = await _open(tester);
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester, name: 'Contact email check');
+    expect(engine.saved!['name'], 'Contact email check');
+    expect(_captureName(engine.saved!), 'Contact-email-check');
+  });
+
+  testWidgets('an edited capture name stays when the test name changes', (tester) async {
+    final engine = await _open(tester);
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester, capture: 'thanks', name: 'Contact again');
+    expect(_captureName(engine.saved!), 'thanks');
+  });
+
+  testWidgets('a capture name another test uses shows the engine refusal', (tester) async {
+    final engine = await _open(tester)
+      ..saveRefusal = "test 'contact-smoke' would share baselines with another test";
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect(engine.saved, isNull);
+    expect(find.textContaining('would share baselines'), findsOneWidget);
+  });
+
+  test('capture names are filename-safe like the engine makes them', () {
+    expect(captureNameFor('contact-smoke'), 'contact-smoke');
+    expect(captureNameFor(' Sign up / Zoë '), 'Sign-up---Zoë');
+    expect(captureNameFor('///'), 'test');
   });
 }

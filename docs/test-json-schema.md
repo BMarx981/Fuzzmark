@@ -174,10 +174,16 @@ the run's `skipped_runs` with its viewport and reason (`spam-limit` or
 Take a screenshot and produce one entry in the run result. Capture names key
 into the baseline store and the report.
 
+The flow as written keys its baseline by capture name and viewport only, so two
+tests in a project with a capture of the same name at the same viewport would
+read and write one baseline file. The engine refuses that: saving such a test
+answers 409, and running it against the project's baselines or approving its
+captures is refused, naming the other test. Name captures after their test.
+
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `kind` | `"capture"` | yes | |
-| `name` | string | yes | Unique within the flow. Becomes the screenshot filename and baseline key. |
+| `name` | string | yes | Unique within the flow. Becomes the screenshot filename and baseline key. In a project, unique across its tests at each viewport too, since they share one baselines folder (see below). |
 | `full_page` | boolean | no, default `true` | `false` captures only the visible viewport. |
 | `mask_selectors` | array of strings | no | CSS selectors whose bounding boxes are blanked before comparison. Preferred over `mask_regions` — they survive layout shifts. |
 | `mask_regions` | array of region objects | no | Fixed pixel rectangles blanked before comparison. See below. |

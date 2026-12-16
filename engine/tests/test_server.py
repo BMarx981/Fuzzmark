@@ -366,7 +366,7 @@ class TestPagesRoute:
 
     def _save_test(self, path: str, name: str, *urls: str) -> None:
         flow = [{"kind": "visit", "url": u} for u in urls]
-        test = {"name": name, "flow": [*flow, {"kind": "capture", "name": "c"}]}
+        test = {"name": name, "flow": [*flow, {"kind": "capture", "name": name}]}
         dispatch("POST", "/api/projects/tests/save", {"path": path, "test": test})
 
     def test_pages_list_the_tests_that_visit_them(self, tmp_path: Path) -> None:
