@@ -39,6 +39,7 @@ playwright install chromium
 - App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
   `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.
   Add `--dart-define=FUZZMARK_SHOTS=<dir>` for screenshots of each screen.
+  `variants_flow_test.dart` runs the same way against the same site.
   `login_flow_test.dart` runs the same way and needs no site; it opens a
   browser window.
 
@@ -57,22 +58,16 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: 11 (variants)
+## Scope guardrails — Phase 11 (variants) done; no next phase planned
 
-- In scope: one test carrying many values. A `variants` list of `fill`
-  overrides keyed by selector, the flow as written as the known-good
-  control, the runner running each variant in a fresh context, rate limits
-  carried across contexts (Honeypot's rising limit, Drupal contact flood),
-  variant baseline keys and approval, the field × value report grid, and
-  their agent, skill, and app surfaces. The steps are in the spec's §11,
-  item 11; build them in order, one step per commit. Rate limits land before
-  the runner multiplies submits.
-- Keep tests without variants unchanged: same result shape, same baseline
-  keys, same agent output. No migration.
-- Before step 7: the spec's item 12 (navigation) and item 13 (one baseline
-  per capture), both done. Two tests in a project never share a baseline
-  file: save, run against the project's baselines, and approve refuse it
-  (409, or exit 2 on the CLI) rather than changing the key.
+- No phase is in progress. Plan the next one in the spec's §11 before
+  building anything new.
+- Done: Phase 11 (variants), with the spec's item 12 (navigation) and item
+  13 (one baseline per capture). Tests without variants stay unchanged: same
+  result shape, same baseline keys, same agent output. Two tests in a
+  project never share a baseline file: save, run against the project's
+  baselines, and approve refuse it (409, or exit 2 on the CLI) rather than
+  changing the key.
 - Done: Phase 10 (findings): the environment guard, layout payloads,
   `expect` steps, expected outcomes, `novalidate`, the third-party form
   guard, project logins, and the small gaps batch. Session files hold live

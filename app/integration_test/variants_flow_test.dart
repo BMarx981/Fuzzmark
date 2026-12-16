@@ -218,7 +218,7 @@ void main() {
     await _shot(tester, '2-run-live');
     await _waitFor(tester, find.text('View report'), seconds: 180);
     expect(find.byKey(ValueKey('grid-$variantId')), findsOneWidget);
-    expect(find.text('2 of 2 done'), findsOneWidget);
+    expect(find.text('2 rows'), findsOneWidget);
     expect(find.textContaining('finding'), findsNothing);
     await _shot(tester, '3-run');
 
