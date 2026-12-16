@@ -324,6 +324,8 @@ class _LiveResultView extends StatelessWidget {
     final sandbox = result?.sandboxRequests ?? state.sandboxRequests;
     final spam = result?.spamChecks ?? state.spamChecks;
     final skipped = result?.skippedRuns ?? const <RunSkippedRun>[];
+    final security = result?.securityFindings ?? state.securityFindings;
+    final dialogs = result?.dialogs ?? state.dialogs;
     final findings = outcomes.where((o) => o.isFinding).length;
     final failedChecks = assertions.where((a) => !a.passed).length;
     return Column(
@@ -334,6 +336,11 @@ class _LiveResultView extends StatelessWidget {
             Text('${captures.length} captures',
                 style: FuzzText.body.copyWith(color: c.textPrimary)),
             const SizedBox(width: 16),
+            if (security.isNotEmpty) ...[
+              _pill(context, securityCountLabel(security.length),
+                  bg: c.dangerBg, fg: c.dangerText),
+              const SizedBox(width: 8),
+            ],
             if (_hasErrors)
               _pill(context, _errorSummary(),
                   bg: c.dangerBg, fg: c.dangerText)
@@ -386,6 +393,8 @@ class _LiveResultView extends StatelessWidget {
         Expanded(
           child: ListView(
             children: [
+              if (security.isNotEmpty || dialogs.isNotEmpty)
+                SecurityFindingsPanel(findings: security, dialogs: dialogs),
               if (state.hasVariants)
                 VariantGrid(rows: gridRowsFromRun(state), live: state.isBusy),
               if (outcomes.isNotEmpty || assertions.isNotEmpty)

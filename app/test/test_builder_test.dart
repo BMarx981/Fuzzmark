@@ -50,6 +50,7 @@ final _jobResults = <String, Map<String, dynamic>>{
       '#name': [
         {'category': 'empty', 'value': '', 'label': 'blank', 'expect': 'rejected'},
         {'category': 'i18n', 'value': 'Zoë', 'label': 'diaeresis'},
+        {'category': 'security', 'value': "<script data-fzm=\"{fzm}\">__fzm('{fzm}')</script>", 'label': 'script tag'},
       ],
     },
   },
@@ -264,6 +265,27 @@ void main() {
     expect(_step(test, '#email'), {'kind': 'fill', 'selector': '#email', 'value': 'ada@example.org'});
     expect(test['variants'], [
       {'id': 'email-no-at-sign', 'fill': {'#email': {'value': 'not-an-email', 'expect': 'rejected'}}},
+    ]);
+  });
+
+  testWidgets('a security chip shows its payload and explains the token', (tester) async {
+    final engine = await _open(tester);
+    await _type(tester, '#email', 'ada@example.org');
+    await _type(tester, '#name', 'Ada');
+    final chip = tester.widget<ActionChip>(find.widgetWithText(ActionChip, 'script tag'));
+    expect(chip.tooltip, contains("<script data-fzm=\"{fzm}\">__fzm('{fzm}')</script>"));
+    expect(chip.tooltip, contains('becomes a token naming this test, variant, and field'));
+    final plain = tester.widget<ActionChip>(find.widgetWithText(ActionChip, 'diaeresis'));
+    expect(plain.tooltip, isNot(contains('token')));
+
+    await tester.tap(find.text('script tag'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('token-note-name-script-tag')), findsOneWidget);
+    expect(find.text('{fzm} becomes a token when the test runs'), findsOneWidget);
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect(engine.saved!['variants'], [
+      {'id': 'name-script-tag', 'fill': {'#name': {'value': "<script data-fzm=\"{fzm}\">__fzm('{fzm}')</script>"}}},
     ]);
   });
 

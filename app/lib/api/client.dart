@@ -485,6 +485,120 @@ class RunAssertion {
       );
 }
 
+/// The placeholder a security payload carries; the runner swaps it for a
+/// token just before filling.
+const payloadPlaceholder = '{fzm}';
+
+/// What the placeholder means, for tooltips.
+const payloadTokenHelp =
+    '$payloadPlaceholder becomes a token naming this test, variant, and field '
+    'when the test runs, so a security finding can say which payload landed. '
+    "The payload calls a function only Fuzzmark's browser defines: it opens "
+    'no dialog and reaches no other host. Edit it and it may no longer be '
+    'judged or guarded.';
+
+/// Security finding kinds, worst first.
+const securityKinds = ['script-executed', 'markup-injected', 'sql-error'];
+
+/// A security payload that landed, seen by one of the engine's oracles.
+///
+/// [kind] is `script-executed`, `markup-injected`, or `sql-error`. The
+/// payload is named by [token] and, when the run filled it, by [selector],
+/// [fillStepIndex], [payloadVariant], [label], and [value]. [stored] says it
+/// fired on a later page than its fill, or came from an earlier run.
+class RunSecurityFinding {
+  const RunSecurityFinding({
+    required this.kind,
+    required this.stepIndex,
+    required this.url,
+    required this.evidence,
+    this.stored = false,
+    this.token,
+    this.selector,
+    this.fillStepIndex,
+    this.payloadVariant,
+    this.label,
+    this.value,
+    this.rule,
+    this.viewport,
+    this.variant,
+  });
+
+  final String kind;
+  final int stepIndex;
+  final String url;
+  final String evidence;
+  final bool stored;
+  final String? token;
+  final String? selector;
+  final int? fillStepIndex;
+  final String? payloadVariant;
+  final String? label;
+  final String? value;
+  final String? rule;
+  final String? viewport;
+
+  /// The variant running when it fired; null for the control.
+  final String? variant;
+
+  factory RunSecurityFinding.fromJson(Map<String, dynamic> json) =>
+      RunSecurityFinding(
+        kind: json['kind'] as String? ?? '',
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        url: json['url'] as String? ?? '',
+        evidence: json['evidence'] as String? ?? '',
+        stored: json['stored'] == true,
+        token: json['token'] as String?,
+        selector: json['selector'] as String?,
+        fillStepIndex: (json['fill_step_index'] as num?)?.toInt(),
+        payloadVariant: json['payload_variant'] as String?,
+        label: json['label'] as String?,
+        value: json['value'] as String?,
+        rule: json['rule'] as String?,
+        viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
+      );
+}
+
+/// A dialog the page opened by itself; the engine dismissed it.
+class RunDialog {
+  const RunDialog({
+    required this.stepIndex,
+    required this.type,
+    required this.message,
+    this.url,
+    this.viewport,
+    this.variant,
+  });
+
+  final int stepIndex;
+  final String type;
+  final String message;
+  final String? url;
+  final String? viewport;
+  final String? variant;
+
+  factory RunDialog.fromJson(Map<String, dynamic> json) => RunDialog(
+        stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
+        type: json['type'] as String? ?? '',
+        message: json['message'] as String? ?? '',
+        url: json['url'] as String?,
+        viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
+      );
+}
+
+List<RunSecurityFinding> _securityFindings(Object? raw) =>
+    (raw as List? ?? const [])
+        .whereType<Map>()
+        .map((f) => RunSecurityFinding.fromJson(f.cast<String, dynamic>()))
+        .toList(growable: false);
+
+List<RunDialog> _dialogs(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((d) => RunDialog.fromJson(d.cast<String, dynamic>()))
+    .toList(growable: false);
+
 List<RunOutcome> _outcomes(Object? raw) => (raw as List? ?? const [])
     .whereType<Map>()
     .map((o) => RunOutcome.fromJson(o.cast<String, dynamic>()))
@@ -737,10 +851,14 @@ class RunVariant {
     this.consoleErrors = 0,
     this.pageErrors = 0,
     this.failedRequests = 0,
+    this.security = const [],
   });
 
   final String id;
   final Map<String, ({String value, String? expect})> fill;
+
+  /// The selectors this run filled with a security payload.
+  final List<String> security;
 
   /// `ran`, `stopped`, or `skipped`.
   final String status;
@@ -770,6 +888,9 @@ class RunVariant {
         consoleErrors: (json['console_errors'] as num?)?.toInt() ?? 0,
         pageErrors: (json['page_errors'] as num?)?.toInt() ?? 0,
         failedRequests: (json['failed_requests'] as num?)?.toInt() ?? 0,
+        security: (json['security'] as List? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
       );
 }
 
@@ -790,9 +911,13 @@ class VariantCell {
     this.reason,
     this.visual,
     this.skipped,
+    this.security,
   });
 
   final String? viewport;
+
+  /// The worst security finding's kind; null without one.
+  final String? security;
 
   /// The outcome verdict: `pass`, a finding, or `undetermined`; null when
   /// nothing was judged.
@@ -817,6 +942,7 @@ class VariantCell {
         reason: json['reason'] as String?,
         visual: json['visual'] as String?,
         skipped: json['skipped'] as String?,
+        security: json['security'] as String?,
       );
 }
 
@@ -837,10 +963,16 @@ class VariantGridRow {
     this.consoleErrors = 0,
     this.pageErrors = 0,
     this.failedRequests = 0,
+    this.security,
   });
 
   final String id;
   final bool control;
+
+  /// The row's security verdict: the worst finding's kind, or `clean` when
+  /// it filled a security payload and no oracle fired, which is not proof
+  /// the field is safe. Null for a row without either.
+  final String? security;
   final String? field;
   final String? value;
   final String? expected;
@@ -872,6 +1004,7 @@ class VariantGridRow {
         consoleErrors: (json['console_errors'] as num?)?.toInt() ?? 0,
         pageErrors: (json['page_errors'] as num?)?.toInt() ?? 0,
         failedRequests: (json['failed_requests'] as num?)?.toInt() ?? 0,
+        security: json['security'] as String?,
       );
 }
 
@@ -893,12 +1026,16 @@ class RunResult {
     this.skippedRuns = const [],
     this.novalidate = false,
     this.variants = const [],
+    this.securityFindings = const [],
+    this.dialogs = const [],
   });
 
   final String testName;
 
   /// One row per variant, the control first; empty for a test without any.
   final List<RunVariant> variants;
+  final List<RunSecurityFinding> securityFindings;
+  final List<RunDialog> dialogs;
   final List<RunCapture> captures;
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
@@ -943,6 +1080,8 @@ class RunResult {
       skippedRuns: _skippedRuns(result['skipped_runs']),
       novalidate: result['novalidate'] == true,
       variants: _runVariants(result['variants']),
+      securityFindings: _securityFindings(result['security_findings']),
+      dialogs: _dialogs(result['dialogs']),
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
       raw: result,
@@ -1010,15 +1149,22 @@ class RunReport {
     this.skippedRuns = const [],
     this.variants = const [],
     this.variantCounts = const {},
+    this.securityFindings = const [],
+    this.dialogs = const [],
   });
+
+  final List<RunSecurityFinding> securityFindings;
+
+  /// Dialogs the page opened by itself; never findings.
+  final List<RunDialog> dialogs;
 
   final String testName;
 
   /// The variant grid; empty for a test without variants.
   final List<VariantGridRow> variants;
 
-  /// Grid rows by outcome verdict, or by why a row has none (`stopped`,
-  /// `skipped`, `not-judged`).
+  /// Grid rows by security finding kind, outcome verdict, `clean`, or why a
+  /// row has none (`stopped`, `skipped`, `not-judged`).
   final Map<String, int> variantCounts;
   final List<ReportEntry> entries;
   final Map<String, int> verdictCounts;
@@ -1076,6 +1222,8 @@ class RunReport {
           .whereType<Map>()
           .map((r) => VariantGridRow.fromJson(r.cast<String, dynamic>()))
           .toList(growable: false),
+      securityFindings: _securityFindings(report['security_findings']),
+      dialogs: _dialogs(report['dialogs']),
       variantCounts: (report['variant_counts'] as Map? ?? const {})
           .map((k, v) => MapEntry(k as String, (v as num).toInt())),
       novalidate: report['novalidate'] == true,
@@ -1348,6 +1496,18 @@ class RunOutcomeEvent extends RunEvent {
   const RunOutcomeEvent(this.outcome);
 
   final RunOutcome outcome;
+}
+
+class RunSecurityFindingEvent extends RunEvent {
+  const RunSecurityFindingEvent(this.finding);
+
+  final RunSecurityFinding finding;
+}
+
+class RunDialogEvent extends RunEvent {
+  const RunDialogEvent(this.dialog);
+
+  final RunDialog dialog;
 }
 
 class RunAssertionEvent extends RunEvent {
@@ -1943,6 +2103,10 @@ class FuzzmarkApi {
         return RunOutcomeEvent(RunOutcome.fromJson(e));
       case 'assertion':
         return RunAssertionEvent(RunAssertion.fromJson(e));
+      case 'security_finding':
+        return RunSecurityFindingEvent(RunSecurityFinding.fromJson(e));
+      case 'dialog':
+        return RunDialogEvent(RunDialog.fromJson(e));
       case 'finished':
         return RunFinished(
           RunResult.fromJson(e['result'] as Map<String, dynamic>),

@@ -282,6 +282,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     final skippedRuns = report.skippedRuns.where((s) => _inRows(s.variant)).toList();
     final blocked = report.blockedRequests.where((r) => _inRows(r.variant)).toList();
     final sandbox = report.sandboxRequests.where((r) => _inRows(r.variant)).toList();
+    final security = report.securityFindings.where((f) => _inRows(f.variant)).toList();
+    final dialogs = report.dialogs.where((d) => _inRows(d.variant)).toList();
     final approveCount = _toApprove.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -313,6 +315,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         Expanded(
           child: ListView(
                   children: [
+                    if (security.isNotEmpty || dialogs.isNotEmpty)
+                      SecurityFindingsPanel(findings: security, dialogs: dialogs),
                     if (report.variants.isNotEmpty)
                       VariantGrid(
                         rows: gridRowsFromReport(report),
@@ -399,6 +403,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         if (env != null)
           Text('${env.environment} · ${env.host}',
               style: FuzzText.mono.copyWith(color: c.textSecondary)),
+        if (report.securityFindings.isNotEmpty)
+          outcomeBadge(context, 'script-executed',
+              text: securityCountLabel(report.securityFindings.length)),
         if (findings > 0)
           outcomeBadge(context, 'error',
               text: findings == 1 ? '1 finding' : '$findings findings'),

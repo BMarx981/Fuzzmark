@@ -877,11 +877,18 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   Widget _chip(FieldSuggestion s, ExtractedField field) {
     final color = _categoryColor(s.category);
+    final lines = [
+      s.category,
+      s.label,
+      if (s.expect != null) 'expected ${s.expect}',
+      if (s.category == 'security') ...[
+        s.value,
+        if (s.value.contains(payloadPlaceholder)) payloadTokenHelp,
+      ],
+    ];
     return ActionChip(
       visualDensity: VisualDensity.compact,
-      tooltip: s.expect == null
-          ? '${s.category}\n${s.label}'
-          : '${s.category}\n${s.label}\nexpected ${s.expect}',
+      tooltip: lines.join('\n'),
       backgroundColor: color.background,
       side: BorderSide(color: color.border),
       label: Text(
@@ -919,15 +926,32 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: TextField(
-              controller: v.value,
-              enabled: !_saving,
-              decoration: const InputDecoration(
-                isDense: true,
-                border: OutlineInputBorder(),
-                hintText: '(empty)',
-              ),
-              onChanged: (_) => setState(v.onValueEdited),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: v.value,
+                  enabled: !_saving,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                    hintText: '(empty)',
+                  ),
+                  onChanged: (_) => setState(v.onValueEdited),
+                ),
+                if (v.value.text.contains(payloadPlaceholder))
+                  Tooltip(
+                    message: payloadTokenHelp,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '$payloadPlaceholder becomes a token when the test runs',
+                        key: ValueKey('token-note-${v.id}'),
+                        style: FuzzText.caption.copyWith(color: c.textMuted),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(width: 8),

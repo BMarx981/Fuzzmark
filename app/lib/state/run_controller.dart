@@ -41,6 +41,8 @@ class RunState {
     this.spamChecks = const [],
     this.outcomes = const [],
     this.assertions = const [],
+    this.securityFindings = const [],
+    this.dialogs = const [],
     this.result,
     this.errorMessage,
     this.attached = false,
@@ -66,6 +68,12 @@ class RunState {
   final List<RunSpamCheck> spamChecks;
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
+
+  /// Security findings so far, live from `security_finding` events.
+  final List<RunSecurityFinding> securityFindings;
+
+  /// Dialogs the page opened by itself so far.
+  final List<RunDialog> dialogs;
   final RunResult? result;
   final String? errorMessage;
 
@@ -109,6 +117,8 @@ class RunState {
     List<RunSpamCheck>? spamChecks,
     List<RunOutcome>? outcomes,
     List<RunAssertion>? assertions,
+    List<RunSecurityFinding>? securityFindings,
+    List<RunDialog>? dialogs,
     RunResult? result,
     String? errorMessage,
     bool? attached,
@@ -132,6 +142,8 @@ class RunState {
       spamChecks: spamChecks ?? this.spamChecks,
       outcomes: outcomes ?? this.outcomes,
       assertions: assertions ?? this.assertions,
+      securityFindings: securityFindings ?? this.securityFindings,
+      dialogs: dialogs ?? this.dialogs,
       result: result ?? this.result,
       errorMessage: errorMessage ?? this.errorMessage,
       attached: attached ?? this.attached,
@@ -181,6 +193,8 @@ class RunController extends StateNotifier<RunState> {
   final List<RunSpamCheck> _bufSpam = [];
   final List<RunOutcome> _bufOutcomes = [];
   final List<RunAssertion> _bufAssertions = [];
+  final List<RunSecurityFinding> _bufSecurity = [];
+  final List<RunDialog> _bufDialogs = [];
   int _bufStepsDone = 0;
   String? _bufTestName;
   int? _bufTotalSteps;
@@ -333,6 +347,12 @@ class RunController extends StateNotifier<RunState> {
       case RunAssertionEvent(:final assertion):
         _bufAssertions.add(assertion);
         return false;
+      case RunSecurityFindingEvent(:final finding):
+        _bufSecurity.add(finding);
+        return false;
+      case RunDialogEvent(:final dialog):
+        _bufDialogs.add(dialog);
+        return false;
       case RunFinished(:final result):
         _bufTerminalPhase = RunPhase.finished;
         _bufResult = result;
@@ -360,6 +380,8 @@ class RunController extends StateNotifier<RunState> {
         _bufSpam.isEmpty &&
         _bufOutcomes.isEmpty &&
         _bufAssertions.isEmpty &&
+        _bufSecurity.isEmpty &&
+        _bufDialogs.isEmpty &&
         _bufStepsDone == 0 &&
         _bufProgress.isEmpty &&
         _bufTestName == null &&
@@ -398,6 +420,10 @@ class RunController extends StateNotifier<RunState> {
       assertions: _bufAssertions.isEmpty
           ? null
           : [...state.assertions, ..._bufAssertions],
+      securityFindings: _bufSecurity.isEmpty
+          ? null
+          : [...state.securityFindings, ..._bufSecurity],
+      dialogs: _bufDialogs.isEmpty ? null : [...state.dialogs, ..._bufDialogs],
       result: _bufResult,
       errorMessage: _bufErrorMessage,
       variantIds: _bufVariantIds,
@@ -425,6 +451,8 @@ class RunController extends StateNotifier<RunState> {
     _bufSpam.clear();
     _bufOutcomes.clear();
     _bufAssertions.clear();
+    _bufSecurity.clear();
+    _bufDialogs.clear();
     _bufStepsDone = 0;
     _bufTestName = null;
     _bufTotalSteps = null;

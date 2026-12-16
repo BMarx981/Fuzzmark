@@ -151,6 +151,11 @@ class TestWatch:
         )
         assert f.value == IMG.replace("{fzm}", token)
         assert events[0]["event"] == "security_finding" and events[0]["stored"] is False
+        assert (events[0]["index"], events[0]["label"], events[0]["evidence"]) == (
+            f.step_index, "image onerror", "an element",
+        )
+        assert events[0]["value"] == f.value and events[0]["fill_step_index"] == f.fill_step_index
+        assert "rule" not in events[0] and "step_index" not in events[0]
 
     def test_after_a_later_visit_it_is_stored(self) -> None:
         watch, findings, _, _ = _watch()

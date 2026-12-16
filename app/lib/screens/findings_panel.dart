@@ -90,6 +90,175 @@ class FindingsPanel extends StatelessWidget {
   }
 }
 
+const _securityKindText = {
+  'script-executed': "the payload's script ran",
+  'markup-injected': 'the payload reached the page as markup',
+  'sql-error': 'a database error appeared after the payload was sent',
+};
+
+/// The grid and header text for a security verdict.
+String securityLabel(String kind) =>
+    kind == 'clean' ? 'clean: no oracle fired' : kind;
+
+/// The header pill text for [count] security findings.
+String securityCountLabel(int count) =>
+    count == 1 ? '1 security finding' : '$count security findings';
+
+/// Security payloads that landed, worst kind first, and the dialogs the page
+/// opened by itself. Shared by the run screen (live, from events) and the
+/// report screen.
+class SecurityFindingsPanel extends StatelessWidget {
+  const SecurityFindingsPanel({
+    super.key,
+    required this.findings,
+    this.dialogs = const [],
+  });
+
+  final List<RunSecurityFinding> findings;
+  final List<RunDialog> dialogs;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final ranked = [...findings]..sort((a, b) =>
+        _kindRank(a.kind).compareTo(_kindRank(b.kind)));
+    return Container(
+      key: const ValueKey('security-panel'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(
+          color: findings.isEmpty ? c.border : c.dangerText,
+          width: findings.isEmpty ? 0.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (findings.isNotEmpty) ...[
+            Text('Security findings',
+                style: FuzzText.heading.copyWith(color: c.textPrimary)),
+            const SizedBox(height: FuzzSpace.sm),
+            for (final f in ranked) _SecurityRow(finding: f),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'A finding means a payload Fuzzmark filled did something in '
+                'its own browser. A field without one is not proven safe.',
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+            ),
+          ],
+          if (findings.isNotEmpty && dialogs.isNotEmpty)
+            const SizedBox(height: FuzzSpace.md),
+          if (dialogs.isNotEmpty) ...[
+            Text('Dialogs',
+                style: FuzzText.heading.copyWith(color: c.textPrimary)),
+            const SizedBox(height: FuzzSpace.sm),
+            for (final d in dialogs)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(whereLabel(d.stepIndex, d.viewport, d.variant),
+                        style: FuzzText.caption.copyWith(color: c.textMuted)),
+                    outcomeBadge(context, 'dialog', text: d.type),
+                    Text(d.message,
+                        style: FuzzText.mono
+                            .copyWith(color: c.textPrimary, fontSize: 12)),
+                  ],
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'The page opened these itself; no payload asked for them. '
+                'Fuzzmark dismissed each one.',
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+int _kindRank(String kind) {
+  final i = securityKinds.indexOf(kind);
+  return i < 0 ? 99 : i;
+}
+
+class _SecurityRow extends StatelessWidget {
+  const _SecurityRow({required this.finding});
+
+  final RunSecurityFinding finding;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final f = finding;
+    final mono = FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12);
+    final muted = FuzzText.caption.copyWith(color: c.textSecondary);
+    final payloadFrom = f.fillStepIndex == null
+        ? null
+        : 'filled at step ${f.fillStepIndex}'
+            '${f.payloadVariant != null && f.payloadVariant != (f.variant ?? controlVariant) ? ' · ${f.payloadVariant}' : ''}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(whereLabel(f.stepIndex, f.viewport, f.variant),
+                  style: FuzzText.caption.copyWith(color: c.textMuted)),
+              outcomeBadge(context, f.kind),
+              if (f.stored) outcomeBadge(context, 'stored'),
+              Text(_securityKindText[f.kind] ?? '', style: muted),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (f.selector != null)
+                  Text(f.selector!, style: mono)
+                else
+                  Text('a token this run did not fill', style: muted),
+                if (payloadFrom != null) Text(payloadFrom, style: muted),
+                if (f.label != null) Text(f.label!, style: muted),
+                if (f.value != null)
+                  Text(_clip(f.value!, 80),
+                      style: mono.copyWith(color: c.textSecondary)),
+              ],
+            ),
+          ),
+          Text(
+            '${f.stored ? 'fired on ' : 'on '}${f.url}',
+            style: muted,
+          ),
+          Text(
+            '${f.rule != null ? '[${f.rule}] ' : ''}${f.evidence}',
+            style: mono.copyWith(color: c.textSecondary, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Requests to known form vendors that the engine's guard blocked, shared by
 /// the run and report screens. Neutral, not an error: the guard did its job.
 class BlockedRequestsPanel extends StatelessWidget {
@@ -381,7 +550,12 @@ const _verdictText = {
     case 'rejected-valid':
     case 'error':
     case 'assertion-failed':
+    case 'script-executed':
+    case 'markup-injected':
+    case 'sql-error':
       return (bg: c.dangerBg, fg: c.dangerText);
+    case 'stored':
+      return (bg: c.warningBg, fg: c.warningText);
     default:
       return (bg: c.surface1, fg: c.textMuted);
   }

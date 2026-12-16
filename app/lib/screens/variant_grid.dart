@@ -23,7 +23,12 @@ class GridRowView {
     this.statusStep,
     this.statusReason,
     this.wait,
+    this.security,
   });
+
+  /// The worst security finding's kind, or `clean` for a payload row that
+  /// ran without one; null otherwise.
+  final String? security;
 
   final String id;
   final bool control;
@@ -79,6 +84,7 @@ List<GridRowView> gridRowsFromReport(RunReport report) => [
           status: r.status,
           statusStep: r.statusStep,
           statusReason: r.statusReason,
+          security: r.security,
         ),
     ];
 
@@ -96,11 +102,30 @@ List<GridRowView> gridRowsFromRun(RunState state) {
   final runs = {for (final v in state.result?.variants ?? const <RunVariant>[]) v.id: v};
   final outcomes = state.result?.outcomes ?? state.outcomes;
   final spam = state.result?.spamChecks ?? state.spamChecks;
+  final security = state.result?.securityFindings ?? state.securityFindings;
   return [
     for (final id in state.variantIds)
       _liveRow(id, runs[id], state.variantProgress[id], outcomes, spam,
-          state.variantErrors[id] ?? 0),
+          state.variantErrors[id] ?? 0, security),
   ];
+}
+
+/// A live row's security verdict: its worst finding's kind; `clean` once
+/// its run is in, ran, and filled a security payload; else null.
+String? _liveSecurity(String id, RunVariant? run, List<RunSecurityFinding> findings) {
+  final kinds = findings
+      .where((f) => (f.variant ?? controlVariant) == id)
+      .map((f) => f.kind)
+      .toList()
+    ..sort((a, b) => _rank(a).compareTo(_rank(b)));
+  if (kinds.isNotEmpty) return kinds.first;
+  if (run != null && run.status == 'ran' && run.security.isNotEmpty) return 'clean';
+  return null;
+}
+
+int _rank(String kind) {
+  final i = securityKinds.indexOf(kind);
+  return i < 0 ? 99 : i;
 }
 
 GridRowView _liveRow(
@@ -110,6 +135,7 @@ GridRowView _liveRow(
   List<RunOutcome> outcomes,
   List<RunSpamCheck> spam,
   int liveErrors,
+  List<RunSecurityFinding> security,
 ) {
   final control = id == controlVariant;
   bool mine(String? variant) => (variant ?? controlVariant) == id;
@@ -140,6 +166,7 @@ GridRowView _liveRow(
     statusStep: run?.stepIndex ?? progress?.stepIndex,
     statusReason: run?.reason ?? progress?.reason,
     wait: wait != null && wait.isRetrying ? wait : null,
+    security: _liveSecurity(id, run, security),
   );
 }
 
@@ -198,7 +225,8 @@ class VariantGrid extends StatelessWidget {
                 style: FuzzText.caption.copyWith(color: c.textMuted),
               ),
               for (final e in counts.entries)
-                outcomeBadge(context, e.key, text: '${e.key} ${e.value}'),
+                outcomeBadge(context, e.key,
+                    text: '${e.key == 'clean' ? securityLabel(e.key) : e.key} ${e.value}'),
               if (picked != null && picked.isNotEmpty) ...[
                 Text('${picked.length} selected: captures, outcomes, and errors '
                     'below show only these',
@@ -287,9 +315,18 @@ class VariantGrid extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (r.security != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: KeyedSubtree(
+                      key: ValueKey('security-${r.id}'),
+                      child: outcomeBadge(context, r.security!,
+                          text: securityLabel(r.security!)),
+                    ),
+                  ),
                 if (r.verdict != null)
                   outcomeBadge(context, r.verdict!)
-                else
+                else if (r.security == null)
                   Text(r.status == 'ran' ? 'not judged' : '–',
                       style: FuzzText.caption.copyWith(color: c.textMuted)),
                 if (r.outcome != null)

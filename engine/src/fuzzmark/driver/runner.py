@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -766,18 +766,12 @@ class _SecurityWatch:
             **fields,
         )
         self.findings.append(finding)
-        event = {
-            "event": "security_finding",
-            "kind": kind,
-            "index": self.step_index,
-            "url": where,
-            "token": finding.token,
-            "selector": finding.selector,
-            "stored": finding.stored,
-            "viewport": self.viewport_tag,
-        }
-        if finding.rule:
-            event["rule"] = finding.rule
+        event = {"event": "security_finding", "index": self.step_index}
+        event.update(
+            (k, v)
+            for k, v in asdict(finding).items()
+            if k not in ("step_index", "variant") and (v is not None or k == "viewport")
+        )
         _emit(self.on_event, event)
 
 
