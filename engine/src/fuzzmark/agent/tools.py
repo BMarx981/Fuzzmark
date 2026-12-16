@@ -210,6 +210,9 @@ class Toolset:
                 f"A value over {LONG_VALUE} characters comes as a `value_ref` and a `preview` "
                 "instead of `value`: put {\"value_ref\": ...} on the fill step in place of "
                 "`value`, and save_test fills in the full value. "
+                "Security values carry a `{fzm}` placeholder that the runner fills with "
+                "a token, so the oracles can tell which payload landed: copy them exactly, "
+                "and never write or edit a security payload yourself. "
                 "Pass `url` to extract the page's "
                 "fields first, or `fields` exactly as extract_fields returned them.",
                 _schema(
@@ -233,7 +236,10 @@ class Toolset:
                 "click, submit, capture), then compare each capture with its approved "
                 "baseline. Waits up to wait_s; if the run is still going it returns "
                 "progress and a job_id for wait_job. When finished it returns the "
-                "report: a verdict per capture (pass, size-shift, content-change, "
+                "report: security findings first (script-executed, markup-injected, "
+                "sql-error: a security payload that ran, reached the page as markup, or "
+                "brought a database error; stored ones fired on a later page), a "
+                "verdict per capture (pass, size-shift, content-change, "
                 "layout-break, no-baseline), failed expect steps (assertion-failed), "
                 "expected outcomes with findings (accepted-invalid, rejected-valid, "
                 "error) and undetermined ones, plus console errors, page errors, and "
@@ -246,7 +252,9 @@ class Toolset:
                 "project names that portal as a sandbox in vendor_sandboxes; those are "
                 "sent and listed in sandbox_requests. A test with variants runs its flow "
                 "as written first (the control), then once per variant, and submits the "
-                "form each time; the report counts its rows in variant_counts, caps each "
+                "form each time; the report counts its rows in variant_counts (a "
+                "security payload row is clean when no oracle fired, which is not proof "
+                "the field is safe), caps each "
                 "list, and lists only captures that don't pass. Pass variants to run only "
                 "some, along with the control; the saved run then covers only those.",
                 _schema(

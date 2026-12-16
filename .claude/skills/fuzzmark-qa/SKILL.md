@@ -103,6 +103,31 @@ form, so say how many submissions there will be before starting a long one.
   captures unless you pass `variants`. Name a variant there only after the
   user has seen that variant's captures and said yes.
 
+## Security findings
+
+Security values (the `security` category) carry a `{fzm}` placeholder. The
+runner swaps it for a token that names the test, variant, and field, so the
+oracles can tell which payload landed. The payloads call a function that only
+Fuzzmark's browser defines: they never open a dialog or reach another host.
+
+- **Copy security values exactly** as `suggest_values` gives them, through
+  `value_ref` when they come as one. Never write a payload of your own and
+  never edit a security value: only the table rows are tokened and guarded,
+  so a hand-written payload is neither judged nor refused on production.
+- **Kinds.** `script-executed`: the payload's script ran. `markup-injected`:
+  it reached the page as markup, even if nothing ran. `sql-error`: a
+  database error appeared after the submit that sent it; `rule` names the
+  error. Each is a bug.
+- **Report each finding** with its kind, field (`selector`), payload
+  (`label` and `value`), and page (`url`), plus the variant. A `stored`
+  finding fired on a later page than the one it was filled on (a
+  submissions list, say) or came from an earlier run: say which page it
+  fired on. One without a `selector` carries a token this run did not fill.
+- **`clean` is not safe.** A grid row marked `clean` filled a payload and no
+  oracle fired. Never tell the user a field is secure or not vulnerable.
+- **`dialogs`** are dialogs the page opened by itself, such as a confirm on
+  submit. They are not findings; list them only if the user asks.
+
 ## Other run results
 
 Console errors, page errors, and failed requests are separate from visual
@@ -114,8 +139,8 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
 - **Non-local hosts.** Local means `file://`, `localhost`, loopback
   addresses (`127.0.0.1`, `::1`), `*.ddev.site`, `*.test`, and `*.local`.
   For any other host, confirm with the user before running a test that
-  fills fuzz values or submits a form. The payloads are really submitted to
-  that site.
+  fills fuzz values or submits a form, and before running any security
+  payload. The payloads are really submitted to that site.
 - **Environment guard.** `open_project` and each report show the target's
   `environment` (`local`, `staging`, `production`). Unknown hosts count as
   production, and on production the engine refuses tests that submit forms
@@ -151,10 +176,13 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
 
 1. Outcome first: passed, N need review, N findings, or errored. With
    variants, also how many ran, stopped, and were skipped.
-2. Findings, each with the variant if any, field, value, expected and actual outcome, and
+2. Security findings, each with its kind, variant if any, field, payload,
+   and page, and where a stored one fired. Say how many rows were `clean`
+   and that clean is not proof.
+3. Findings, each with the variant if any, field, value, expected and actual outcome, and
    the signal that decided it; then failed expect steps; then undetermined
    outcomes with their reasons.
-3. Each capture that needs review, with what changed (from what you saw in
+4. Each capture that needs review, with what changed (from what you saw in
    `view_capture`).
-4. Console errors, page errors, failed requests, if any.
-5. The `report_html` path.
+5. Console errors, page errors, failed requests, if any.
+6. The `report_html` path.

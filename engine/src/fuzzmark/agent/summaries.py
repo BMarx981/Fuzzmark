@@ -15,6 +15,8 @@ UNDETERMINED = "undetermined"
 CONTROL = "default"
 CONTROL_REJECTED = "control-rejected"
 FINDING_VERDICTS = ("accepted-invalid", "rejected-valid", "error")
+SECURITY_KINDS = ("script-executed", "markup-injected", "sql-error")
+CLEAN = "clean"
 
 
 def run_progress(events: Iterable[dict]) -> dict:
@@ -34,6 +36,8 @@ def run_progress(events: Iterable[dict]) -> dict:
     skipped: list[dict] = []
     assertions_failed = 0
     findings = 0
+    security: dict[str, int] = {}
+    dialogs = 0
     variants: list[str] = []
     variants_done = 0
     variant = None
@@ -65,6 +69,11 @@ def run_progress(events: Iterable[dict]) -> dict:
             assertions_failed += 1
         elif kind == "outcome" and e.get("verdict") in FINDING_VERDICTS:
             findings += 1
+        elif kind == "security_finding":
+            key = str(e.get("kind"))
+            security[key] = security.get(key, 0) + 1
+        elif kind == "dialog":
+            dialogs += 1
         elif kind == "spam_check" and e.get("outcome") not in ("retrying", "waiting_ahead"):
             item = {k: e.get(k) for k in ("selector", "wait_seconds", "outcome")}
             spam.append({**item, "variant": e["variant"]} if e.get("variant") else item)
@@ -75,6 +84,9 @@ def run_progress(events: Iterable[dict]) -> dict:
         elif kind == "sandbox_request":
             counts["sandbox_requests"] += 1
     out: dict[str, Any] = {"steps_done": done, "total_steps": total}
+    if security:
+        out["security_findings"] = sum(security.values())
+        out["security_counts"] = _by_kind(security)
     if viewports:
         out["viewports"] = viewports
     if current:
@@ -92,6 +104,8 @@ def run_progress(events: Iterable[dict]) -> dict:
         out["assertions_failed"] = assertions_failed
     if findings:
         out["findings"] = findings
+    if dialogs:
+        out["dialogs"] = dialogs
     if spam:
         out["spam_checks"] = spam[-LIST_LIMIT:]
         if len(spam) > LIST_LIMIT:
@@ -124,6 +138,7 @@ def report_summary(body: dict) -> dict:
     out: dict[str, Any] = {
         "test": report.get("test_name"),
         "environment": _environment(report.get("environment")),
+        **_security_summary(report, rows),
         "verdict_counts": counts,
         "needs_review": needs_review,
     }
@@ -176,8 +191,8 @@ def report_summary(body: dict) -> dict:
                 "undetermined outcomes with reason no-signal need a success selector or "
                 "success text on the project; the user sets it"
             )
-    for key in ("console_errors", "page_errors", "failed_requests", "spam_checks", "blocked_requests",
-                "sandbox_requests", "skipped_runs"):
+    for key in ("dialogs", "console_errors", "page_errors", "failed_requests", "spam_checks",
+                "blocked_requests", "sandbox_requests", "skipped_runs"):
         items = report.get(key) or []
         if items:
             _capped(out, key, items)
@@ -203,6 +218,63 @@ def report_summary(body: dict) -> dict:
     if body.get("baselines_dir"):
         out["baselines_dir"] = body["baselines_dir"]
     return _prune(out, keep=("needs_review", "verdict_counts"))
+
+
+def _security_summary(report: dict, rows: list[dict]) -> dict:
+    """Security findings, worst kind first and counted by kind, and what a `clean` row means."""
+    findings = report.get("security_findings") or []
+    out: dict[str, Any] = {}
+    if findings:
+        counts: dict[str, int] = {}
+        for f in findings:
+            counts[str(f.get("kind"))] = counts.get(str(f.get("kind")), 0) + 1
+        out["security_counts"] = _by_kind(counts)
+        order = {k: i for i, k in enumerate(SECURITY_KINDS)}
+        ranked = sorted(
+            enumerate(findings), key=lambda p: (order.get(p[1].get("kind"), 99), p[0])
+        )
+        _capped(out, "security_findings", [_security_item(f, named=bool(rows)) for _, f in ranked])
+        out["security_note"] = (
+            "each security finding is a payload Fuzzmark filled that did something in its "
+            "own browser: script-executed ran its script, markup-injected reached the page "
+            "as markup, sql-error brought a database error after its submit. A stored one "
+            "fired on a later page than the one it was filled on, or came from an earlier "
+            "run; one without a selector carries a token this run did not fill"
+        )
+    if any(r.get("security") == CLEAN for r in rows):
+        out["clean_note"] = (
+            "variant rows marked clean filled a security payload and no oracle fired; "
+            "that is not proof the field is safe"
+        )
+    return out
+
+
+def _security_item(f: dict, *, named: bool) -> dict:
+    """One security finding: what fired, where, and the payload that did it."""
+    value = f.get("value")
+    return _prune(
+        {
+            "kind": f.get("kind"),
+            "stored": True if f.get("stored") else None,
+            "variant": (f.get("variant") or CONTROL) if named else None,
+            "step": f.get("step_index"),
+            "viewport": f.get("viewport"),
+            "url": f.get("url"),
+            "selector": f.get("selector"),
+            "fill_step": f.get("fill_step_index"),
+            "payload_variant": f.get("payload_variant") if named else None,
+            "label": f.get("label"),
+            "value": preview(value) if is_long(value) else value,
+            "token": f.get("token"),
+            "rule": f.get("rule"),
+            "evidence": f.get("evidence"),
+        }
+    )
+
+
+def _by_kind(counts: dict[str, int]) -> dict[str, int]:
+    order = {k: i for i, k in enumerate(SECURITY_KINDS)}
+    return {k: counts[k] for k in sorted(counts, key=lambda k: order.get(k, 99))}
 
 
 def _variant_summary(report: dict, rows: list[dict]) -> dict:
