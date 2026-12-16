@@ -72,6 +72,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
           initialPageUrl: page?.url,
           onClose: () => Navigator.of(context).pop(),
           onProjectUpdated: _contentUpdated,
+          onRunTest: (testPath) => _openRun(testPath, start: true),
+          returnLabel: page == null ? 'Back to project' : 'Back to page',
         ),
       ),
     );
@@ -136,13 +138,14 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     return parts.isEmpty ? '(none: CMS rules only)' : parts.join(' · ');
   }
 
-  Future<void> _openRun(String testPath) async {
+  Future<void> _openRun(String testPath, {bool start = false}) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => RunScreen(
           project: _project,
           testPath: testPath,
           onClose: () => Navigator.of(context).pop(),
+          startOnOpen: start,
         ),
       ),
     );

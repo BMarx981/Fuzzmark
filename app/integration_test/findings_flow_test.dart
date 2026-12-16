@@ -240,7 +240,7 @@ void main() {
     await _tap(tester, find.text('Bypass browser validation'));
     await _settle(tester);
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
-    await _waitFor(tester, find.byTooltip('Run test'));
+    await _waitFor(tester, find.text('Run now'));
 
     final test = jsonDecode(File('${dir.path}/tests/findings-flow.json').readAsStringSync())
         as Map<String, dynamic>;
@@ -249,10 +249,8 @@ void main() {
     expect(flow.firstWhere((s) => s['selector'] == '#edit-mail'),
         {'kind': 'fill', 'selector': '#edit-mail', 'value': 'not-an-email', 'expect': 'accepted'});
 
-    // Run: the server rejects the address the test says it should accept.
-    await _tap(tester, find.byTooltip('Run test'));
-    await _waitFor(tester, find.widgetWithText(FilledButton, 'Run test'));
-    await _tap(tester, find.widgetWithText(FilledButton, 'Run test'));
+    // Run now: the server rejects the address the test says it should accept.
+    await _tap(tester, find.text('Run now'));
     await _waitFor(tester, find.text('View report'), seconds: 120);
     expect(find.text('1 finding'), findsOneWidget);
     expect(find.text('rejected valid input'), findsOneWidget);

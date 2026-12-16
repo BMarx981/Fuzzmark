@@ -45,6 +45,7 @@ class _Engine {
   final tests = <String>[];
   final extracted = <String>[];
   final opened = <Uri>[];
+  final runs = <String>[];
   bool browserOpens = true;
 
   Map<String, dynamic> get project => {
@@ -79,13 +80,16 @@ class _Engine {
             case '/api/jobs/extract':
               extracted.add(body['url'] as String);
               return reply({'job_id': 'extract', 'kind': 'extract'});
+            case '/api/jobs/run':
+              runs.add(body['test'] as String);
+              return send('{"error": "no runs here"}', 400);
             case '/api/projects/tests/save':
               final test = body['test'] as Map<String, dynamic>;
               final file = 'tests/${test['name']}.json';
               final url = ((test['flow'] as List).first as Map)['url'];
               tests.add(file);
               (pages.firstWhere((p) => p['url'] == url)['tests'] as List).add(file);
-              return reply(project);
+              return reply({...project, 'test': file});
           }
           return send('{"error": "no route $path"}', 404);
         }),
@@ -162,6 +166,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Back to page'));
+    await tester.pumpAndSettle();
     expect(find.byType(TestBuilderScreen), findsNothing);
     expect(find.byType(PageScreen), findsOneWidget);
     expect(find.text('tests/contact-smoke.json'), findsOneWidget);
@@ -169,6 +175,31 @@ void main() {
 
     await _back(tester);
     expect(find.byType(PageScreen), findsNothing);
+    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+  });
+
+  testWidgets('Run now after saving starts the saved test and comes back to the page',
+      (tester) async {
+    final engine = _Engine([
+      _page('', title: 'Home', fields: 0),
+      _page('contact', title: 'Contact', fields: 4, tests: <String>[]),
+    ]);
+    await _openPage(tester, engine, 'Contact');
+    await _newTest(tester);
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    await tester.tap(find.text('Save test'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Run now'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TestBuilderScreen), findsNothing);
+    final run = tester.widget<RunScreen>(find.byType(RunScreen));
+    expect((run.testPath, run.startOnOpen), ('tests/contact-smoke.json', true));
+    expect(engine.runs, ['tests/contact-smoke.json']);
+    await _back(tester);
+    expect(find.byType(PageScreen), findsOneWidget);
     expect(find.text('tests/contact-smoke.json'), findsOneWidget);
   });
 

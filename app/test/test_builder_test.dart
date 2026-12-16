@@ -59,6 +59,8 @@ final _jobResults = <String, Map<String, dynamic>>{
 class _Engine {
   Map<String, dynamic>? saved;
   String? saveRefusal;
+  final ran = <String>[];
+  var closed = false;
 
   FuzzmarkApi api() => FuzzmarkApi(
         baseUri: Uri.parse('http://engine'),
@@ -95,7 +97,7 @@ class _Engine {
                 Stream.value(utf8.encode(jsonEncode({'error': saveRefusal}))), 409);
           } else if (path == '/api/projects/tests/save') {
             saved = payload['test'] as Map<String, dynamic>;
-            reply = _projectJson;
+            reply = {..._projectJson, 'test': 'tests/${saved!['name']}.json'};
           } else {
             reply = {'error': 'no route $path'};
           }
@@ -104,7 +106,7 @@ class _Engine {
       );
 }
 
-Future<_Engine> _open(WidgetTester tester) async {
+Future<_Engine> _open(WidgetTester tester, {bool canRun = true}) async {
   tester.view.physicalSize = const Size(1600, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -120,8 +122,12 @@ Future<_Engine> _open(WidgetTester tester) async {
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => TestBuilderScreen(
                   project: FuzzmarkProject.fromJson(_projectJson),
-                  onClose: () {},
+                  onClose: () {
+                    engine.closed = true;
+                    Navigator.of(context).pop();
+                  },
                   onProjectUpdated: (_) {},
+                  onRunTest: canRun ? engine.ran.add : null,
                 ),
               )),
               child: const Text('open'),
@@ -281,6 +287,45 @@ void main() {
     await _save(tester);
     expect(engine.saved, isNull);
     expect(find.textContaining('would share baselines'), findsOneWidget);
+  });
+
+  testWidgets('after saving, Run now closes the builder and runs the saved test',
+      (tester) async {
+    final engine = await _open(tester);
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect(find.text('Saved "contact-smoke"'), findsOneWidget);
+    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+    expect(engine.closed, isFalse);
+    await tester.tap(find.text('Run now'));
+    await tester.pumpAndSettle();
+    expect(engine.closed, isTrue);
+    expect(engine.ran, ['tests/contact-smoke.json']);
+    expect(find.byType(TestBuilderScreen), findsNothing);
+  });
+
+  testWidgets('after saving, going back runs nothing', (tester) async {
+    final engine = await _open(tester);
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    await tester.tap(find.text('Back to project'));
+    await tester.pumpAndSettle();
+    expect(engine.closed, isTrue);
+    expect(engine.ran, isEmpty);
+  });
+
+  testWidgets('without a way to run, the saved dialog only goes back', (tester) async {
+    final engine = await _open(tester, canRun: false);
+    await tester.tap(find.text('diaeresis'));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect(find.text('Run now'), findsNothing);
+    expect(engine.saved, isNotNull);
   });
 
   test('capture names are filename-safe like the engine makes them', () {

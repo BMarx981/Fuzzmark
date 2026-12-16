@@ -549,7 +549,8 @@ def _projects_tests_save(payload: dict) -> dict:
     Validates the test body via `driver.parse_test` so what the engine writes
     is guaranteed loadable. The file is placed at `<source_dir>/<filename>`
     (default `tests/<sanitized-name>.json`). The project file's `tests` list
-    is updated to include the relative path.
+    is updated to include the relative path, which comes back as `test` (the
+    form the run route takes) beside the absolute `test_path`.
 
     A test that would share a baseline file with another test in the project
     answers 409; with `force`, the file it replaces does not count.
@@ -596,6 +597,7 @@ def _projects_tests_save(payload: dict) -> dict:
 
     out = _project_payload(path, project)
     out["test_path"] = str(target.resolve())
+    out["test"] = filename
     return out
 
 

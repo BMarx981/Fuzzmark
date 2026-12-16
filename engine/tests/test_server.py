@@ -657,6 +657,7 @@ class TestTestsSaveRoute:
             {"path": path, "test": self._valid_test()},
         )
         assert body["tests"] == ["tests/smoke.json"]
+        assert body["test"] == "tests/smoke.json"
         written = tmp_path / "tests" / "smoke.json"
         assert written.exists()
         on_disk = json.loads(written.read_text(encoding="utf-8"))

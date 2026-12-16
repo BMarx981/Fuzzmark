@@ -13,6 +13,15 @@ class EngineApiException implements Exception {
   String toString() => 'EngineApiException($statusCode): $message';
 }
 
+/// A test the engine saved: the updated project and the test's path as the
+/// project lists it, which is what a run takes.
+class SavedTest {
+  const SavedTest({required this.project, required this.testPath});
+
+  final FuzzmarkProject project;
+  final String testPath;
+}
+
 class FuzzmarkProject {
   FuzzmarkProject({
     required this.path,
@@ -1460,7 +1469,7 @@ class FuzzmarkApi {
         ));
   }
 
-  Future<FuzzmarkProject> saveTest({
+  Future<SavedTest> saveTest({
     required String projectPath,
     required Map<String, dynamic> test,
     String? filename,
@@ -1472,7 +1481,10 @@ class FuzzmarkApi {
       'filename': ?filename,
       if (force) 'force': true,
     });
-    return FuzzmarkProject.fromJson(res);
+    return SavedTest(
+      project: FuzzmarkProject.fromJson(res),
+      testPath: res['test'] as String,
+    );
   }
 
   Future<RunReport> reportTest({

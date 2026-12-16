@@ -13,6 +13,8 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
     required this.onClose,
     required this.onProjectUpdated,
     this.initialPageUrl,
+    this.onRunTest,
+    this.returnLabel = 'Back to project',
   });
 
   final FuzzmarkProject project;
@@ -21,6 +23,14 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
   final String? initialPageUrl;
   final VoidCallback onClose;
   final ValueChanged<FuzzmarkProject> onProjectUpdated;
+
+  /// Runs a saved test, by its project path. When set, saving offers
+  /// "Run now", which closes the builder and calls this.
+  final ValueChanged<String>? onRunTest;
+
+  /// The button that closes the builder after a save, named for where it
+  /// returns to.
+  final String returnLabel;
 
   @override
   ConsumerState<TestBuilderScreen> createState() => _TestBuilderScreenState();
@@ -235,15 +245,26 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     };
     setState(() => _saving = true);
     try {
-      final updated = await ref.read(apiProvider).saveTest(
+      final saved = await ref.read(apiProvider).saveTest(
         projectPath: widget.project.path,
         test: test,
         filename: draft.filename.isEmpty ? null : draft.filename,
       );
       if (!mounted) return;
-      widget.onProjectUpdated(updated);
-      _showSnack('Saved "${draft.name}" to the project');
-      Navigator.of(context).pop();
+      widget.onProjectUpdated(saved.project);
+      setState(() => _saving = false);
+      final runNow = await showDialog<bool>(
+        context: context,
+        builder: (_) => _SavedDialog(
+          name: draft.name,
+          testPath: saved.testPath,
+          returnLabel: widget.returnLabel,
+          canRun: widget.onRunTest != null,
+        ),
+      );
+      if (!mounted) return;
+      widget.onClose();
+      if (runNow == true) widget.onRunTest?.call(saved.testPath);
     } on EngineApiException catch (e) {
       _setError(e.message);
     } catch (e) {
@@ -1000,6 +1021,41 @@ String captureNameFor(String testName) {
       .replaceAll(RegExp(r'[^\p{L}\p{N}_.-]', unicode: true), '-')
       .replaceAll(RegExp(r'^-+|-+$'), '');
   return cleaned.isEmpty ? 'test' : cleaned;
+}
+
+class _SavedDialog extends StatelessWidget {
+  const _SavedDialog({
+    required this.name,
+    required this.testPath,
+    required this.returnLabel,
+    required this.canRun,
+  });
+
+  final String name;
+  final String testPath;
+  final String returnLabel;
+  final bool canRun;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return AlertDialog(
+      title: Text('Saved "$name"'),
+      content: Text(testPath, style: FuzzText.mono.copyWith(color: c.textSecondary)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(returnLabel),
+        ),
+        if (canRun)
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Run now'),
+          ),
+      ],
+    );
+  }
 }
 
 class _SaveTestDialog extends StatefulWidget {

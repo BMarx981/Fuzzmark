@@ -17,6 +17,7 @@ class RunScreen extends ConsumerStatefulWidget {
     required this.testPath,
     required this.onClose,
     this.attachJobId,
+    this.startOnOpen = false,
   });
 
   final FuzzmarkProject project;
@@ -26,6 +27,9 @@ class RunScreen extends ConsumerStatefulWidget {
   /// A run job already going (one Claude started) to follow instead of
   /// waiting for the user to start a run.
   final String? attachJobId;
+
+  /// Start a run as soon as the screen opens, as "Run now" does after a save.
+  final bool startOnOpen;
 
   @override
   ConsumerState<RunScreen> createState() => _RunScreenState();
@@ -47,6 +51,10 @@ class _RunScreenState extends ConsumerState<RunScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref.read(runControllerProvider(_key).notifier).attach(jobId);
+      });
+    } else if (widget.startOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _run();
       });
     }
   }
