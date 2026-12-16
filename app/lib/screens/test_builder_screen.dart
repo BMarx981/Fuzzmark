@@ -64,6 +64,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   final List<_CheckDraft> _checks = [];
 
+  /// Other values for fields the flow fills, each run as its own variant.
+  /// Once there is one, the field values are the known-good control and
+  /// expectations live on the variants.
+  final List<_VariantDraft> _variants = [];
+  static const _maxVariants = 100;
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +84,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     }
     for (final check in _checks) {
       check.input.dispose();
+    }
+    for (final v in _variants) {
+      v.value.dispose();
     }
     super.dispose();
   }
@@ -95,6 +104,65 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _showSnack('Expected outcome moved to this field: one field at a time');
     }
   }
+
+  /// Adds [s] as a variant of [field] and says nothing when it is already
+  /// one, if [quiet]. An empty field takes an accepted suggestion as its
+  /// control value, so the control starts from a value the form takes.
+  void _addVariant(ExtractedField field, FieldSuggestion s, {bool quiet = false}) {
+    final existing = _variants
+        .where((v) => v.selector == field.selector && v.value.text == s.value)
+        .firstOrNull;
+    if (existing != null) {
+      if (!quiet) _showSnack('Already a variant: ${existing.id}');
+      return;
+    }
+    if (_variants.length >= _maxVariants) {
+      _showSnack('A test holds at most $_maxVariants variants');
+      return;
+    }
+    final control = _values[field.selector];
+    if (control != null && control.text.isEmpty && s.expect == 'accepted') {
+      control.text = s.value;
+    }
+    _variants.add(_VariantDraft(
+      id: _variantId(field, s.label),
+      selector: field.selector,
+      value: s.value,
+      expect: s.expect,
+    ));
+    _expectSelector = null;
+  }
+
+  void _removeVariant(_VariantDraft v) {
+    _variants.remove(v);
+    v.value.dispose();
+  }
+
+  /// `<field>-<label>`, lowercased to the id pattern, numbered when taken.
+  /// Ids must differ by more than case, and `default` names the control.
+  String _variantId(ExtractedField field, String label) {
+    final base = _idSlug('${_fieldName(field)}-$label');
+    final taken = {for (final v in _variants) v.id.toLowerCase(), 'default'};
+    var id = base;
+    for (var n = 2; taken.contains(id); n++) {
+      id = '$base-$n';
+    }
+    return id;
+  }
+
+  static String _idSlug(String raw) {
+    final slug = raw
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    return slug.isEmpty ? 'variant' : slug;
+  }
+
+  static String _fieldName(ExtractedField f) => f.name?.isNotEmpty == true
+      ? f.name!
+      : f.label?.isNotEmpty == true
+          ? f.label!
+          : f.selector;
 
   void _onValueEdited(String selector) {
     if (_expectSelector == selector &&
@@ -154,6 +222,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         c.dispose();
       }
       _values.clear();
+      for (final v in _variants) {
+        v.value.dispose();
+      }
+      _variants.clear();
     });
     try {
       final fields = await ref.read(apiProvider).extractFields(
@@ -198,6 +270,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _showSnack('Fill a field or pick a CTA to click before saving');
       return;
     }
+    if (_variants.isNotEmpty && _selectedCtas.isEmpty) {
+      _showSnack('Variants are judged after a submit: '
+          'pick the form\'s submit button under CTAs');
+      return;
+    }
     if (_expectSelector != null && _selectedCtas.isEmpty) {
       _showSnack('An expected outcome is judged after a submit: '
           'pick the form\'s submit button under CTAs');
@@ -231,7 +308,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               'kind': 'fill',
               'selector': f.selector,
               'value': value,
-              if (f.selector == _expectSelector) 'expect': _expectOutcome,
+              if (_variants.isEmpty && f.selector == _expectSelector)
+                'expect': _expectOutcome,
             },
         if (draft.waitSeconds != null)
           {'kind': 'wait', 'seconds': draft.waitSeconds},
@@ -242,6 +320,19 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         {'kind': 'capture', 'name': captureName},
       ],
       if (draft.novalidate) 'novalidate': true,
+      if (_variants.isNotEmpty)
+        'variants': [
+          for (final v in _variants)
+            {
+              'id': v.id,
+              'fill': {
+                v.selector: {
+                  'value': v.value.text,
+                  if (v.expect != null) 'expect': v.expect,
+                },
+              },
+            },
+        ],
     };
     setState(() => _saving = true);
     try {
@@ -278,7 +369,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     final out = <String, String>{};
     for (final f in _fields) {
       final v = _values[f.selector]?.text ?? '';
-      if (v.isNotEmpty || f.selector == _expectSelector) out[f.selector] = v;
+      if (v.isNotEmpty ||
+          f.selector == _expectSelector ||
+          _variants.any((variant) => variant.selector == f.selector)) {
+        out[f.selector] = v;
+      }
     }
     return out;
   }
@@ -482,6 +577,20 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       for (final f in _fields) {
         children.add(const SizedBox(height: 12));
         children.add(_fieldCard(f));
+      }
+    }
+    if (_variants.isNotEmpty) {
+      children.add(const SizedBox(height: 20));
+      children.add(_sectionHeader(context, 'Variants (${_variants.length})'));
+      children.add(const SizedBox(height: 4));
+      children.add(Text(
+        'The field values above are the control: values the form accepts. '
+        'Each variant runs the flow again with one field changed.',
+        style: FuzzText.caption.copyWith(color: c.textMuted),
+      ));
+      for (final v in _variants) {
+        children.add(const SizedBox(height: 8));
+        children.add(_variantRow(v));
       }
     }
     if (_ctas.isNotEmpty) {
@@ -694,15 +803,34 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               ),
               onChanged: (_) => setState(() => _onValueEdited(field.selector)),
             ),
-            const SizedBox(height: 6),
-            _expectSelectorRow(field),
+            if (_variants.isEmpty) ...[
+              const SizedBox(height: 6),
+              _expectSelectorRow(field),
+            ],
+            if (suggestions.any((s) => s.expect != null)) ...[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() {
+                            for (final s in suggestions) {
+                              if (s.expect != null) _addVariant(field, s, quiet: true);
+                            }
+                          }),
+                  icon: const Icon(Icons.playlist_add, size: 16),
+                  label: const Text('Add all with an expectation'),
+                ),
+              ),
+            ],
             if (suggestions.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: suggestions
-                    .map((s) => _chip(s, controller, field))
+                    .map((s) => _chip(s, field))
                     .toList(growable: false),
               ),
             ],
@@ -747,8 +875,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     );
   }
 
-  Widget _chip(
-      FieldSuggestion s, TextEditingController controller, ExtractedField field) {
+  Widget _chip(FieldSuggestion s, ExtractedField field) {
     final color = _categoryColor(s.category);
     return ActionChip(
       visualDensity: VisualDensity.compact,
@@ -761,15 +888,68 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         s.label,
         style: FuzzText.caption.copyWith(color: color.foreground),
       ),
-      onPressed: _saving
-          ? null
-          : () => setState(() {
-                controller.text = s.value;
-                controller.selection = TextSelection.collapsed(
-                  offset: controller.text.length,
-                );
-                _setExpect(field.selector, s.expect);
-              }),
+      onPressed: _saving ? null : () => setState(() => _addVariant(field, s)),
+    );
+  }
+
+  Widget _variantRow(_VariantDraft v) {
+    final c = context.fuzz;
+    final field = _fields.where((f) => f.selector == v.selector).firstOrNull;
+    return Container(
+      key: ValueKey('variant-${v.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 180,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(field == null ? v.selector : _fieldName(field),
+                    style: FuzzText.caption.copyWith(color: c.textPrimary)),
+                Text(v.id,
+                    style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: v.value,
+              enabled: !_saving,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                hintText: '(empty)',
+              ),
+              onChanged: (_) => setState(v.onValueEdited),
+            ),
+          ),
+          const SizedBox(width: 8),
+          DropdownButton<String?>(
+            value: v.expect,
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            style: FuzzText.caption.copyWith(color: c.textPrimary),
+            items: const [
+              DropdownMenuItem(value: null, child: Text('no expectation')),
+              DropdownMenuItem(value: 'accepted', child: Text('accepted')),
+              DropdownMenuItem(value: 'rejected', child: Text('rejected')),
+            ],
+            onChanged: _saving ? null : (e) => setState(() => v.setExpect(e)),
+          ),
+          IconButton(
+            tooltip: 'Remove variant',
+            icon: const Icon(Icons.close, size: 18),
+            onPressed: _saving ? null : () => setState(() => _removeVariant(v)),
+          ),
+        ],
+      ),
     );
   }
 
@@ -983,6 +1163,34 @@ const _checkInputKey = {
   'field_invalid': 'selector',
   'response_status': 'status',
 };
+
+/// One variant: another value for one field, and what the form should do
+/// with it. Typing a different value clears the expectation, which belongs
+/// to the value it was set for.
+class _VariantDraft {
+  _VariantDraft({
+    required this.id,
+    required this.selector,
+    required String value,
+    this.expect,
+  })  : value = TextEditingController(text: value),
+        _expectValue = value;
+
+  final String id;
+  final String selector;
+  final TextEditingController value;
+  String? expect;
+  String _expectValue;
+
+  void setExpect(String? outcome) {
+    expect = outcome;
+    _expectValue = value.text;
+  }
+
+  void onValueEdited() {
+    if (value.text != _expectValue) expect = null;
+  }
+}
 
 class _CheckDraft {
   String check = 'text_visible';

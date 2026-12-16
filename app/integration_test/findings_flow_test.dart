@@ -219,10 +219,11 @@ void main() {
       await tester.enterText(_input(entry.key), entry.value);
       await tester.pump();
     }
-    final chip = find.descendant(of: _card('#edit-mail'), matching: find.text('missing @'));
-    await _tap(tester, chip);
+    // One value typed in: a chip would add it as a variant instead.
+    await tester.ensureVisible(_input('#edit-mail'));
+    await tester.enterText(_input('#edit-mail'), 'not-an-email');
+    await tester.pump();
     final dropdown = find.descendant(of: _card('#edit-mail'), matching: find.byType(DropdownButton<String?>));
-    expect(find.descendant(of: dropdown, matching: find.text('rejected')), findsOneWidget);
     await _tap(tester, dropdown);
     await _settle(tester);
     await tester.tap(find.text('accepted').last);

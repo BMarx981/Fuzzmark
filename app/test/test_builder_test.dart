@@ -167,6 +167,31 @@ Future<void> _save(WidgetTester tester,
   await tester.pumpAndSettle();
 }
 
+Finder _card(String selector) =>
+    find.ancestor(of: find.text(selector), matching: find.byType(Column)).first;
+
+Finder _input(String selector) =>
+    find.descendant(of: _card(selector), matching: find.byType(TextField)).first;
+
+String _text(WidgetTester tester, String selector) =>
+    tester.widget<TextField>(_input(selector)).controller!.text;
+
+Finder _variantInput(String id) => find.descendant(
+    of: find.byKey(ValueKey('variant-$id')), matching: find.byType(TextField));
+
+Future<void> _type(WidgetTester tester, String selector, String value) async {
+  await tester.enterText(_input(selector), value);
+  await tester.pump();
+}
+
+Future<void> _expect(WidgetTester tester, String selector, String outcome) async {
+  await tester.tap(
+      find.descendant(of: _card(selector), matching: find.byType(DropdownButton<String?>)));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(outcome).last);
+  await tester.pumpAndSettle();
+}
+
 String _captureName(Map<String, dynamic> test) =>
     (test['flow'] as List).cast<Map<String, dynamic>>().last['name'] as String;
 
@@ -174,13 +199,15 @@ Map<String, dynamic> _step(Map<String, dynamic> test, String selector) =>
     (test['flow'] as List).cast<Map<String, dynamic>>().firstWhere((s) => s['selector'] == selector);
 
 void main() {
-  testWidgets('a chip sets the expectation and it moves to the last field given one',
-      (tester) async {
+  testWidgets('the expected outcome goes on one field at a time', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('no at sign'));
-    await tester.pump();
-    await tester.tap(find.text('blank'));
-    await tester.pump();
+    await _type(tester, '#email', 'not-an-email');
+    await _expect(tester, '#email', 'rejected');
+    await _type(tester, '#name', '');
+    await _expect(tester, '#name', 'rejected');
+    expect(find.textContaining('moved to this field'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Send'));
     await tester.tap(find.text('Add check'));
     await tester.pump();
@@ -190,6 +217,7 @@ void main() {
 
     final test = engine.saved!;
     expect(test['novalidate'], isTrue);
+    expect(test.containsKey('variants'), isFalse);
     expect(_step(test, '#email'), {'kind': 'fill', 'selector': '#email', 'value': 'not-an-email'});
     expect(_step(test, '#name'),
         {'kind': 'fill', 'selector': '#name', 'value': '', 'expect': 'rejected'});
@@ -200,32 +228,125 @@ void main() {
 
   testWidgets('typing a different value clears the expectation', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('no at sign'));
-    await tester.pump();
-    await tester.enterText(find.widgetWithText(TextField, 'not-an-email'), 'other@example.com');
-    await tester.pump();
+    await _type(tester, '#email', 'not-an-email');
+    await _expect(tester, '#email', 'rejected');
+    await _type(tester, '#email', 'other@example.com');
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(_step(engine.saved!, '#email').containsKey('expect'), isFalse);
     expect(engine.saved!.containsKey('novalidate'), isFalse);
   });
 
-  testWidgets('a suggestion without an expectation sets none', (tester) async {
+  testWidgets('an expectation without a click is not saved', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('diaeresis'));
+    await _type(tester, '#email', 'not-an-email');
+    await _expect(tester, '#email', 'rejected');
+    await tester.tap(find.text('Save test'));
+    await tester.pump();
+    expect(find.textContaining('judged after a submit'), findsOneWidget);
+    expect(engine.saved, isNull);
+  });
+
+  testWidgets('a chip adds a variant and the field stays the control', (tester) async {
+    final engine = await _open(tester);
+    await _type(tester, '#email', 'ada@example.org');
+    await _type(tester, '#name', 'Ada');
+    await tester.tap(find.text('no at sign'));
+    await tester.pump();
+    expect(find.text('VARIANTS (1)'), findsOneWidget);
+    expect(find.text('email-no-at-sign'), findsOneWidget);
+    expect(_text(tester, '#email'), 'ada@example.org');
+    expect(find.text('Expected outcome'), findsNothing);
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+
+    final test = engine.saved!;
+    expect(_step(test, '#email'), {'kind': 'fill', 'selector': '#email', 'value': 'ada@example.org'});
+    expect(test['variants'], [
+      {'id': 'email-no-at-sign', 'fill': {'#email': {'value': 'not-an-email', 'expect': 'rejected'}}},
+    ]);
+  });
+
+  testWidgets('an empty field takes an accepted chip as its control value', (tester) async {
+    final engine = await _open(tester);
+    await tester.tap(find.text('plain'));
+    await tester.pump();
+    expect(_text(tester, '#email'), 'ada@example.com');
+    await tester.tap(find.text('blank'));
+    await tester.pump();
+    expect(_text(tester, '#name'), '');
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+
+    final test = engine.saved!;
+    expect(_step(test, '#email')['value'], 'ada@example.com');
+    // A rejected chip leaves its field empty, but the flow still fills it.
+    expect(_step(test, '#name'), {'kind': 'fill', 'selector': '#name', 'value': ''});
+    expect((test['variants'] as List).map((v) => (v as Map)['id']),
+        ['email-plain', 'name-blank']);
+  });
+
+  testWidgets('Add all with an expectation adds each once', (tester) async {
+    final engine = await _open(tester);
+    await _type(tester, '#name', 'Ada');
+    final addAll = find.descendant(
+        of: _card('#email'), matching: find.text('Add all with an expectation'));
+    await tester.tap(addAll);
+    await tester.pump();
+    await tester.tap(addAll);
+    await tester.pump();
+    expect(find.text('VARIANTS (2)'), findsOneWidget);
+    expect(find.descendant(of: _card('#name'), matching: find.text('Add all with an expectation')),
+        findsOneWidget);
+    await tester.tap(find.text('no at sign'));
+    await tester.pump();
+    expect(find.text('Already a variant: email-no-at-sign'), findsOneWidget);
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect((engine.saved!['variants'] as List).map((v) => (v as Map)['id']),
+        ['email-no-at-sign', 'email-plain']);
+  });
+
+  testWidgets('a variant keeps its expectation only for its own value', (tester) async {
+    final engine = await _open(tester);
+    await _type(tester, '#email', 'ada@example.org');
+    await tester.tap(find.text('no at sign'));
+    await tester.pump();
+    await tester.enterText(_variantInput('email-no-at-sign'), 'ada@@example.org');
+    await tester.pump();
+    // The chip's value is no longer a variant, so it can be added again.
+    await tester.tap(find.text('no at sign'));
     await tester.pump();
     await tester.tap(find.text('Send'));
     await _save(tester);
-    expect(_step(engine.saved!, '#name'), {'kind': 'fill', 'selector': '#name', 'value': 'Zoë'});
+    expect(engine.saved!['variants'], [
+      {'id': 'email-no-at-sign', 'fill': {'#email': {'value': 'ada@@example.org'}}},
+      {'id': 'email-no-at-sign-2', 'fill': {'#email': {'value': 'not-an-email', 'expect': 'rejected'}}},
+    ]);
   });
 
-  testWidgets('an expectation without a click is not saved', (tester) async {
+  testWidgets('removing the last variant brings back the expected outcome', (tester) async {
     final engine = await _open(tester);
+    await _type(tester, '#email', 'ada@example.org');
+    await tester.tap(find.text('no at sign'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Remove variant'));
+    await tester.pump();
+    expect(find.text('VARIANTS (1)'), findsNothing);
+    expect(find.text('Expected outcome'), findsNWidgets(2));
+    await tester.tap(find.text('Send'));
+    await _save(tester);
+    expect(engine.saved!.containsKey('variants'), isFalse);
+  });
+
+  testWidgets('a test with variants needs a click', (tester) async {
+    final engine = await _open(tester);
+    await _type(tester, '#email', 'ada@example.org');
     await tester.tap(find.text('no at sign'));
     await tester.pump();
     await tester.tap(find.text('Save test'));
     await tester.pump();
-    expect(find.textContaining('judged after a submit'), findsOneWidget);
+    expect(find.textContaining('Variants are judged after a submit'), findsOneWidget);
     expect(engine.saved, isNull);
   });
 
@@ -252,8 +373,7 @@ void main() {
   });
   testWidgets('the capture is named after the test', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(_captureName(engine.saved!), 'contact-smoke');
@@ -261,8 +381,7 @@ void main() {
 
   testWidgets('the capture name follows the test name', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester, name: 'Contact email check');
     expect(engine.saved!['name'], 'Contact email check');
@@ -271,8 +390,7 @@ void main() {
 
   testWidgets('an edited capture name stays when the test name changes', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester, capture: 'thanks', name: 'Contact again');
     expect(_captureName(engine.saved!), 'thanks');
@@ -281,8 +399,7 @@ void main() {
   testWidgets('a capture name another test uses shows the engine refusal', (tester) async {
     final engine = await _open(tester)
       ..saveRefusal = "test 'contact-smoke' would share baselines with another test";
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(engine.saved, isNull);
@@ -292,8 +409,7 @@ void main() {
   testWidgets('after saving, Run now closes the builder and runs the saved test',
       (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(find.text('Saved "contact-smoke"'), findsOneWidget);
@@ -308,8 +424,7 @@ void main() {
 
   testWidgets('after saving, going back runs nothing', (tester) async {
     final engine = await _open(tester);
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester);
     await tester.tap(find.text('Back to project'));
@@ -320,8 +435,7 @@ void main() {
 
   testWidgets('without a way to run, the saved dialog only goes back', (tester) async {
     final engine = await _open(tester, canRun: false);
-    await tester.tap(find.text('diaeresis'));
-    await tester.pump();
+    await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(find.text('Run now'), findsNothing);
