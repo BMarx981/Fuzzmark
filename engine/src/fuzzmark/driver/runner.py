@@ -30,6 +30,22 @@ from ..project.vendors import vendor_url_pattern
 from .flow import resolve_variant
 from .guard import Guard, GuardRefused
 from .payloads import fill_value, has_placeholder, payload_token
+from .oracles import (
+    BINDING_NAME,
+    MARKUP_INJECTED,
+    MARKUP_PROBE_JS,
+    SCRIPT_EXECUTED,
+    SQL_ERROR,
+    SQL_PROBE_JS,
+    TokenSource,
+    clip,
+    dialog_arguments,
+    is_token,
+    new_sql_errors,
+    page_url,
+    sql_probe_arg,
+    token_sources,
+)
 from .outcomes import (
     DOM_QUIET_JS,
     RATE_LIMIT_JS,
@@ -97,7 +113,9 @@ from .models import (
     VERDICT_PASS,
     VERDICT_UNDETERMINED,
     FillOverride,
+    DialogRecord,
     PayloadToken,
+    SecurityFinding,
     SkippedRun,
     SpamCheck,
     Test,
@@ -595,6 +613,203 @@ class _VariantStopped(Exception):
         self.reason = reason
 
 
+@dataclass
+class _SecurityFill:
+    """A security payload filled in this context, waiting for its submit."""
+
+    step_index: int
+    selector: str
+    value: str
+    label: Optional[str]
+    token: Optional[str]
+
+
+class _SecurityWatch:
+    """What the security oracles need in one context, and where they record.
+
+    `epoch` counts `visit` steps, so a finding on a page reached by a later
+    visit than its payload's fill is stored, not reflected. A token never
+    filled in this context is stored too: an earlier run or another variant
+    left it on the site.
+    """
+
+    def __init__(
+        self,
+        sources: dict[str, TokenSource],
+        findings: list[SecurityFinding],
+        dialogs: list[DialogRecord],
+        *,
+        labels: dict[str, str],
+        viewport_tag: Optional[str],
+        on_event: Optional[EventCallback],
+        variant: Optional[str] = None,
+    ) -> None:
+        self.sources = sources
+        self.payload_variant = variant or DEFAULT_VARIANT
+        self.findings = findings
+        self.dialogs = dialogs
+        self.labels = labels
+        self.viewport_tag = viewport_tag
+        self.on_event = on_event
+        self.epoch = 0
+        self.step_index = 0
+        self.filled: dict[str, int] = {}
+        self.literals: list[tuple[str, _SecurityFill, int]] = []
+        self.pending: list[_SecurityFill] = []
+        self.seen: set[tuple] = set()
+
+    def note_visit(self) -> None:
+        self.epoch += 1
+
+    def note_fill(self, step: FlowStep, idx: int, value: str, token: Optional[str]) -> None:
+        fill = _SecurityFill(
+            step_index=idx,
+            selector=step.selector or "",
+            value=value,
+            label=self.labels.get(step.value or ""),
+            token=token,
+        )
+        self.pending.append(fill)
+        if token is not None:
+            self.filled[token] = self.epoch
+        for arg in dialog_arguments(step.value):
+            self.literals.append((arg, fill, self.epoch))
+
+    def token_found(self, kind: str, token: str, url: str, evidence: str) -> None:
+        source = self.sources.get(token)
+        stored = token not in self.filled or self.epoch > self.filled[token]
+        self._record(
+            kind,
+            url,
+            evidence,
+            key=token,
+            stored=stored,
+            token=token,
+            selector=source.selector if source else None,
+            fill_step_index=source.step_index if source else None,
+            payload_variant=source.variant if source else None,
+            label=source.label if source else None,
+            value=_clip_value(fill_value(source.value, token)) if source else None,
+        )
+
+    def dialog_opened(self, kind: str, message: str, url: str) -> None:
+        """Judge a dialog: a token or a literal payload's argument is a finding."""
+        text = message.strip()
+        if is_token(text):
+            self.token_found(SCRIPT_EXECUTED, text, url, f"a {kind} dialog showed {text}")
+            return
+        for arg, fill, epoch in reversed(self.literals):
+            if arg == message:
+                self._record(
+                    SCRIPT_EXECUTED,
+                    url,
+                    f"a {kind} dialog showed {message!r}",
+                    key=("literal", fill.step_index, arg),
+                    stored=self.epoch > epoch,
+                    selector=fill.selector,
+                    fill_step_index=fill.step_index,
+                    payload_variant=self.payload_variant,
+                    label=fill.label,
+                    value=_clip_value(fill.value),
+                )
+                return
+        self.dialogs.append(
+            DialogRecord(
+                step_index=self.step_index,
+                type=kind,
+                message=clip(message),
+                url=page_url(url),
+                viewport=self.viewport_tag,
+            )
+        )
+        _emit(
+            self.on_event,
+            {
+                "event": "dialog",
+                "index": self.step_index,
+                "type": kind,
+                "message": clip(message),
+                "viewport": self.viewport_tag,
+            },
+        )
+
+    def sql_errors(self, matches: list[dict], url: str) -> None:
+        """New database errors after a submit that sent the pending payloads."""
+        if not matches:
+            return
+        fill = self.pending[-1] if self.pending else None
+        self._record(
+            SQL_ERROR,
+            url,
+            str(matches[0].get("evidence") or ""),
+            key=("sql", fill.step_index if fill else None),
+            rule=", ".join(str(m.get("rule")) for m in matches),
+            token=fill.token if fill else None,
+            selector=fill.selector if fill else None,
+            fill_step_index=fill.step_index if fill else None,
+            payload_variant=self.payload_variant if fill else None,
+            label=fill.label if fill else None,
+            value=_clip_value(fill.value) if fill else None,
+        )
+
+    def _record(self, kind: str, url: str, evidence: str, *, key, **fields) -> None:
+        where = page_url(url)
+        if (kind, key, where) in self.seen:
+            return
+        self.seen.add((kind, key, where))
+        finding = SecurityFinding(
+            kind=kind,
+            step_index=self.step_index,
+            url=where,
+            evidence=clip(evidence),
+            viewport=self.viewport_tag,
+            **fields,
+        )
+        self.findings.append(finding)
+        event = {
+            "event": "security_finding",
+            "kind": kind,
+            "index": self.step_index,
+            "url": where,
+            "token": finding.token,
+            "selector": finding.selector,
+            "stored": finding.stored,
+            "viewport": self.viewport_tag,
+        }
+        if finding.rule:
+            event["rule"] = finding.rule
+        _emit(self.on_event, event)
+
+
+def _probe_markup(page, watch: _SecurityWatch) -> None:
+    """Look for injected markup carrying a token in every frame of the page."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    for frame in page.frames:
+        try:
+            hits = frame.evaluate(MARKUP_PROBE_JS)
+        except PlaywrightError:
+            continue
+        for hit in hits or []:
+            token = hit.get("token")
+            if not is_token(token):
+                continue
+            what = "a javascript: link" if hit.get("what") == "link" else "an element"
+            watch.token_found(
+                MARKUP_INJECTED, token, frame.url, f"{what}: {hit.get('evidence') or ''}"
+            )
+
+
+def _probe_sql(page) -> Optional[list[dict]]:
+    """The SQL error rows that match the page's text now, or None if it cannot be read."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        return page.evaluate(SQL_PROBE_JS, sql_probe_arg())
+    except PlaywrightError:
+        return None
+
+
 class _ViewportState:
     """What `expect` steps and outcomes read in one viewport: errors since the
     last visit, the last submit's response, expectations waiting for a submit,
@@ -620,7 +835,11 @@ class _ViewportState:
         test_name: str = "",
         variant: Optional[str] = None,
         payload_tokens: Optional[list[PayloadToken]] = None,
+        security: Optional[_SecurityWatch] = None,
     ) -> None:
+        self.security = security if security is not None else _SecurityWatch(
+            {}, [], [], labels={}, viewport_tag=None, on_event=None
+        )
         self.control = control
         self.test_name = test_name
         self.variant = variant
@@ -785,6 +1004,9 @@ def run_flow(
     sandbox_requests: list[SandboxRequest] = []
     skipped_runs: list[SkippedRun] = []
     payload_tokens: list[PayloadToken] = []
+    security_findings: list[SecurityFinding] = []
+    dialogs: list[DialogRecord] = []
+    sources = token_sources(test, guard.security_labels)
     limits = _RateLimits()
 
     variant_steps = sum(1 for s in test.flow if s.kind != EXPECT)
@@ -804,6 +1026,7 @@ def run_flow(
     tagged: tuple[list, ...] = (
         captures, console_errors, failed_requests, spam_checks,
         outcomes, blocked_requests, sandbox_requests, skipped_runs,
+        security_findings, dialogs,
     )
 
     def _run_variant(browser, variant: Optional[Variant]) -> None:
@@ -870,6 +1093,9 @@ def run_flow(
                     variant=vid,
                     control_refused=control_refused.get(viewport_tag, frozenset()),
                     payload_tokens=payload_tokens,
+                    security_findings=security_findings,
+                    dialogs=dialogs,
+                    token_sources=sources,
                 )
             except _VariantStopped as exc:
                 stopped = stopped or exc
@@ -946,6 +1172,8 @@ def run_flow(
         novalidate=test.novalidate,
         variants=variant_runs,
         payload_tokens=payload_tokens,
+        security_findings=security_findings,
+        dialogs=dialogs,
     )
 
 
@@ -995,6 +1223,9 @@ def _run_one_viewport(
     variant: Optional[str] = None,
     control_refused: frozenset[int] = frozenset(),
     payload_tokens: Optional[list[PayloadToken]] = None,
+    security_findings: Optional[list[SecurityFinding]] = None,
+    dialogs: Optional[list[DialogRecord]] = None,
+    token_sources: Optional[dict[str, TokenSource]] = None,
 ) -> None:
     """Run the flow once in a fresh context.
 
@@ -1011,8 +1242,37 @@ def _run_one_viewport(
         viewport={"width": vp.width, "height": vp.height},
         storage_state=session,
     )
-    page = context.new_page()
     viewport_tag = vp.name if tag_with_viewport else None
+    watch = _SecurityWatch(
+        token_sources or {},
+        security_findings if security_findings is not None else [],
+        dialogs if dialogs is not None else [],
+        labels=guard.security_labels,
+        viewport_tag=viewport_tag,
+        on_event=on_event,
+        variant=variant,
+    )
+
+    def _on_fzm(source, token=None) -> None:
+        if not is_token(token):
+            return
+        frame = source.get("frame") if isinstance(source, dict) else None
+        url = frame.url if frame is not None else page.url
+        watch.token_found(SCRIPT_EXECUTED, token, url, f"{BINDING_NAME}('{token}') ran")
+
+    context.expose_binding(BINDING_NAME, _on_fzm)
+    page = context.new_page()
+
+    def _on_dialog(dialog) -> None:
+        try:
+            watch.dialog_opened(dialog.type, dialog.message, page.url)
+        finally:
+            try:
+                dialog.dismiss()
+            except PlaywrightError:
+                pass
+
+    page.on("dialog", _on_dialog)
 
     def _on_console(msg) -> None:
         if msg.type in _CONSOLE_LEVELS_TRACKED:
@@ -1098,6 +1358,7 @@ def _run_one_viewport(
         test_name=test.name,
         variant=variant,
         payload_tokens=payload_tokens,
+        security=watch,
     )
     state.responses.attach(page)
 
@@ -1174,6 +1435,7 @@ def _run_one_viewport(
                 continue
             _check_cancel(cancel)
             state.step_index = idx
+            watch.step_index = idx
             _emit(
                 on_event,
                 {
@@ -1200,6 +1462,8 @@ def _run_one_viewport(
                 state=state,
                 limits=limits,
             )
+            if step.kind != EXPECT:
+                _probe_markup(page, watch)
             _emit(
                 on_event,
                 {
@@ -1258,6 +1522,7 @@ def _execute_step(
     if step.kind == VISIT:
         _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
         state.mark_visit()
+        state.security.note_visit()
         page.goto(step.url, wait_until=wait_until, timeout=timeout_ms)
         _settle(page, timeout_ms=timeout_ms)
         return
@@ -1271,6 +1536,13 @@ def _execute_step(
             locator.evaluate(_DROP_MAXLENGTH_JS, timeout=timeout_ms)
         value = state.fill_value(step, idx)
         locator.fill(value, timeout=timeout_ms)
+        if guard.is_security_value(step.value):
+            token = (
+                payload_token(state.test_name, state.variant, step.selector or "")
+                if has_placeholder(step.value)
+                else None
+            )
+            state.security.note_fill(step, idx, value, token)
         if step.expect is not None:
             filled = step if value == step.value else replace(step, value=value)
             state.pending.append(_pending_fill(locator, filled, idx, timeout_ms=timeout_ms))
@@ -1303,7 +1575,12 @@ def _execute_step(
         _scroll_into_view(locator, timeout_ms=timeout_ms)
         submits = False
         if step.action == CLICK:
-            watching = state.watch_clicks or bool(state.pending) or state.control
+            watching = (
+                state.watch_clicks
+                or bool(state.pending)
+                or state.control
+                or bool(state.security.pending)
+            )
             if (guard.blocks_submit(page.url) or watching) and _is_submit_control(
                 locator, timeout_ms=timeout_ms
             ):
@@ -1323,6 +1600,7 @@ def _execute_step(
         if submits:
             state.expect_control(step, idx)
         before = _snapshot_before(page, state) if submits else None
+        sql_before = _sql_before(page, state) if submits else None
         spam = None
         if submits:
             state.begin_submit()
@@ -1350,6 +1628,7 @@ def _execute_step(
                 page, idx, before, spam, state, out_dir,
                 viewport_tag=viewport_tag, timeout_ms=timeout_ms, on_event=on_event,
             )
+            _sql_after(page, state, sql_before)
         return
 
     if step.kind == SUBMIT:
@@ -1357,6 +1636,7 @@ def _execute_step(
         _before_click()
         state.expect_control(step, idx)
         before = _snapshot_before(page, state)
+        sql_before = _sql_before(page, state)
         state.begin_submit()
         try:
             _click_again(settle=True)
@@ -1379,6 +1659,7 @@ def _execute_step(
             page, idx, before, spam, state, out_dir,
             viewport_tag=viewport_tag, timeout_ms=timeout_ms, on_event=on_event,
         )
+        _sql_after(page, state, sql_before)
         return
 
     if step.kind == CAPTURE:
@@ -1435,6 +1716,23 @@ def _execute_step(
 _DROP_MAXLENGTH_JS = r"""(el) => el.removeAttribute('maxlength')"""
 
 _NOVALIDATE_JS = r"""() => document.querySelectorAll('form').forEach((f) => { f.noValidate = true; })"""
+
+
+def _sql_before(page, state: _ViewportState) -> Optional[list[dict]]:
+    """The database errors on the page before a submit that sends security payloads."""
+    if not state.security.pending:
+        return None
+    return _probe_sql(page) or []
+
+
+def _sql_after(page, state: _ViewportState, before: Optional[list[dict]]) -> None:
+    """Record database errors the submit brought, then forget the payloads it sent."""
+    watch = state.security
+    if before is not None:
+        after = _probe_sql(page)
+        if after:
+            watch.sql_errors(new_sql_errors(before, after), page.url)
+    watch.pending.clear()
 
 
 def _bypass_validation(page) -> None:

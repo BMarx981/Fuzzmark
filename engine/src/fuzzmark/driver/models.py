@@ -301,6 +301,49 @@ class PayloadToken:
 
 
 @dataclass(frozen=True)
+class SecurityFinding:
+    """A security payload that landed, seen by one of the oracles in `oracles.py`.
+
+    `kind` is `script-executed`, `markup-injected`, or `sql-error`. It was
+    seen at `step_index` on `url`, with `evidence` (the element, the dialog
+    message, or the error text). The payload is named by `token` and, when
+    the run knows it, by the fill that sent it: `selector`, `fill_step_index`,
+    `payload_variant` (`default` for the control), its suggestion `label`,
+    and its clipped `value`. `stored` is True when the finding came after a
+    later `visit` than the payload's fill, or before its fill in this
+    context, as a payload a site kept from an earlier run does. `rule` names
+    the SQL error row. `variant` is the variant that was running.
+    """
+
+    kind: str
+    step_index: int
+    url: str
+    evidence: str
+    stored: bool = False
+    token: Optional[str] = None
+    selector: Optional[str] = None
+    fill_step_index: Optional[int] = None
+    payload_variant: Optional[str] = None
+    label: Optional[str] = None
+    value: Optional[str] = None
+    rule: Optional[str] = None
+    viewport: Optional[str] = None
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class DialogRecord:
+    """A dialog the page opened that no oracle counted; the runner dismissed it."""
+
+    step_index: int
+    type: str
+    message: str
+    url: str
+    viewport: Optional[str] = None
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class VariantConsoleMessage(ConsoleMessage):
     """A console message met while running `variant`."""
 
@@ -485,7 +528,9 @@ class RunResult:
     `page_errors` are plain strings, so only the rows say whose they are.
 
     `payload_tokens` lists the tokens tokened security payloads were filled
-    with; a run that filled none leaves the key out.
+    with; a run that filled none leaves the key out. `security_findings`
+    are the payloads the oracles saw land, and `dialogs` the other dialogs
+    pages opened; each key is left out when its list is empty.
     """
 
     test_name: str
@@ -503,6 +548,8 @@ class RunResult:
     novalidate: bool = False
     variants: list[VariantRun] = field(default_factory=list)
     payload_tokens: list[PayloadToken] = field(default_factory=list)
+    security_findings: list[SecurityFinding] = field(default_factory=list)
+    dialogs: list[DialogRecord] = field(default_factory=list)
 
     @property
     def failed_assertions(self) -> list[AssertionResult]:
@@ -519,8 +566,9 @@ class RunResult:
     def to_dict(self) -> dict:
         out = asdict(self)
         del out["variants"]
-        if not self.payload_tokens:
-            del out["payload_tokens"]
+        for key in ("payload_tokens", "security_findings", "dialogs"):
+            if not out[key]:
+                del out[key]
         for items in out.values():
             if isinstance(items, list):
                 for item in items:

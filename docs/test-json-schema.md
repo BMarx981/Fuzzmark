@@ -131,6 +131,16 @@ the retired ones (`<script>alert(1)</script>`, `javascript:alert(1)`, and the
 in `payload_tokens`, with the step, selector, and variant; a run that filled
 none leaves the key out.
 
+The runner watches every page for payloads that landed and lists them in
+`security_findings`: `script-executed` (the page called `__fzm`, or a dialog
+showed a literal payload's `alert` argument), `markup-injected` (an element
+with a token in `data-fzm`, or a `javascript:` link holding one), and
+`sql-error` (a database error that appeared after a submit sending a
+security payload). Each names the field and payload when the run knows them,
+and is `stored` when it showed after a later `visit` than its fill. Other
+dialogs are listed in `dialogs` and dismissed. `fuzzmark check` fails on a
+security finding.
+
 ### `interact`
 
 Click a button, toggle a checkbox, or choose a select option. Use `fill` for

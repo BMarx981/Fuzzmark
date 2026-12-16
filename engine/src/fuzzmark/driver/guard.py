@@ -41,7 +41,13 @@ from ..project.vendors import (
     match_vendor,
     parse_sandbox,
 )
-from ..suggestions import CustomTablesError, load_custom_tables, merge_tables, security_values
+from ..suggestions import (
+    CustomTablesError,
+    load_custom_tables,
+    merge_tables,
+    security_labels,
+    security_values,
+)
 from .payloads import has_placeholder
 from .flow import resolve_variant
 from .models import CLICK, FILL, INTERACT, SUBMIT, VISIT, FlowStep, Test
@@ -105,6 +111,10 @@ def _builtin_security_values() -> frozenset[str]:
     return security_values()
 
 
+def _builtin_security_labels() -> dict[str, str]:
+    return security_labels()
+
+
 @dataclass(frozen=True)
 class Guard:
     """What a run may do on production, and the project facts it judges hosts by.
@@ -112,8 +122,10 @@ class Guard:
     `base_url` and `environment` come from the project; with no project the
     host table alone decides. `security_values` is the set of fill values
     that count as security payloads, retired ones included; a value carrying
-    the `{fzm}` placeholder counts too. `vendor_sandboxes` are the project's
-    sandbox portals, whose vendor requests go through.
+    the `{fzm}` placeholder counts too. `security_labels` names each table
+    value, so a security finding can say which payload landed.
+    `vendor_sandboxes` are the project's sandbox portals, whose vendor
+    requests go through.
     """
 
     base_url: Optional[str] = None
@@ -123,6 +135,9 @@ class Guard:
     allow_security: bool = False
     allow_vendor_submit: bool = False
     security_values: frozenset[str] = field(default_factory=_builtin_security_values)
+    security_labels: dict[str, str] = field(
+        default_factory=_builtin_security_labels, compare=False, hash=False
+    )
     vendor_rules: tuple[VendorRule, ...] = DEFAULT_VENDOR_RULES
     vendor_sandboxes: tuple[SandboxPattern, ...] = ()
 
@@ -156,6 +171,7 @@ class Guard:
             allow_security=allow_security,
             allow_vendor_submit=allow_vendor_submit,
             security_values=security_values(tables),
+            security_labels=security_labels(tables),
             vendor_sandboxes=tuple(parse_sandbox(t) for t in project.vendor_sandboxes),
         )
 

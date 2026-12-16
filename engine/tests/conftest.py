@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 
-from . import outcome_pages
+from . import outcome_pages, security_pages
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -220,7 +220,8 @@ def _status_form(code: str, fetch: bool) -> bytes:
 
 class _FixtureHandler(BaseHTTPRequestHandler):
     """Serves the AJAX form, a status-code form, a Drupal Honeypot-style time-limited
-    form, and the expected-outcome pages in `outcome_pages.py` under `/outcome/`.
+    form, the expected-outcome pages in `outcome_pages.py` under `/outcome/`, and
+    the security oracle pages in `security_pages.py` under `/security/`.
 
     The status-code form posts to `/status-submit?code=N`, which answers with
     status N; with `mode=fetch` the form posts by fetch and stays on the page.
@@ -239,6 +240,11 @@ class _FixtureHandler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/outcome/"):
             length = int(self.headers.get("Content-Length") or 0)
             answer = outcome_pages.handle_post(parsed.path, parsed.query, self.rfile.read(length))
+            self._answer(answer)
+            return
+        if parsed.path.startswith("/security/"):
+            length = int(self.headers.get("Content-Length") or 0)
+            answer = security_pages.handle_post(parsed.path, parsed.query, self.rfile.read(length))
             self._answer(answer)
             return
         if parsed.path == "/status-submit":
@@ -295,6 +301,9 @@ class _FixtureHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path.startswith("/outcome/"):
             self._answer(outcome_pages.handle_get(parsed.path, parsed.query))
+            return
+        if parsed.path.startswith("/security/"):
+            self._answer(security_pages.handle_get(parsed.path, parsed.query))
             return
         if parsed.path == "/honeypot-form.html":
             token = secrets.token_hex(8)

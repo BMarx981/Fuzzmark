@@ -92,7 +92,8 @@ def check_test(
         runner did not start as `step <index> skipped (<reason>)`, which does
         not fail it either, and neither does `stopped`, each variant whose
         flow could not go on as `step <index> stopped`. A finding in any
-        variant fails the gate, the control included. Labels are tagged
+        variant fails the gate, the control included, and so does a security
+        finding, listed as `step <index> <kind>`. Labels are tagged
         `[<variant>]` and `@<viewport>` when set.
     """
     run = _run_flow(
@@ -122,6 +123,10 @@ def check_test(
         _tag(f"step {o.get('step_index')} {o.get('verdict')}", o)
         for o in report.outcomes
         if o.get("verdict") in FINDING_VERDICTS
+    )
+    findings += tuple(
+        _tag(f"step {f.get('step_index')} {f.get('kind')}", f)
+        for f in report.security_findings
     )
     undetermined = tuple(
         _tag(f"step {o.get('step_index')} undetermined ({o.get('reason')})", o)

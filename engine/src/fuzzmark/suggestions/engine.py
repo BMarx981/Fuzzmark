@@ -240,3 +240,22 @@ def security_values(
     for table in (tables or {}).values():
         rows.extend(table)
     return RETIRED_SECURITY_VALUES | frozenset(s.value for s in rows if s.category == SECURITY)
+
+
+def security_labels(
+    tables: Optional[Mapping[str, tuple[Suggestion, ...]]] = None,
+) -> dict[str, str]:
+    """Each security-category value in the built-in tables and `tables`, with its label.
+
+    A value in several tables keeps its first label. Retired values have none.
+    """
+    rows: list[Suggestion] = list(TEXTAREA_TABLE)
+    for table in TYPE_TABLES.values():
+        rows.extend(table)
+    for table in (tables or {}).values():
+        rows.extend(table)
+    out: dict[str, str] = {}
+    for s in rows:
+        if s.category == SECURITY:
+            out.setdefault(s.value, s.label)
+    return out

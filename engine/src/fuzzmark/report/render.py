@@ -96,6 +96,8 @@ def render_report(
         assertions=list(run_result.get("assertions", [])),
         outcomes=[_copy_outcome(o, images_dir) for o in run_result.get("outcomes", [])],
         novalidate=bool(run_result.get("novalidate")),
+        security_findings=list(run_result.get("security_findings") or []),
+        dialogs=list(run_result.get("dialogs") or []),
         variants=variant_grid(
             run_result.get("variants") or [],
             [e.to_dict() for e in entries],

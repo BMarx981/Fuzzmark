@@ -98,6 +98,8 @@ class Report:
     limit was spent. `variants` is the grid of a test with variants, empty
     for any other; `variant_counts` counts its rows by outcome verdict, or by
     why a row has none (`stopped`, `skipped`, `not-judged`).
+    `security_findings` and `dialogs` are the run's, and are left out of
+    `to_dict` when empty.
     """
 
     test_name: str
@@ -113,6 +115,8 @@ class Report:
     assertions: list[dict] = field(default_factory=list)
     outcomes: list[dict] = field(default_factory=list)
     novalidate: bool = False
+    security_findings: list[dict] = field(default_factory=list)
+    dialogs: list[dict] = field(default_factory=list)
     variants: list[VariantRow] = field(default_factory=list)
     output_dir: str = ""
     index_path: str = ""
@@ -177,6 +181,10 @@ class Report:
             "output_dir": self.output_dir,
             "index_path": self.index_path,
         }
+        if self.security_findings:
+            out["security_findings"] = list(self.security_findings)
+        if self.dialogs:
+            out["dialogs"] = list(self.dialogs)
         if self.variants:
             out["variants"] = [v.to_dict() for v in self.variants]
             out["variant_counts"] = self.variant_counts
