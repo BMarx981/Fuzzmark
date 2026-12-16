@@ -139,7 +139,10 @@ with a token in `data-fzm`, or a `javascript:` link holding one), and
 security payload). Each names the field and payload when the run knows them,
 and is `stored` when it showed after a later `visit` than its fill. Other
 dialogs are listed in `dialogs` and dismissed. `fuzzmark check` fails on a
-security finding.
+security finding. In a test with variants, each run in `variants` lists in
+`security` the fields it filled with a security payload, and the report's
+grid gives those rows a security verdict: the worst finding's kind, or
+`clean` when no oracle fired, which does not mean the field is safe.
 
 ### `interact`
 

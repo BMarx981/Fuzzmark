@@ -1137,6 +1137,7 @@ def run_flow(
                 console_errors=len(console_errors) - errors_mark[0],
                 page_errors=len(page_errors) - errors_mark[1],
                 failed_requests=len(failed_requests) - errors_mark[2],
+                security=_security_selectors(test, variant, guard),
             )
         )
         done = {"variant": row_id, "index": at, "reason": reason}
@@ -1175,6 +1176,15 @@ def run_flow(
         security_findings=security_findings,
         dialogs=dialogs,
     )
+
+
+def _security_selectors(test: Test, variant: Optional[Variant], guard: Guard) -> tuple[str, ...]:
+    """The selectors a run fills with a security payload: a variant's overrides, else the flow's fills."""
+    if variant is not None:
+        pairs = [(sel, o.value) for sel, o in variant.fill.items()]
+    else:
+        pairs = [(s.selector, s.value) for s in test.flow if s.kind == FILL]
+    return tuple(dict.fromkeys(sel for sel, value in pairs if sel and guard.is_security_value(value)))
 
 
 def _tag_variant(item, variant: str):

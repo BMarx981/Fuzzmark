@@ -96,8 +96,9 @@ class Report:
     expected-outcome results, counted by verdict in `outcome_counts`.
     `skipped_runs` are contexts the runner did not start because a rate
     limit was spent. `variants` is the grid of a test with variants, empty
-    for any other; `variant_counts` counts its rows by outcome verdict, or by
-    why a row has none (`stopped`, `skipped`, `not-judged`).
+    for any other; `variant_counts` counts its rows by security finding kind,
+    then outcome verdict, then `clean` for a security payload row with no
+    finding, else by why a row has none (`stopped`, `skipped`, `not-judged`).
     `security_findings` and `dialogs` are the run's, and are left out of
     `to_dict` when empty.
     """

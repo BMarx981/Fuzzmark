@@ -1,7 +1,8 @@
 """One row per variant: what it filled, what the form did, and how it looked.
 
 Pure: built from a run result's `variants` rows plus the report's entries,
-outcomes, and skipped runs. A test without variants has no grid.
+outcomes, skipped runs, and security findings. A test without variants has
+no grid.
 """
 
 from __future__ import annotations
@@ -20,9 +21,11 @@ from ..driver.models import (
     VERDICT_REJECTED_VALID,
     VERDICT_UNDETERMINED,
 )
+from ..driver.oracles import SECURITY_KINDS
 
 
 NOT_JUDGED = "not-judged"
+CLEAN = "clean"
 
 VERDICT_ORDER = {
     LAYOUT_BREAK: 0,
@@ -39,6 +42,7 @@ _OUTCOME_ORDER = {
     VERDICT_UNDETERMINED: 3,
     VERDICT_PASS: 4,
 }
+_SECURITY_ORDER = {kind: i for i, kind in enumerate(SECURITY_KINDS)}
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,7 @@ class VariantCell:
     outcome and `outcome_field` is the field it was judged on; all are None
     when nothing was judged. `visual` is the worst capture verdict, None
     without captures. `skipped` says why the viewport was not run.
+    `security` is the kind of the worst security finding, None without one.
     """
 
     viewport: Optional[str] = None
@@ -59,6 +64,13 @@ class VariantCell:
     reason: Optional[str] = None
     visual: Optional[str] = None
     skipped: Optional[str] = None
+    security: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        out = asdict(self)
+        if self.security is None:
+            del out["security"]
+        return out
 
 
 @dataclass(frozen=True)
@@ -71,6 +83,8 @@ class VariantRow:
     `worst` sums up every viewport and `viewports` has one cell each, empty
     when the test names no viewports. `status`, `status_step`, and
     `status_reason` say whether the variant ran, stopped, or was skipped.
+    `security_fields` are the selectors the row filled with a security
+    payload.
     """
 
     id: str
@@ -87,18 +101,40 @@ class VariantRow:
     console_errors: int = 0
     page_errors: int = 0
     failed_requests: int = 0
+    security_fields: tuple[str, ...] = ()
+
+    @property
+    def security(self) -> Optional[str]:
+        """The worst security finding's kind; `clean` for a payload row that ran without one.
+
+        `clean` means no oracle fired, not that the field is safe.
+        """
+        if self.worst.security is not None:
+            return self.worst.security
+        if self.security_fields and self.status == VARIANT_RAN:
+            return CLEAN
+        return None
 
     @property
     def count_key(self) -> str:
-        """What the row counts as: its outcome verdict, else why it has none."""
+        """What the row counts as.
+
+        A security finding's kind first, then the outcome verdict, then
+        `clean` for a payload row, else why the row has no verdict.
+        """
+        if self.worst.security is not None:
+            return self.worst.security
         if self.worst.verdict is not None:
             return self.worst.verdict
+        if self.security is not None:
+            return self.security
         return self.status if self.status != VARIANT_RAN else NOT_JUDGED
 
     def to_dict(self) -> dict:
-        worst = asdict(self.worst)
-        for key in ("viewport", "skipped"):
-            del worst[key]
+        worst = self.worst.to_dict()
+        for key in ("viewport", "skipped", "security"):
+            worst.pop(key, None)
+        extra = {"security": self.security} if self.security is not None else {}
         return {
             "id": self.id,
             "control": self.control,
@@ -107,7 +143,8 @@ class VariantRow:
             "expected": self.expected,
             "fill": dict(self.fill),
             **worst,
-            "viewports": [asdict(c) for c in self.viewports],
+            **extra,
+            "viewports": [c.to_dict() for c in self.viewports],
             "status": self.status,
             "status_step": self.status_step,
             "status_reason": self.status_reason,
@@ -122,17 +159,22 @@ def variant_grid(
     entries: Iterable[dict],
     outcomes: Iterable[dict],
     skipped_runs: Iterable[dict] = (),
+    security_findings: Iterable[dict] = (),
 ) -> list[VariantRow]:
     """Build the grid: the control first, then variants grouped by field.
 
     Groups come in the order their field first appears, and variants keep the
     test's order inside one. Every argument holds dicts in the shape a run
-    result or a report entry has.
+    result or a report entry has. A security finding belongs to the variant
+    that was running when it fired.
     """
     entries, outcomes, skipped = list(entries), list(outcomes), list(skipped_runs)
+    findings = list(security_findings)
     names = list(
         dict.fromkeys(
-            i["viewport"] for i in (*entries, *outcomes, *skipped) if i.get("viewport")
+            i["viewport"]
+            for i in (*entries, *outcomes, *skipped, *findings)
+            if i.get("viewport")
         )
     )
 
@@ -141,7 +183,7 @@ def variant_grid(
         vid = run.get("id") or DEFAULT_VARIANT
         mine = [
             [i for i in items if (i.get("variant") or DEFAULT_VARIANT) == vid]
-            for items in (entries, outcomes, skipped)
+            for items in (entries, outcomes, skipped, findings)
         ]
         cells = tuple(
             _cell(*([i for i in items if i.get("viewport") == name] for items in mine), viewport=name)
@@ -184,6 +226,7 @@ def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]
         console_errors=run.get("console_errors") or 0,
         page_errors=run.get("page_errors") or 0,
         failed_requests=run.get("failed_requests") or 0,
+        security_fields=tuple(run.get("security") or ()),
     )
 
 
@@ -191,6 +234,7 @@ def _cell(
     entries: list[dict],
     outcomes: list[dict],
     skipped: list[dict],
+    findings: list[dict],
     viewport: Optional[str] = None,
 ) -> VariantCell:
     judged = min(outcomes, key=lambda o: _OUTCOME_ORDER.get(o.get("verdict"), 99), default={})
@@ -204,4 +248,9 @@ def _cell(
         reason=judged.get("reason"),
         visual=min(verdicts, key=lambda v: VERDICT_ORDER.get(v, 99), default=None),
         skipped=skipped[0].get("reason") if skipped else None,
+        security=min(
+            (f.get("kind") for f in findings),
+            key=lambda k: _SECURITY_ORDER.get(k, 99),
+            default=None,
+        ),
     )

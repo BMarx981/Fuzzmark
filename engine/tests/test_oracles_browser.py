@@ -144,3 +144,31 @@ def test_variants_name_their_own_payloads(tmp_path: Path, fixture_http_url: str)
     assert {(f.variant, f.payload_variant) for f in result.security_findings} == {("q-img", "q-img")}
     assert {f.token for f in result.security_findings} == {payload_token("sec", "q-img", "#q")}
     assert result.to_dict()["security_findings"][0]["variant"] == "q-img"
+
+
+def test_the_report_grid_gives_payload_rows_a_security_verdict(
+    tmp_path: Path, fixture_http_url: str
+) -> None:
+    from fuzzmark.report import render_report
+
+    result = _run(
+        tmp_path / "run",
+        _send(fixture_http_url, "sink=html&mode=raw", "Ada"),
+        variants=[
+            {"id": "q-script", "fill": {"#q": {"value": PAYLOADS["script tag"]}}},
+            {"id": "q-sql", "fill": {"#q": {"value": PAYLOADS["SQL quote break"]}}},
+            {"id": "q-plain", "fill": {"#q": {"value": "Grace"}}},
+        ],
+    )
+    runs = {r["id"]: r for r in result.to_dict()["variants"]}
+    assert runs["q-script"]["security"] == ["#q"] and "security" not in runs["q-plain"]
+    report = render_report(result.to_dict(), tmp_path / "report")
+    rows = {r["id"]: r for r in report.to_dict()["variants"]}
+    assert rows["q-script"]["security"] == SCRIPT_EXECUTED
+    assert rows["q-sql"]["security"] == "clean"
+    assert "security" not in rows["default"] and "security" not in rows["q-plain"]
+    assert report.to_dict()["variant_counts"] == {
+        "pass": 1, SCRIPT_EXECUTED: 1, "clean": 1, "not-judged": 1
+    }
+    page = Path(report.index_path).read_text(encoding="utf-8")
+    assert page.index('class="errors security"') < page.index('id="variants"')

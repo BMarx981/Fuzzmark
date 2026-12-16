@@ -8,7 +8,8 @@ served from any static host.
 Captures tagged with a `viewport` are grouped under per-viewport sections with
 their own verdict summaries; untagged captures render in a single flat list as
 before. A test with variants puts their grid first and groups captures by
-variant instead.
+variant instead. Security findings come first, one card each, linked to the
+capture nearest where they fired.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ from typing import Callable, Iterable, Optional
 from ..baselines import baseline_path as baseline_target_path
 from ..compare import DEFAULT_THRESHOLD, MaskRegion, compare_images
 from ..driver.models import DEFAULT_VARIANT, VARIANT_RAN, VARIANT_SKIPPED, VARIANT_STOPPED
-from .grid import NOT_JUDGED, VERDICT_ORDER, VariantCell, VariantRow, variant_grid
+from ..driver.oracles import MARKUP_INJECTED, SCRIPT_EXECUTED, SECURITY_KINDS, SQL_ERROR
+from .grid import CLEAN, NOT_JUDGED, VERDICT_ORDER, VariantCell, VariantRow, variant_grid
 from .models import (
     ACCEPTED_INVALID,
     ASSERTION_FAILED,
@@ -103,6 +105,7 @@ def render_report(
             [e.to_dict() for e in entries],
             run_result.get("outcomes") or [],
             run_result.get("skipped_runs") or [],
+            run_result.get("security_findings") or [],
         ),
         output_dir=str(out_dir),
     )
@@ -252,19 +255,21 @@ def _render_html(report: Report) -> str:
     overall_chips = _summary_chips(report.verdict_counts)
     groups = _group_entries(report.entries)
     grouped = len(groups) > 1 or (groups and groups[0][0] is not None)
+    anchored = bool(report.security_findings)
 
     if report.variants:
         sections = _render_grid(report) + "\n".join(
-            _render_variant_group(row, report.entries, base) for row in report.variants
+            _render_variant_group(row, report.entries, base, anchored) for row in report.variants
         )
     elif grouped:
-        sections = "\n".join(_render_viewport_group(vp, es, base) for vp, es in groups)
+        sections = "\n".join(_render_viewport_group(vp, es, base, anchored) for vp, es in groups)
     else:
         entries = groups[0][1] if groups else []
-        sections = "\n".join(_render_entry(e, base) for e in _ordered(entries))
+        sections = "\n".join(_render_entry(e, base, anchored=anchored) for e in _ordered(entries))
 
     errors_html = (
-        _render_outcomes(report, base)
+        _render_dialogs(report)
+        + _render_outcomes(report, base)
         + _render_assertions(report)
         + _render_errors(report)
         + _render_spam_checks(report)
@@ -274,20 +279,24 @@ def _render_html(report: Report) -> str:
 
     return _PAGE.format(
         title=title,
-        summary=overall_chips + _assertion_chips(report) + _outcome_chips(report),
+        summary=_security_chips(report)
+        + overall_chips
+        + _assertion_chips(report)
+        + _outcome_chips(report),
         environment=_render_environment(report),
+        security=_render_security(report, base),
         sections=sections or '<p class="empty">No captures in this run.</p>',
         errors=errors_html,
     )
 
 
 def _render_viewport_group(
-    viewport: Optional[str], entries: list[ReportEntry], base: Path
+    viewport: Optional[str], entries: list[ReportEntry], base: Path, anchored: bool = False
 ) -> str:
     label = html.escape(viewport or "default")
     counts = _counts(entries)
     chips = _summary_chips(counts)
-    body = "\n".join(_render_entry(e, base) for e in _ordered(entries))
+    body = "\n".join(_render_entry(e, base, anchored=anchored) for e in _ordered(entries))
     return (
         '<section class="viewport-group">'
         f'<header class="viewport-head"><h2>{label}</h2>'
@@ -297,12 +306,16 @@ def _render_viewport_group(
     )
 
 
-def _render_variant_group(row: VariantRow, entries: list[ReportEntry], base: Path) -> str:
+def _render_variant_group(
+    row: VariantRow, entries: list[ReportEntry], base: Path, anchored: bool = False
+) -> str:
     """One variant's captures, where its grid row links to; nothing without any."""
     mine = [e for e in entries if (e.variant or DEFAULT_VARIANT) == row.id]
     if not mine:
         return ""
-    body = "\n".join(_render_entry(e, base, name_viewport=True) for e in _ordered(mine))
+    body = "\n".join(
+        _render_entry(e, base, name_viewport=True, anchored=anchored) for e in _ordered(mine)
+    )
     return (
         f'<section class="viewport-group" id="variant-{html.escape(row.id)}">'
         f'<header class="viewport-head"><h2>{_row_name(row)}</h2>'
@@ -312,6 +325,7 @@ def _render_variant_group(row: VariantRow, entries: list[ReportEntry], base: Pat
 
 
 _ROW_COUNT_TEXT = {
+    CLEAN: "clean: no oracle fired",
     NOT_JUDGED: "no expectation",
     VARIANT_STOPPED: "stopped",
     VARIANT_SKIPPED: "skipped",
@@ -340,10 +354,12 @@ def _render_grid(report: Report) -> str:
     bodies.append(f"<tbody>{''.join(group)}</tbody>")
 
     counts = report.variant_counts
-    order = [*_OUTCOME_VERDICT_TEXT, NOT_JUDGED, VARIANT_STOPPED, VARIANT_SKIPPED]
+    order = [
+        *SECURITY_KINDS, *_OUTCOME_VERDICT_TEXT, CLEAN, NOT_JUDGED, VARIANT_STOPPED, VARIANT_SKIPPED
+    ]
     chips = "".join(
-        f'<span class="chip chip-outcome-{key}">'
-        f"{_OUTCOME_VERDICT_TEXT.get(key) or _ROW_COUNT_TEXT[key]} <b>{counts[key]}</b></span>"
+        f'<span class="chip {_count_chip_class(key)}">'
+        f"{html.escape(_count_text(key))} <b>{counts[key]}</b></span>"
         for key in order
         if counts.get(key)
     )
@@ -356,6 +372,16 @@ def _render_grid(report: Report) -> str:
     )
 
 
+def _count_text(key: str) -> str:
+    return _OUTCOME_VERDICT_TEXT.get(key) or _ROW_COUNT_TEXT.get(key) or key
+
+
+def _count_chip_class(key: str) -> str:
+    if key in SECURITY_KINDS or key == CLEAN:
+        return f"chip-security-{key}"
+    return f"chip-outcome-{key}"
+
+
 def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool) -> str:
     name = _row_name(row)
     if has_captures:
@@ -363,7 +389,14 @@ def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool) ->
     verdict = _cell_html(row, lambda c: _outcome_chip(c.verdict))
     if has_outcomes:
         verdict = f'<a href="#outcome-{html.escape(row.id)}">{verdict}</a>'
-    finding = " finding" if row.worst.verdict in FINDING_VERDICTS else ""
+    security = _security_cell(row)
+    if security:
+        verdict = f"{verdict}{security}" if row.worst.verdict is not None else security
+    finding = (
+        " finding"
+        if row.worst.verdict in FINDING_VERDICTS or row.worst.security is not None
+        else ""
+    )
     cells = (
         name,
         _value_html(row),
@@ -377,6 +410,23 @@ def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool) ->
     return f'<tr class="{html.escape(row.status)}{finding}">' + "".join(
         f"<td>{c}</td>" for c in cells
     ) + "</tr>"
+
+
+def _security_cell(row: VariantRow) -> str:
+    """The row's security verdict: a chip per viewport where they differ, linked to the cards."""
+    if row.security is None:
+        return ""
+    if row.worst.security is None:
+        return _security_chip(CLEAN)
+    chips = _cell_html(row, lambda c: _security_chip(c.security))
+    return f'<a href="#security-{html.escape(row.id)}">{chips}</a>'
+
+
+def _security_chip(kind: Optional[str]) -> str:
+    if kind is None:
+        return ""
+    text = _ROW_COUNT_TEXT[CLEAN] if kind == CLEAN else kind
+    return f'<span class="chip chip-security-{html.escape(kind)}">{html.escape(text)}</span>'
 
 
 def _cell_html(row: VariantRow, show: Callable[[VariantCell], str]) -> str:
@@ -454,7 +504,150 @@ def _status_text(row: VariantRow) -> str:
     return f"ran; skipped at {'; '.join(skipped)}" if skipped else "ran"
 
 
-def _render_entry(entry: ReportEntry, base: Path, *, name_viewport: bool = False) -> str:
+_SECURITY_KIND_TEXT = {
+    SCRIPT_EXECUTED: "the payload's script ran",
+    MARKUP_INJECTED: "the payload reached the page as markup",
+    SQL_ERROR: "a database error appeared after the payload was sent",
+}
+
+
+def _security_chips(report: Report) -> str:
+    counts: dict[str, int] = {}
+    for f in report.security_findings:
+        kind = str(f.get("kind"))
+        counts[kind] = counts.get(kind, 0) + 1
+    return "".join(
+        f'<span class="chip chip-security-{html.escape(kind)}">'
+        f"{html.escape(kind)} <b>{counts[kind]}</b></span>"
+        for kind in sorted(counts, key=lambda k: (SECURITY_KINDS + (k,)).index(k))
+    )
+
+
+def _render_security(report: Report, base: Path) -> str:
+    """One card per security finding, worst kind first; nothing when none fired."""
+    if not report.security_findings:
+        return ""
+    order = {kind: i for i, kind in enumerate(SECURITY_KINDS)}
+    findings = sorted(
+        enumerate(report.security_findings),
+        key=lambda p: (order.get(p[1].get("kind"), 99), p[0]),
+    )
+    anchored: set[str] = set()
+    cards = []
+    for _, f in findings:
+        anchor = ""
+        vid = f.get("variant") or DEFAULT_VARIANT
+        if report.variants and vid not in anchored:
+            anchored.add(vid)
+            anchor = f' id="security-{html.escape(vid)}"'
+        cards.append(_security_card(f, report.entries, base, anchor))
+    return (
+        '<section class="errors security"><h2>Security findings</h2>'
+        f"{''.join(cards)}"
+        '<p class="hint">A finding means a payload Fuzzmark filled did something in its own '
+        "browser. A field without one is not proven safe.</p></section>"
+    )
+
+
+def _security_card(f: dict, entries: list[ReportEntry], base: Path, anchor: str) -> str:
+    kind = str(f.get("kind") or "")
+    stored = '<span class="chip chip-stored">stored</span>' if f.get("stored") else ""
+    rows = []
+    if f.get("selector"):
+        field = html.escape(str(f["selector"]))
+        if f.get("fill_step_index") is not None:
+            field += f' <span class="note">filled at step {html.escape(str(f["fill_step_index"]))}'
+            if f.get("payload_variant"):
+                field += f' [{html.escape(str(f["payload_variant"]))}]'
+            field += "</span>"
+        rows.append(("field", field))
+    else:
+        rows.append(("field", '<span class="note">a token this run did not fill</span>'))
+    if f.get("label") or f.get("value"):
+        payload = html.escape(str(f.get("label") or ""))
+        if f.get("value"):
+            payload += f" <code>{html.escape(str(f['value']))}</code>"
+        rows.append(("payload", payload))
+    if f.get("token"):
+        rows.append(("token", f"<code>{html.escape(str(f['token']))}</code>"))
+    seen = _step_label(f)
+    if f.get("viewport"):
+        seen += f" at {f['viewport']}"
+    rows.append(("seen", html.escape(f"step {seen}")))
+    rows.append(("page", html.escape(str(f.get("url") or ""))))
+    evidence = f"<code>{html.escape(str(f.get('evidence') or ''))}</code>"
+    if f.get("rule"):
+        evidence = f"[{html.escape(str(f['rule']))}] {evidence}"
+    rows.append(("evidence", evidence))
+    entry = _nearest_entry(f, entries)
+    if entry is not None:
+        rows.append(
+            (
+                "capture",
+                f'<a href="#{_entry_anchor(entry)}">{html.escape(_entry_name(entry))}</a>',
+            )
+        )
+    table = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in rows)
+    return (
+        f'<div class="security-card"{anchor}>'
+        f'<header><span class="chip chip-security-{html.escape(kind)}">{html.escape(kind)}</span>'
+        f"{stored}<span>{html.escape(_SECURITY_KIND_TEXT.get(kind, ''))}</span></header>"
+        f"<table>{table}</table></div>"
+    )
+
+
+def _nearest_entry(f: dict, entries: list[ReportEntry]) -> Optional[ReportEntry]:
+    """The capture taken in the finding's context at its step or after, else the last before it."""
+    mine = [
+        e
+        for e in entries
+        if (e.variant or DEFAULT_VARIANT) == (f.get("variant") or DEFAULT_VARIANT)
+        and e.viewport == f.get("viewport")
+    ]
+    step = f.get("step_index")
+    if not mine or not isinstance(step, int):
+        return None
+    after = [e for e in mine if e.step_index >= step]
+    if after:
+        return min(after, key=lambda e: e.step_index)
+    return max(mine, key=lambda e: e.step_index)
+
+
+def _entry_anchor(entry: ReportEntry) -> str:
+    return html.escape("capture-" + _image_key(entry.name, entry.viewport, entry.variant))
+
+
+def _entry_name(entry: ReportEntry) -> str:
+    name = f"{entry.name} [{entry.variant}]" if entry.variant else entry.name
+    return f"{name} at {entry.viewport}" if entry.viewport else name
+
+
+def _render_dialogs(report: Report) -> str:
+    if not report.dialogs:
+        return ""
+    rows = "".join(
+        "<tr><td>{i}</td><td>{v}</td><td>{t}</td><td>{m}</td><td>{u}</td></tr>".format(
+            i=html.escape(_step_label(d)),
+            v=html.escape(d.get("viewport") or ""),
+            t=html.escape(str(d.get("type") or "")),
+            m=html.escape(str(d.get("message") or "")),
+            u=html.escape(str(d.get("url") or "")),
+        )
+        for d in report.dialogs
+    )
+    return (
+        '<section class="errors dialogs"><h2>Dialogs</h2>'
+        '<p class="hint">The page opened these itself; no payload asked for them. '
+        "Fuzzmark dismissed each one.</p>"
+        "<table><thead><tr><th>step</th><th>viewport</th><th>type</th><th>message</th>"
+        f"<th>page</th></tr></thead><tbody>{rows}</tbody></table></section>"
+    )
+
+
+def _render_entry(
+    entry: ReportEntry, base: Path, *, name_viewport: bool = False, anchored: bool = False
+) -> str:
+    """One capture's card; `anchored` gives it an id a security card links to."""
     verdict = html.escape(entry.verdict)
     name = f"{entry.name} [{entry.variant}]" if entry.variant else entry.name
     if name_viewport and entry.viewport:
@@ -484,7 +677,8 @@ def _render_entry(entry: ReportEntry, base: Path, *, name_viewport: bool = False
     else:
         body = f'<div class="frames"><figure><figcaption>capture</figcaption>{capture_img}</figure></div>'
 
-    return f'<section class="entry">{head}{score_line}{body}</section>'
+    anchor = f' id="{_entry_anchor(entry)}"' if anchored else ""
+    return f'<section class="entry"{anchor}>{head}{score_line}{body}</section>'
 
 
 def _img(path: str, base: Path, alt: str) -> str:
@@ -799,7 +993,7 @@ _PAGE = """<!doctype html>
     --bg: #fbfbfb; --fg: #1a1a1a; --muted: #6b7280; --line: #e5e7eb;
     --pass: #16a34a; --layout-break: #991b1b; --content-change: #dc2626;
     --size-shift: #d97706; --no-baseline: #6b7280; --error: #b45309;
-    --assertion-failed: #7c3aed; --finding: #be123c;
+    --assertion-failed: #7c3aed; --finding: #be123c; --security: #7f1d1d;
   }}
   * {{ box-sizing: border-box; }}
   body {{ margin: 0; font: 14px/1.5 -apple-system, system-ui, sans-serif;
@@ -825,6 +1019,17 @@ _PAGE = """<!doctype html>
   .outcomes tr.finding td {{ color: var(--finding); }}
   .outcomes tr.undetermined td {{ color: var(--muted); }}
   .chip-outcome-not-judged, .chip-outcome-stopped, .chip-outcome-skipped {{ background: var(--no-baseline); }}
+  .chip-security-script-executed, .chip-security-markup-injected,
+  .chip-security-sql-error {{ background: var(--security); }}
+  .chip-security-clean {{ background: var(--no-baseline); }}
+  .chip-stored {{ background: var(--fg); }}
+  .security {{ margin-bottom: 24px; border-color: var(--security); }}
+  .security-card {{ border-top: 1px solid var(--line); padding: 12px 0; }}
+  .security-card:first-of-type {{ border-top: 0; padding-top: 0; }}
+  .security-card header {{ display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }}
+  .security-card th {{ width: 90px; color: var(--muted); font-weight: normal; vertical-align: top; }}
+  .security-card td {{ overflow-wrap: anywhere; }}
+  .dialogs {{ margin-bottom: 16px; }}
   .variants {{ margin-bottom: 24px; overflow-x: auto; }}
   .variants .summary {{ margin-bottom: 8px; }}
   .variants td {{ vertical-align: top; white-space: nowrap; }}
@@ -870,6 +1075,7 @@ _PAGE = """<!doctype html>
 {environment}
 </header>
 <main>
+{security}
 {sections}
 {errors}
 </main>

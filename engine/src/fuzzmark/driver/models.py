@@ -365,6 +365,9 @@ class VariantRun:
     rejected value never reaches the next page, say), with that step and why;
     or `skipped` when a spent rate limit kept every context from starting.
     Long values in `fill` are clipped. The counts cover every viewport.
+    `security` lists the selectors this run filled with a security payload:
+    the variant's overrides, or the control's own fill steps. It is left out
+    of `to_dict` when empty.
     """
 
     id: str
@@ -375,10 +378,15 @@ class VariantRun:
     console_errors: int = 0
     page_errors: int = 0
     failed_requests: int = 0
+    security: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         out = asdict(self)
         out["fill"] = {sel: o.to_dict() for sel, o in self.fill.items()}
+        if self.security:
+            out["security"] = list(self.security)
+        else:
+            del out["security"]
         return out
 
 
