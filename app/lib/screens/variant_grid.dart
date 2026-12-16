@@ -1,0 +1,371 @@
+import 'package:flutter/material.dart';
+
+import '../api/client.dart';
+import '../state/run_controller.dart';
+import '../theme/fuzzmark_tokens.dart';
+import 'findings_panel.dart';
+
+/// One row of the variant grid, from a live run or from a report.
+class GridRowView {
+  const GridRowView({
+    required this.id,
+    required this.control,
+    required this.status,
+    this.field,
+    this.value,
+    this.expected,
+    this.verdict,
+    this.outcome,
+    this.rule,
+    this.visual,
+    this.perViewport = const [],
+    this.errors = 0,
+    this.statusStep,
+    this.statusReason,
+    this.wait,
+  });
+
+  final String id;
+  final bool control;
+  final String? field;
+  final String? value;
+  final String? expected;
+
+  /// The outcome verdict (`pass`, a finding, `undetermined`); null when
+  /// nothing was judged.
+  final String? verdict;
+  final String? outcome;
+  final String? rule;
+
+  /// The worst capture verdict; null without captures or before them.
+  final String? visual;
+
+  /// One label per viewport, only where the viewports differ.
+  final List<String> perViewport;
+  final int errors;
+
+  /// `waiting`, `running`, `ran`, `stopped`, or `skipped`.
+  final String status;
+  final int? statusStep;
+  final String? statusReason;
+
+  /// A spam-protection wait under way on this row.
+  final RunSpamCheck? wait;
+}
+
+const _outcomeOrder = {
+  'error': 0,
+  'accepted-invalid': 1,
+  'rejected-valid': 2,
+  'undetermined': 3,
+  'pass': 4,
+};
+
+/// Rows as the report's grid gives them, the control first.
+List<GridRowView> gridRowsFromReport(RunReport report) => [
+      for (final r in report.variants)
+        GridRowView(
+          id: r.id,
+          control: r.control,
+          field: r.field,
+          value: r.value,
+          expected: r.expected,
+          verdict: r.worst.verdict,
+          outcome: r.worst.outcome,
+          rule: r.worst.rule,
+          visual: r.worst.visual,
+          perViewport: _perViewport(r.viewports),
+          errors: r.errorCount,
+          status: r.status,
+          statusStep: r.statusStep,
+          statusReason: r.statusReason,
+        ),
+    ];
+
+List<String> _perViewport(List<VariantCell> cells) {
+  String label(VariantCell c) => c.skipped != null
+      ? 'skipped'
+      : [c.verdict ?? 'not judged', if (c.visual != null) c.visual!].join(', ');
+  if (cells.length < 2 || cells.map(label).toSet().length < 2) return const [];
+  return [for (final c in cells) '${c.viewport}: ${label(c)}'];
+}
+
+/// Rows for a run under way or finished, in run order. Field and value come
+/// from the run result's rows once it is in; until then the id names them.
+List<GridRowView> gridRowsFromRun(RunState state) {
+  final runs = {for (final v in state.result?.variants ?? const <RunVariant>[]) v.id: v};
+  final outcomes = state.result?.outcomes ?? state.outcomes;
+  final spam = state.result?.spamChecks ?? state.spamChecks;
+  return [
+    for (final id in state.variantIds)
+      _liveRow(id, runs[id], state.variantProgress[id], outcomes, spam,
+          state.variantErrors[id] ?? 0),
+  ];
+}
+
+GridRowView _liveRow(
+  String id,
+  RunVariant? run,
+  VariantProgress? progress,
+  List<RunOutcome> outcomes,
+  List<RunSpamCheck> spam,
+  int liveErrors,
+) {
+  final control = id == controlVariant;
+  bool mine(String? variant) => (variant ?? controlVariant) == id;
+  final judged = outcomes.where((o) => mine(o.variant)).toList()
+    ..sort((a, b) =>
+        (_outcomeOrder[a.verdict] ?? 99).compareTo(_outcomeOrder[b.verdict] ?? 99));
+  final worst = judged.firstOrNull;
+  final fill = run?.fill ?? const {};
+  final selector = fill.entries
+          .where((e) => e.value.expect != null)
+          .map((e) => e.key)
+          .firstOrNull ??
+      fill.keys.firstOrNull;
+  final override = selector == null ? null : fill[selector];
+  final waits = spam.where((s) => mine(s.variant)).toList();
+  final wait = waits.lastOrNull;
+  return GridRowView(
+    id: id,
+    control: control,
+    field: selector,
+    value: override?.value,
+    expected: control ? (worst != null ? 'accepted' : null) : override?.expect,
+    verdict: worst?.verdict,
+    outcome: worst?.outcome,
+    rule: worst?.rule,
+    errors: run?.errorCount ?? liveErrors,
+    status: run?.status ?? progress?.status ?? 'waiting',
+    statusStep: run?.stepIndex ?? progress?.stepIndex,
+    statusReason: run?.reason ?? progress?.reason,
+    wait: wait != null && wait.isRetrying ? wait : null,
+  );
+}
+
+String _preview(String value) =>
+    value.length > 80 ? '${value.substring(0, 79)}… (${value.length} chars)' : value;
+
+/// The grid of a test with variants: one row per variant, the control first.
+/// With [selected] and [onToggle], each row has a checkbox.
+class VariantGrid extends StatelessWidget {
+  const VariantGrid({
+    super.key,
+    required this.rows,
+    this.counts = const {},
+    this.selected,
+    this.onToggle,
+    this.onClearSelection,
+    this.live = false,
+  });
+
+  final List<GridRowView> rows;
+
+  /// Rows by outcome verdict or by why a row has none.
+  final Map<String, int> counts;
+  final Set<String>? selected;
+  final ValueChanged<String>? onToggle;
+  final VoidCallback? onClearSelection;
+
+  /// A run still going: rows not yet started read "waiting".
+  final bool live;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final picked = selected;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Variants', style: FuzzText.heading.copyWith(color: c.textPrimary)),
+              Text(
+                live
+                    ? '${rows.where((r) => r.status != 'waiting' && r.status != 'running').length} of ${rows.length} done'
+                    : '${rows.length} rows',
+                style: FuzzText.caption.copyWith(color: c.textMuted),
+              ),
+              for (final e in counts.entries)
+                outcomeBadge(context, e.key, text: '${e.key} ${e.value}'),
+              if (picked != null && picked.isNotEmpty) ...[
+                Text('${picked.length} selected: captures, outcomes, and errors '
+                    'below show only these',
+                    style: FuzzText.caption.copyWith(color: c.textSecondary)),
+                TextButton(onPressed: onClearSelection, child: const Text('Show all')),
+              ],
+            ],
+          ),
+          const SizedBox(height: FuzzSpace.sm),
+          _header(context, picked != null),
+          for (final r in rows) _row(context, r),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context, bool selectable) {
+    final c = context.fuzz;
+    final style = FuzzText.label.copyWith(color: c.textMuted);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          if (selectable) const SizedBox(width: 40),
+          SizedBox(width: 180, child: Text('Variant', style: style)),
+          Expanded(flex: 3, child: Text('Field and value', style: style)),
+          SizedBox(width: 90, child: Text('Expected', style: style)),
+          SizedBox(width: 150, child: Text('Outcome', style: style)),
+          SizedBox(width: 110, child: Text('Visual', style: style)),
+          SizedBox(width: 50, child: Text('Errors', style: style)),
+          Expanded(flex: 2, child: Text('Run', style: style)),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, GridRowView r) {
+    final c = context.fuzz;
+    final picked = selected;
+    final running = r.status == 'running';
+    final caption = FuzzText.caption.copyWith(color: c.textPrimary);
+    return Container(
+      key: ValueKey('grid-${r.id}'),
+      decoration: BoxDecoration(
+        color: running ? c.surface1 : null,
+        border: Border(top: BorderSide(color: c.border, width: 0.5)),
+      ),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (picked != null)
+            SizedBox(
+              width: 40,
+              child: Checkbox(
+                value: picked.contains(r.id),
+                onChanged: onToggle == null ? null : (_) => onToggle!(r.id),
+              ),
+            ),
+          SizedBox(
+            width: 180,
+            child: Text(r.control ? 'control' : r.id,
+                style: FuzzText.mono.copyWith(
+                    color: c.textPrimary,
+                    fontSize: 12,
+                    fontWeight: running ? FontWeight.w600 : null)),
+          ),
+          Expanded(
+            flex: 3,
+            child: r.control
+                ? Text('known-good values', style: FuzzText.caption.copyWith(color: c.textMuted))
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (r.field != null)
+                        Text(r.field!,
+                            style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11)),
+                      if (r.value != null)
+                        Text(r.value!.isEmpty ? '(empty)' : _preview(r.value!), style: caption),
+                    ],
+                  ),
+          ),
+          SizedBox(width: 90, child: Text(r.expected ?? '–', style: caption)),
+          SizedBox(
+            width: 150,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (r.verdict != null)
+                  outcomeBadge(context, r.verdict!)
+                else
+                  Text(r.status == 'ran' ? 'not judged' : '–',
+                      style: FuzzText.caption.copyWith(color: c.textMuted)),
+                if (r.outcome != null)
+                  Text('${r.outcome}${r.rule != null ? ' [${r.rule}]' : ''}',
+                      style: FuzzText.caption.copyWith(color: c.textMuted)),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 110,
+            child: r.visual == null
+                ? Text('–', style: FuzzText.caption.copyWith(color: c.textMuted))
+                : Align(alignment: Alignment.centerLeft, child: _visualBadge(context, r.visual!)),
+          ),
+          SizedBox(
+            width: 50,
+            child: Text('${r.errors}',
+                style: FuzzText.caption.copyWith(
+                    color: r.errors > 0 ? c.dangerText : c.textMuted)),
+          ),
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (running) ...[
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accentFill),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(child: Text(_statusText(r), style: caption)),
+                  ],
+                ),
+                if (r.wait != null)
+                  Text('waiting ${r.wait!.waitSeconds} s for spam protection',
+                      style: FuzzText.caption.copyWith(color: c.textSecondary)),
+                for (final label in r.perViewport)
+                  Text(label, style: FuzzText.caption.copyWith(color: c.textSecondary)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _statusText(GridRowView r) => switch (r.status) {
+        'running' => 'running',
+        'ran' => 'ran',
+        'stopped' =>
+          'stopped at step ${r.statusStep}${r.statusReason != null ? ': ${r.statusReason}' : ''}',
+        'skipped' => 'skipped: ${skipReasonLabel(r.statusReason ?? '')}',
+        _ => 'waiting',
+      };
+}
+
+Widget _visualBadge(BuildContext context, String verdict) {
+  final c = context.fuzz;
+  final (bg, fg) = switch (verdict) {
+    'pass' => (c.successBg, c.successText),
+    'size-shift' || 'content-change' => (c.warningBg, c.warningText),
+    'layout-break' || 'error' => (c.dangerBg, c.dangerText),
+    _ => (c.surface1, c.textMuted),
+  };
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+    ),
+    child: Text(verdict,
+        style: FuzzText.caption.copyWith(color: fg, fontWeight: FontWeight.w500)),
+  );
+}

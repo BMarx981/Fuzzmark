@@ -416,6 +416,7 @@ class RunOutcome {
     this.reason,
     this.screenshotPath,
     this.viewport,
+    this.variant,
   });
 
   final int stepIndex;
@@ -434,6 +435,9 @@ class RunOutcome {
   final String? screenshotPath;
   final String? viewport;
 
+  /// The variant it came from; null for the control or a test without any.
+  final String? variant;
+
   bool get isFinding => findingVerdicts.contains(verdict);
 
   factory RunOutcome.fromJson(Map<String, dynamic> json) => RunOutcome(
@@ -448,6 +452,7 @@ class RunOutcome {
         reason: json['reason'] as String?,
         screenshotPath: json['screenshot_path'] as String?,
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -496,31 +501,36 @@ class RunCapture {
     required this.stepIndex,
     required this.screenshotPath,
     required this.viewport,
+    this.variant,
   });
 
   final String name;
   final int stepIndex;
   final String screenshotPath;
   final String? viewport;
+  final String? variant;
 
   factory RunCapture.fromJson(Map<String, dynamic> json) => RunCapture(
         name: json['name'] as String,
         stepIndex: (json['step_index'] as num).toInt(),
         screenshotPath: json['screenshot_path'] as String,
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
 class RunConsoleMessage {
-  RunConsoleMessage({required this.level, required this.text});
+  RunConsoleMessage({required this.level, required this.text, this.variant});
 
   final String level;
   final String text;
+  final String? variant;
 
   factory RunConsoleMessage.fromJson(Map<String, dynamic> json) =>
       RunConsoleMessage(
         level: json['level'] as String,
         text: json['text'] as String,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -530,12 +540,14 @@ class RunFailedRequest {
     required this.method,
     required this.failure,
     required this.status,
+    this.variant,
   });
 
   final String url;
   final String method;
   final String? failure;
   final int? status;
+  final String? variant;
 
   factory RunFailedRequest.fromJson(Map<String, dynamic> json) =>
       RunFailedRequest(
@@ -543,6 +555,7 @@ class RunFailedRequest {
         method: json['method'] as String,
         failure: json['failure'] as String?,
         status: (json['status'] as num?)?.toInt(),
+        variant: json['variant'] as String?,
       );
 }
 
@@ -557,6 +570,7 @@ class RunBlockedRequest {
     required this.url,
     this.rule,
     this.viewport,
+    this.variant,
   });
 
   final int stepIndex;
@@ -566,6 +580,9 @@ class RunBlockedRequest {
   final String? rule;
   final String? viewport;
 
+  /// The variant it came from; null for the control or a test without any.
+  final String? variant;
+
   factory RunBlockedRequest.fromJson(Map<String, dynamic> json) =>
       RunBlockedRequest(
         stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
@@ -574,6 +591,7 @@ class RunBlockedRequest {
         url: json['url'] as String? ?? '',
         rule: json['rule'] as String?,
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -589,6 +607,7 @@ class RunSandboxRequest {
     required this.url,
     this.rule,
     this.viewport,
+    this.variant,
   });
 
   final int stepIndex;
@@ -599,6 +618,9 @@ class RunSandboxRequest {
   final String? rule;
   final String? viewport;
 
+  /// The variant it came from; null for the control or a test without any.
+  final String? variant;
+
   factory RunSandboxRequest.fromJson(Map<String, dynamic> json) =>
       RunSandboxRequest(
         stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
@@ -608,6 +630,7 @@ class RunSandboxRequest {
         url: json['url'] as String? ?? '',
         rule: json['rule'] as String?,
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -622,6 +645,7 @@ class RunSpamCheck {
     required this.outcome,
     this.source,
     this.viewport,
+    this.variant,
   });
 
   final int stepIndex;
@@ -630,6 +654,9 @@ class RunSpamCheck {
   final String outcome;
   final String? source;
   final String? viewport;
+
+  /// The variant it came from; null for the control or a test without any.
+  final String? variant;
 
   /// True while the wait is under way: a retry, or a limit an earlier
   /// context met being waited out before the click.
@@ -642,6 +669,7 @@ class RunSpamCheck {
         outcome: json['outcome'] as String? ?? '',
         source: json['source'] as String?,
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -658,16 +686,21 @@ class RunSkippedRun {
     required this.stepIndex,
     required this.reason,
     this.viewport,
+    this.variant,
   });
 
   final int stepIndex;
   final String reason;
   final String? viewport;
 
+  /// The variant it came from; null for the control or a test without any.
+  final String? variant;
+
   factory RunSkippedRun.fromJson(Map<String, dynamic> json) => RunSkippedRun(
         stepIndex: ((json['step_index'] ?? json['index'] ?? 0) as num).toInt(),
         reason: json['reason'] as String? ?? '',
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -688,6 +721,160 @@ List<RunSandboxRequest> _sandboxRequests(Object? raw) =>
         .map((r) => RunSandboxRequest.fromJson(r.cast<String, dynamic>()))
         .toList(growable: false);
 
+/// The id that names the flow as written: the control of a test with variants.
+const controlVariant = 'default';
+
+/// How one variant's run went, as a run result lists it. The control's id is
+/// `default` and it has no `fill`. [fill] maps each selector to its
+/// override's `value` and `expect`.
+class RunVariant {
+  const RunVariant({
+    required this.id,
+    required this.fill,
+    required this.status,
+    this.stepIndex,
+    this.reason,
+    this.consoleErrors = 0,
+    this.pageErrors = 0,
+    this.failedRequests = 0,
+  });
+
+  final String id;
+  final Map<String, ({String value, String? expect})> fill;
+
+  /// `ran`, `stopped`, or `skipped`.
+  final String status;
+  final int? stepIndex;
+  final String? reason;
+  final int consoleErrors;
+  final int pageErrors;
+  final int failedRequests;
+
+  bool get isControl => id == controlVariant;
+
+  int get errorCount => consoleErrors + pageErrors + failedRequests;
+
+  factory RunVariant.fromJson(Map<String, dynamic> json) => RunVariant(
+        id: json['id'] as String? ?? controlVariant,
+        fill: {
+          for (final e in (json['fill'] as Map? ?? const {}).entries)
+            if (e.value is Map)
+              e.key as String: (
+                value: (e.value as Map)['value'] as String? ?? '',
+                expect: (e.value as Map)['expect'] as String?,
+              ),
+        },
+        status: json['status'] as String? ?? 'ran',
+        stepIndex: (json['step_index'] as num?)?.toInt(),
+        reason: json['reason'] as String?,
+        consoleErrors: (json['console_errors'] as num?)?.toInt() ?? 0,
+        pageErrors: (json['page_errors'] as num?)?.toInt() ?? 0,
+        failedRequests: (json['failed_requests'] as num?)?.toInt() ?? 0,
+      );
+}
+
+List<RunVariant> _runVariants(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((v) => RunVariant.fromJson(v.cast<String, dynamic>()))
+    .toList(growable: false);
+
+/// What one grid row did at one viewport (or, as [VariantGridRow.worst], at
+/// its worst over all of them).
+class VariantCell {
+  const VariantCell({
+    this.viewport,
+    this.verdict,
+    this.outcome,
+    this.outcomeField,
+    this.rule,
+    this.reason,
+    this.visual,
+    this.skipped,
+  });
+
+  final String? viewport;
+
+  /// The outcome verdict: `pass`, a finding, or `undetermined`; null when
+  /// nothing was judged.
+  final String? verdict;
+  final String? outcome;
+  final String? outcomeField;
+  final String? rule;
+  final String? reason;
+
+  /// The worst capture verdict; null without captures.
+  final String? visual;
+
+  /// Why the viewport was not run.
+  final String? skipped;
+
+  factory VariantCell.fromJson(Map<String, dynamic> json) => VariantCell(
+        viewport: json['viewport'] as String?,
+        verdict: json['verdict'] as String?,
+        outcome: json['outcome'] as String?,
+        outcomeField: json['outcome_field'] as String?,
+        rule: json['rule'] as String?,
+        reason: json['reason'] as String?,
+        visual: json['visual'] as String?,
+        skipped: json['skipped'] as String?,
+      );
+}
+
+/// One row of a report's variant grid: the control first, then variants
+/// grouped by the field that carries the expectation.
+class VariantGridRow {
+  const VariantGridRow({
+    required this.id,
+    required this.control,
+    required this.worst,
+    required this.status,
+    this.field,
+    this.value,
+    this.expected,
+    this.viewports = const [],
+    this.statusStep,
+    this.statusReason,
+    this.consoleErrors = 0,
+    this.pageErrors = 0,
+    this.failedRequests = 0,
+  });
+
+  final String id;
+  final bool control;
+  final String? field;
+  final String? value;
+  final String? expected;
+  final VariantCell worst;
+  final List<VariantCell> viewports;
+  final String status;
+  final int? statusStep;
+  final String? statusReason;
+  final int consoleErrors;
+  final int pageErrors;
+  final int failedRequests;
+
+  int get errorCount => consoleErrors + pageErrors + failedRequests;
+
+  factory VariantGridRow.fromJson(Map<String, dynamic> json) => VariantGridRow(
+        id: json['id'] as String? ?? controlVariant,
+        control: json['control'] == true,
+        field: json['field'] as String?,
+        value: json['value'] as String?,
+        expected: json['expected'] as String?,
+        worst: VariantCell.fromJson(json),
+        viewports: (json['viewports'] as List? ?? const [])
+            .whereType<Map>()
+            .map((c) => VariantCell.fromJson(c.cast<String, dynamic>()))
+            .toList(growable: false),
+        status: json['status'] as String? ?? 'ran',
+        statusStep: (json['status_step'] as num?)?.toInt(),
+        statusReason: json['status_reason'] as String?,
+        consoleErrors: (json['console_errors'] as num?)?.toInt() ?? 0,
+        pageErrors: (json['page_errors'] as num?)?.toInt() ?? 0,
+        failedRequests: (json['failed_requests'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class RunResult {
   RunResult({
     required this.testName,
@@ -705,9 +892,13 @@ class RunResult {
     this.spamChecks = const [],
     this.skippedRuns = const [],
     this.novalidate = false,
+    this.variants = const [],
   });
 
   final String testName;
+
+  /// One row per variant, the control first; empty for a test without any.
+  final List<RunVariant> variants;
   final List<RunCapture> captures;
   final List<RunConsoleMessage> consoleErrors;
   final List<String> pageErrors;
@@ -751,6 +942,7 @@ class RunResult {
       spamChecks: _spamChecks(result['spam_checks']),
       skippedRuns: _skippedRuns(result['skipped_runs']),
       novalidate: result['novalidate'] == true,
+      variants: _runVariants(result['variants']),
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
       raw: result,
@@ -769,11 +961,13 @@ class ReportEntry {
     required this.score,
     required this.threshold,
     required this.viewport,
+    this.variant,
   });
 
   final String name;
   final int stepIndex;
   final String capturePath;
+  final String? variant;
   final String verdict;
   final String? baselinePath;
   final String? diffPath;
@@ -791,6 +985,7 @@ class ReportEntry {
         score: (json['score'] as num?)?.toDouble(),
         threshold: (json['threshold'] as num?)?.toDouble(),
         viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -813,9 +1008,18 @@ class RunReport {
     this.sandboxRequests = const [],
     this.spamChecks = const [],
     this.skippedRuns = const [],
+    this.variants = const [],
+    this.variantCounts = const {},
   });
 
   final String testName;
+
+  /// The variant grid; empty for a test without variants.
+  final List<VariantGridRow> variants;
+
+  /// Grid rows by outcome verdict, or by why a row has none (`stopped`,
+  /// `skipped`, `not-judged`).
+  final Map<String, int> variantCounts;
   final List<ReportEntry> entries;
   final Map<String, int> verdictCounts;
   final List<RunConsoleMessage> consoleErrors;
@@ -868,6 +1072,12 @@ class RunReport {
       sandboxRequests: _sandboxRequests(report['sandbox_requests']),
       spamChecks: _spamChecks(report['spam_checks']),
       skippedRuns: _skippedRuns(report['skipped_runs']),
+      variants: (report['variants'] as List? ?? const [])
+          .whereType<Map>()
+          .map((r) => VariantGridRow.fromJson(r.cast<String, dynamic>()))
+          .toList(growable: false),
+      variantCounts: (report['variant_counts'] as Map? ?? const {})
+          .map((k, v) => MapEntry(k as String, (v as num).toInt())),
       novalidate: report['novalidate'] == true,
       environment: report['environment'] is Map
           ? ResolvedEnvironment.fromJson(
@@ -886,18 +1096,21 @@ class ApprovalItem {
     required this.sourcePath,
     required this.targetPath,
     required this.action,
+    this.variant,
   });
 
   final String captureName;
   final String sourcePath;
   final String targetPath;
   final String action;
+  final String? variant;
 
   factory ApprovalItem.fromJson(Map<String, dynamic> json) => ApprovalItem(
         captureName: json['capture_name'] as String,
         sourcePath: json['source_path'] as String,
         targetPath: json['target_path'] as String,
         action: json['action'] as String,
+        variant: json['variant'] as String?,
       );
 }
 
@@ -1022,11 +1235,38 @@ class RunStarted extends RunEvent {
     required this.testName,
     required this.totalSteps,
     required this.viewports,
+    this.variants = const [],
   });
 
   final String testName;
   final int totalSteps;
   final List<String> viewports;
+
+  /// The control (`default`) and each variant's id, in run order; empty for
+  /// a test without variants.
+  final List<String> variants;
+}
+
+class RunVariantStarted extends RunEvent {
+  const RunVariantStarted(this.variant);
+
+  final String variant;
+}
+
+/// A variant finished: `ran`, or `stopped` at [stepIndex] for [reason]; or,
+/// when [skipped], it never started because a rate limit was spent.
+class RunVariantFinished extends RunEvent {
+  const RunVariantFinished({
+    required this.variant,
+    required this.status,
+    this.stepIndex,
+    this.reason,
+  });
+
+  final String variant;
+  final String status;
+  final int? stepIndex;
+  final String? reason;
 }
 
 class RunStepStarted extends RunEvent {
@@ -1060,24 +1300,30 @@ class RunCaptureEvent extends RunEvent {
 }
 
 class RunConsoleErrorEvent extends RunEvent {
-  const RunConsoleErrorEvent({required this.message, required this.viewport});
+  const RunConsoleErrorEvent(
+      {required this.message, required this.viewport, this.variant});
 
   final RunConsoleMessage message;
   final String? viewport;
+  final String? variant;
 }
 
 class RunPageErrorEvent extends RunEvent {
-  const RunPageErrorEvent({required this.message, required this.viewport});
+  const RunPageErrorEvent(
+      {required this.message, required this.viewport, this.variant});
 
   final String message;
   final String? viewport;
+  final String? variant;
 }
 
 class RunFailedRequestEvent extends RunEvent {
-  const RunFailedRequestEvent({required this.request, required this.viewport});
+  const RunFailedRequestEvent(
+      {required this.request, required this.viewport, this.variant});
 
   final RunFailedRequest request;
   final String? viewport;
+  final String? variant;
 }
 
 class RunBlockedRequestEvent extends RunEvent {
@@ -1360,6 +1606,7 @@ class FuzzmarkApi {
     String? testName,
     List<String> selected = const [],
     List<String> verdictFilter = const [],
+    List<String> selectedVariants = const [],
   }) async {
     await _post('/api/review/state', {
       'path': projectPath,
@@ -1369,6 +1616,7 @@ class FuzzmarkApi {
       'test_name': ?testName,
       'selected': selected,
       'verdict_filter': verdictFilter,
+      if (selectedVariants.isNotEmpty) 'selected_variants': selectedVariants,
     });
   }
 
@@ -1504,12 +1752,14 @@ class FuzzmarkApi {
     required String projectPath,
     required Map<String, dynamic> result,
     List<String>? captureNames,
+    List<String>? variants,
     bool dryRun = false,
   }) async {
     final res = await _post('/api/projects/baselines/approve', {
       'path': projectPath,
       'result': result,
       'captures': ?captureNames,
+      'variants': ?variants,
       if (dryRun) 'dry_run': true,
     });
     return ApprovalResult.fromJson(res);
@@ -1619,6 +1869,21 @@ class FuzzmarkApi {
           viewports: (e['viewports'] as List? ?? const [])
               .whereType<String>()
               .toList(growable: false),
+          variants: (e['variants'] as List? ?? const [])
+              .whereType<String>()
+              .toList(growable: false),
+        );
+      case 'variant_started':
+        return RunVariantStarted(e['variant'] as String? ?? controlVariant);
+      case 'variant_finished':
+      case 'variant_skipped':
+        return RunVariantFinished(
+          variant: e['variant'] as String? ?? controlVariant,
+          status: kind == 'variant_skipped'
+              ? 'skipped'
+              : e['status'] as String? ?? 'ran',
+          stepIndex: (e['index'] as num?)?.toInt(),
+          reason: e['reason'] as String?,
         );
       case 'step_started':
         return RunStepStarted(
@@ -1638,19 +1903,23 @@ class FuzzmarkApi {
           stepIndex: (e['index'] as num).toInt(),
           screenshotPath: e['screenshot_path'] as String,
           viewport: e['viewport'] as String?,
+          variant: e['variant'] as String?,
         ));
       case 'console_error':
         return RunConsoleErrorEvent(
           message: RunConsoleMessage(
             level: e['level'] as String? ?? 'log',
             text: e['text'] as String? ?? '',
+            variant: e['variant'] as String?,
           ),
           viewport: e['viewport'] as String?,
+          variant: e['variant'] as String?,
         );
       case 'page_error':
         return RunPageErrorEvent(
           message: e['message'] as String? ?? '',
           viewport: e['viewport'] as String?,
+          variant: e['variant'] as String?,
         );
       case 'failed_request':
         return RunFailedRequestEvent(
@@ -1659,8 +1928,10 @@ class FuzzmarkApi {
             method: e['method'] as String? ?? 'GET',
             failure: e['failure'] as String?,
             status: (e['status'] as num?)?.toInt(),
+            variant: e['variant'] as String?,
           ),
           viewport: e['viewport'] as String?,
+          variant: e['variant'] as String?,
         );
       case 'blocked_request':
         return RunBlockedRequestEvent(RunBlockedRequest.fromJson(e));

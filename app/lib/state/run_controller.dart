@@ -12,6 +12,18 @@ typedef RunJobKey = ({String projectPath, String testRelativePath});
 
 enum RunPhase { idle, starting, running, finished, cancelled, error }
 
+/// Where one variant's run is: `running`, then `ran`, `stopped` at
+/// [stepIndex], or `skipped` for [reason]. A variant not yet started has none.
+class VariantProgress {
+  const VariantProgress(this.status, {this.stepIndex, this.reason});
+
+  final String status;
+  final int? stepIndex;
+  final String? reason;
+
+  bool get isRunning => status == 'running';
+}
+
 class RunState {
   const RunState({
     this.phase = RunPhase.idle,
@@ -32,6 +44,9 @@ class RunState {
     this.result,
     this.errorMessage,
     this.attached = false,
+    this.variantIds = const [],
+    this.variantProgress = const {},
+    this.variantErrors = const {},
   });
 
   final RunPhase phase;
@@ -58,6 +73,20 @@ class RunState {
   /// rather than one this controller started.
   final bool attached;
 
+  /// The control (`default`) and each variant, in run order; empty for a
+  /// test without variants.
+  final List<String> variantIds;
+  final Map<String, VariantProgress> variantProgress;
+
+  /// Console errors, page errors, and failed requests so far, by variant.
+  final Map<String, int> variantErrors;
+
+  bool get hasVariants => variantIds.isNotEmpty;
+
+  /// Variants that finished, ran or not, out of [variantIds].
+  int get variantsDone =>
+      variantProgress.values.where((p) => !p.isRunning).length;
+
   bool get isBusy => phase == RunPhase.starting || phase == RunPhase.running;
   bool get isTerminal =>
       phase == RunPhase.finished ||
@@ -83,6 +112,9 @@ class RunState {
     RunResult? result,
     String? errorMessage,
     bool? attached,
+    List<String>? variantIds,
+    Map<String, VariantProgress>? variantProgress,
+    Map<String, int>? variantErrors,
   }) {
     return RunState(
       phase: phase ?? this.phase,
@@ -103,6 +135,9 @@ class RunState {
       result: result ?? this.result,
       errorMessage: errorMessage ?? this.errorMessage,
       attached: attached ?? this.attached,
+      variantIds: variantIds ?? this.variantIds,
+      variantProgress: variantProgress ?? this.variantProgress,
+      variantErrors: variantErrors ?? this.variantErrors,
     );
   }
 }
@@ -153,6 +188,14 @@ class RunController extends StateNotifier<RunState> {
   RunPhase? _bufTerminalPhase;
   RunResult? _bufResult;
   String? _bufErrorMessage;
+  List<String>? _bufVariantIds;
+  final Map<String, VariantProgress> _bufProgress = {};
+  final Map<String, int> _bufVariantErrors = {};
+
+  void _countError(String? variant) {
+    final id = variant ?? controlVariant;
+    _bufVariantErrors[id] = (_bufVariantErrors[id] ?? 0) + 1;
+  }
 
   Future<void> start({bool headed = false, int? slowMoMs}) async {
     if (state.isBusy) return;
@@ -241,10 +284,19 @@ class RunController extends StateNotifier<RunState> {
           :final testName,
           :final totalSteps,
           :final viewports,
+          :final variants,
         ):
         _bufTestName = testName;
         _bufTotalSteps = totalSteps;
         _bufViewports = viewports;
+        _bufVariantIds = variants;
+        return false;
+      case RunVariantStarted(:final variant):
+        _bufProgress[variant] = const VariantProgress('running');
+        return false;
+      case RunVariantFinished(:final variant, :final status, :final stepIndex, :final reason):
+        _bufProgress[variant] =
+            VariantProgress(status, stepIndex: stepIndex, reason: reason);
         return false;
       case RunStepStarted():
         return false;
@@ -254,14 +306,17 @@ class RunController extends StateNotifier<RunState> {
       case RunCaptureEvent(:final capture):
         _bufCaptures.add(capture);
         return false;
-      case RunConsoleErrorEvent(:final message):
+      case RunConsoleErrorEvent(:final message, :final variant):
         _bufConsole.add(message);
+        _countError(variant);
         return false;
-      case RunPageErrorEvent(:final message):
+      case RunPageErrorEvent(:final message, :final variant):
         _bufPage.add(message);
+        _countError(variant);
         return false;
-      case RunFailedRequestEvent(:final request):
+      case RunFailedRequestEvent(:final request, :final variant):
         _bufFailed.add(request);
+        _countError(variant);
         return false;
       case RunBlockedRequestEvent(:final request):
         _bufBlocked.add(request);
@@ -306,6 +361,7 @@ class RunController extends StateNotifier<RunState> {
         _bufOutcomes.isEmpty &&
         _bufAssertions.isEmpty &&
         _bufStepsDone == 0 &&
+        _bufProgress.isEmpty &&
         _bufTestName == null &&
         _bufTerminalPhase == null) {
       return;
@@ -344,6 +400,17 @@ class RunController extends StateNotifier<RunState> {
           : [...state.assertions, ..._bufAssertions],
       result: _bufResult,
       errorMessage: _bufErrorMessage,
+      variantIds: _bufVariantIds,
+      variantProgress: _bufProgress.isEmpty
+          ? null
+          : {...state.variantProgress, ..._bufProgress},
+      variantErrors: _bufVariantErrors.isEmpty
+          ? null
+          : {
+              ...state.variantErrors,
+              for (final e in _bufVariantErrors.entries)
+                e.key: (state.variantErrors[e.key] ?? 0) + e.value,
+            },
     );
     _clearBuffers();
   }
@@ -365,6 +432,9 @@ class RunController extends StateNotifier<RunState> {
     _bufTerminalPhase = null;
     _bufResult = null;
     _bufErrorMessage = null;
+    _bufVariantIds = null;
+    _bufProgress.clear();
+    _bufVariantErrors.clear();
   }
 
   void _onStreamError(Object exc, StackTrace _) {

@@ -9,6 +9,7 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'report_screen.dart';
+import 'variant_grid.dart';
 
 class RunScreen extends ConsumerStatefulWidget {
   const RunScreen({
@@ -246,6 +247,7 @@ class _RunScreenState extends ConsumerState<RunScreen> {
         Text(
           total > 0
               ? 'Step $done/$total'
+                  '${state.hasVariants ? ' · variants ${state.variantsDone}/${state.variantIds.length}' : ''}'
               : (state.phase == RunPhase.starting
                   ? 'Starting run…'
                   : 'Running…'),
@@ -267,7 +269,7 @@ class _RunScreenState extends ConsumerState<RunScreen> {
         onAction: _run,
       );
     }
-    if (state.isBusy && state.captures.isEmpty) {
+    if (state.isBusy && state.captures.isEmpty && !state.hasVariants) {
       return FuzzStateCard(
         kind: FuzzStateKind.loading,
         title: state.phase == RunPhase.starting
@@ -384,6 +386,8 @@ class _LiveResultView extends StatelessWidget {
         Expanded(
           child: ListView(
             children: [
+              if (state.hasVariants)
+                VariantGrid(rows: gridRowsFromRun(state), live: state.isBusy),
               if (outcomes.isNotEmpty || assertions.isNotEmpty)
                 FindingsPanel(
                   outcomes: outcomes,
@@ -461,8 +465,7 @@ class _CaptureTile extends StatelessWidget {
                   style: FuzzText.heading.copyWith(color: c.textPrimary)),
               const SizedBox(width: 8),
               Text(
-                'step ${capture.stepIndex}'
-                '${capture.viewport != null ? " · ${capture.viewport}" : ""}',
+                whereLabel(capture.stepIndex, capture.viewport, capture.variant),
                 style: FuzzText.caption.copyWith(color: c.textMuted),
               ),
             ],

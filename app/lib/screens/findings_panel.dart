@@ -125,8 +125,7 @@ class BlockedRequestsPanel extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    'step ${r.stepIndex}'
-                    '${r.viewport != null ? " · ${r.viewport}" : ""}',
+                    whereLabel(r.stepIndex, r.viewport, r.variant),
                     style: FuzzText.caption.copyWith(color: c.textMuted),
                   ),
                   outcomeBadge(context, 'blocked', text: r.vendor),
@@ -191,8 +190,7 @@ class SandboxRequestsPanel extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    'step ${r.stepIndex}'
-                    '${r.viewport != null ? " · ${r.viewport}" : ""}',
+                    whereLabel(r.stepIndex, r.viewport, r.variant),
                     style: FuzzText.caption.copyWith(color: c.textMuted),
                   ),
                   outcomeBadge(context, 'sandbox', text: r.vendor),
@@ -239,6 +237,15 @@ const _skipReasonText = {
   'rate-limited': "the site's flood control refused more messages",
 };
 
+/// Why a run or variant was not started, in words.
+String skipReasonLabel(String reason) => _skipReasonText[reason] ?? reason;
+
+/// Where a result item came from: its step, viewport, and variant.
+String whereLabel(int stepIndex, String? viewport, String? variant) =>
+    'step $stepIndex'
+    '${viewport != null ? " · $viewport" : ""}'
+    '${variant != null ? " · $variant" : ""}';
+
 /// Spam-protection time limits the runner met (Drupal Honeypot), shared by
 /// the run and report screens. A check still `retrying` is a wait under way.
 class SpamChecksPanel extends StatelessWidget {
@@ -283,8 +290,7 @@ class SpamChecksPanel extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    'step ${s.stepIndex}'
-                    '${s.viewport != null ? " · ${s.viewport}" : ""}',
+                    whereLabel(s.stepIndex, s.viewport, s.variant),
                     style: FuzzText.caption.copyWith(color: c.textMuted),
                   ),
                   Text(
@@ -308,8 +314,8 @@ class SpamChecksPanel extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Text(
-                '${s.viewport ?? 'This run'} not run: step ${s.stepIndex}, '
-                '${_skipReasonText[s.reason] ?? s.reason}',
+                '${_skippedWhere(s)} '
+                'not run: step ${s.stepIndex}, ${skipReasonLabel(s.reason)}',
                 style: FuzzText.caption.copyWith(color: c.textPrimary),
               ),
             ),
@@ -428,7 +434,7 @@ class _OutcomeRow extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'step ${o.stepIndex}${o.viewport != null ? " · ${o.viewport}" : ""}',
+                whereLabel(o.stepIndex, o.viewport, o.variant),
                 style: FuzzText.caption.copyWith(color: c.textMuted),
               ),
               Text(
@@ -534,4 +540,9 @@ void _showScreenshot(BuildContext context, String path) {
       ),
     ),
   );
+}
+
+String _skippedWhere(RunSkippedRun s) {
+  final where = [s.variant, s.viewport].nonNulls.join(' · ');
+  return where.isEmpty ? 'This run' : where;
 }

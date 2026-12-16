@@ -9,6 +9,13 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'diff_viewer.dart';
+import 'variant_grid.dart';
+
+/// A capture as approval sees it: its name in one variant. Its viewports
+/// share the selection, since approval takes names, not viewports.
+typedef EntryKey = ({String variant, String name});
+
+EntryKey entryKey(ReportEntry e) => (variant: e.variant ?? controlVariant, name: e.name);
 
 const _verdictOrder = {
   'layout-break': 0,
@@ -44,8 +51,19 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   bool _approving = false;
   String? _error;
   RunReport? _report;
-  final Set<String> _selected = <String>{};
+  final Set<EntryKey> _selected = <EntryKey>{};
   final Set<String> _verdictFilter = <String>{};
+
+  /// Grid rows picked: what is below narrows to them, and so does approval.
+  final Set<String> _selectedVariants = <String>{};
+
+  bool _inRows(String? variant) =>
+      _selectedVariants.isEmpty ||
+      _selectedVariants.contains(variant ?? controlVariant);
+
+  /// The captures Approve acts on: those selected in the picked rows.
+  List<EntryKey> get _toApprove =>
+      _selected.where((k) => _inRows(k.variant)).toList(growable: false);
   late final FuzzmarkApi _api;
   String? _lastPushed;
 
@@ -65,9 +83,11 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   /// Share what this screen shows with the engine, so Claude can read it with
   /// `get_review_state`. Best effort: a failed push never disturbs review.
   void _pushReviewState({bool open = true}) {
-    final selected = _selected.toList()..sort();
+    final selected = _toApprove.map((k) => k.name).toSet().toList()..sort();
     final filter = _verdictFilter.toList()..sort();
-    final signature = '$open|${selected.join(',')}|${filter.join(',')}';
+    final variants = _selectedVariants.toList()..sort();
+    final signature =
+        '$open|${selected.join(',')}|${filter.join(',')}|${variants.join(',')}';
     if (signature == _lastPushed) return;
     _lastPushed = signature;
     _api
@@ -78,6 +98,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
           testName: widget.runResult.testName,
           selected: selected,
           verdictFilter: filter,
+          selectedVariants: variants,
         )
         .catchError((Object _) {});
   }
@@ -101,10 +122,12 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       setState(() {
         _report = report;
         _selected.clear();
+        final ids = report.variants.map((r) => r.id).toSet();
+        _selectedVariants.retainWhere(ids.contains);
         if (report.baselinesDir != null) {
           _selected.addAll(report.entries
               .where((e) => e.verdict != 'pass')
-              .map((e) => e.name));
+              .map(entryKey));
         }
       });
       _pushReviewState();
@@ -119,20 +142,42 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
 
   Future<void> _approveSelected() async {
     final report = _report;
-    if (report == null || _selected.isEmpty) return;
+    final picked = _toApprove;
+    if (report == null || picked.isEmpty) return;
     setState(() => _approving = true);
     try {
-      final res = await _api.approveBaselines(
-        projectPath: widget.project.path,
-        result: widget.runResult.raw,
-        captureNames: _selected.toList(growable: false),
-      );
+      var written = 0;
+      var skipped = 0;
+      if (report.variants.isEmpty) {
+        final res = await _api.approveBaselines(
+          projectPath: widget.project.path,
+          result: widget.runResult.raw,
+          captureNames: picked.map((k) => k.name).toSet().toList(),
+        );
+        written = res.written.length;
+        skipped = res.skipped.length;
+      } else {
+        final byVariant = <String, Set<String>>{};
+        for (final k in picked) {
+          (byVariant[k.variant] ??= <String>{}).add(k.name);
+        }
+        for (final e in byVariant.entries) {
+          final res = await _api.approveBaselines(
+            projectPath: widget.project.path,
+            result: widget.runResult.raw,
+            captureNames: e.value.toList(),
+            variants: [e.key],
+          );
+          written += res.written.length;
+          skipped += res.skipped.where((s) => s.reason != 'not-selected').length;
+        }
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Approved ${res.written.length} captures'
-            '${res.skipped.isNotEmpty ? " · ${res.skipped.length} skipped" : ""}',
+            'Approved $written captures'
+            '${skipped > 0 ? " · $skipped skipped" : ""}',
           ),
         ),
       );
@@ -227,10 +272,17 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     }
     final allSorted = [...report.entries]
       ..sort((a, b) => _sortKey(a).compareTo(_sortKey(b)));
-    final entries = _verdictFilter.isEmpty
-        ? allSorted
-        : allSorted.where((e) => _verdictFilter.contains(e.verdict)).toList();
+    final entries = allSorted
+        .where((e) => _verdictFilter.isEmpty || _verdictFilter.contains(e.verdict))
+        .where((e) => _inRows(e.variant))
+        .toList();
     final canApprove = report.baselinesDir != null;
+    final outcomes = report.outcomes.where((o) => _inRows(o.variant)).toList();
+    final spamChecks = report.spamChecks.where((s) => _inRows(s.variant)).toList();
+    final skippedRuns = report.skippedRuns.where((s) => _inRows(s.variant)).toList();
+    final blocked = report.blockedRequests.where((r) => _inRows(r.variant)).toList();
+    final sandbox = report.sandboxRequests.where((r) => _inRows(r.variant)).toList();
+    final approveCount = _toApprove.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -249,11 +301,11 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             ),
             const SizedBox(width: 12),
             FilledButton.icon(
-              onPressed: !canApprove || _approving || _selected.isEmpty
+              onPressed: !canApprove || _approving || approveCount == 0
                   ? null
                   : _approveSelected,
               icon: const Icon(Icons.check),
-              label: Text('Approve ${_selected.length}'),
+              label: Text('Approve $approveCount'),
             ),
           ],
         ),
@@ -261,23 +313,31 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         Expanded(
           child: ListView(
                   children: [
-                    if (report.outcomes.isNotEmpty ||
-                        report.assertions.isNotEmpty)
+                    if (report.variants.isNotEmpty)
+                      VariantGrid(
+                        rows: gridRowsFromReport(report),
+                        counts: report.variantCounts,
+                        selected: _selectedVariants,
+                        onToggle: (id) => _changeReview(() {
+                          if (!_selectedVariants.add(id)) _selectedVariants.remove(id);
+                        }),
+                        onClearSelection: () => _changeReview(_selectedVariants.clear),
+                      ),
+                    if (outcomes.isNotEmpty || report.assertions.isNotEmpty)
                       FindingsPanel(
-                        outcomes: report.outcomes,
-                        assertions: report.assertions,
+                        outcomes: outcomes,
+                        assertions: _inRows(null) ? report.assertions : const [],
                         novalidate: report.novalidate,
                       ),
-                    if (report.spamChecks.isNotEmpty ||
-                        report.skippedRuns.isNotEmpty)
+                    if (spamChecks.isNotEmpty || skippedRuns.isNotEmpty)
                       SpamChecksPanel(
-                        checks: report.spamChecks,
-                        skipped: report.skippedRuns,
+                        checks: spamChecks,
+                        skipped: skippedRuns,
                       ),
-                    if (report.blockedRequests.isNotEmpty)
-                      BlockedRequestsPanel(requests: report.blockedRequests),
-                    if (report.sandboxRequests.isNotEmpty)
-                      SandboxRequestsPanel(requests: report.sandboxRequests),
+                    if (blocked.isNotEmpty)
+                      BlockedRequestsPanel(requests: blocked),
+                    if (sandbox.isNotEmpty)
+                      SandboxRequestsPanel(requests: sandbox),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(FuzzSpace.md),
@@ -293,21 +353,24 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                     for (final e in entries)
                       _EntryCard(
                         entry: e,
-                        selected: _selected.contains(e.name),
+                        variantLabel: report.variants.isEmpty
+                            ? null
+                            : (e.variant ?? 'control'),
+                        selected: _selected.contains(entryKey(e)),
                         approveEnabled: canApprove && !_approving,
                         onSelected: (v) {
                           _changeReview(() {
                             if (v) {
-                              _selected.add(e.name);
+                              _selected.add(entryKey(e));
                             } else {
-                              _selected.remove(e.name);
+                              _selected.remove(entryKey(e));
                             }
                           });
                         },
                       ),
                     if (report.hasErrors) ...[
                       const SizedBox(height: 8),
-                      _ErrorsPanel(report: report),
+                      _ErrorsPanel(report: report, inRows: _inRows),
                     ],
                   ],
                 ),
@@ -460,9 +523,13 @@ class _EntryCard extends StatelessWidget {
     required this.selected,
     required this.approveEnabled,
     required this.onSelected,
+    this.variantLabel,
   });
 
   final ReportEntry entry;
+
+  /// `control` or the variant's id, in a test with variants.
+  final String? variantLabel;
   final bool selected;
   final bool approveEnabled;
   final ValueChanged<bool> onSelected;
@@ -488,8 +555,15 @@ class _EntryCard extends StatelessWidget {
               _verdictChip(context, entry.verdict, 1),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  entry.name,
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: entry.name),
+                    if (variantLabel != null)
+                      TextSpan(
+                        text: '  $variantLabel',
+                        style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 12),
+                      ),
+                  ]),
                   style: FuzzText.heading.copyWith(color: c.textPrimary),
                 ),
               ),
@@ -524,7 +598,7 @@ class _EntryCard extends StatelessWidget {
   void _openViewer(BuildContext context, DiffViewerMode mode) {
     showDiffViewer(
       context,
-      title: entry.name,
+      title: variantLabel == null ? entry.name : '${entry.name} · $variantLabel',
       baselinePath: entry.baselinePath,
       capturePath: entry.capturePath,
       diffPath: entry.diffPath,
@@ -620,13 +694,19 @@ class _EntryCard extends StatelessWidget {
 }
 
 class _ErrorsPanel extends StatelessWidget {
-  const _ErrorsPanel({required this.report});
+  const _ErrorsPanel({required this.report, required this.inRows});
 
   final RunReport report;
+
+  /// Whether an item of this variant belongs to the picked grid rows. Page
+  /// errors name no variant, so they always show.
+  final bool Function(String? variant) inRows;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
+    final console = report.consoleErrors.where((m) => inRows(m.variant)).toList();
+    final failed = report.failedRequests.where((r) => inRows(r.variant)).toList();
     return Container(
       padding: const EdgeInsets.all(FuzzSpace.md),
       decoration: BoxDecoration(
@@ -640,13 +720,13 @@ class _ErrorsPanel extends StatelessWidget {
           Text('Collected errors',
               style: FuzzText.heading.copyWith(color: c.textPrimary)),
           const SizedBox(height: FuzzSpace.sm),
-          if (report.consoleErrors.isNotEmpty) ...[
+          if (console.isNotEmpty) ...[
             Text('Console',
                 style: FuzzText.label.copyWith(color: c.textMuted)),
-            for (final m in report.consoleErrors)
+            for (final m in console)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Text('[${m.level}] ${m.text}',
+                child: Text('[${m.level}] ${m.variant != null ? '${m.variant}: ' : ''}${m.text}',
                     style: FuzzText.mono.copyWith(color: c.textPrimary)),
               ),
             const SizedBox(height: 8),
@@ -662,14 +742,14 @@ class _ErrorsPanel extends StatelessWidget {
               ),
             const SizedBox(height: 8),
           ],
-          if (report.failedRequests.isNotEmpty) ...[
+          if (failed.isNotEmpty) ...[
             Text('Failed requests',
                 style: FuzzText.label.copyWith(color: c.textMuted)),
-            for (final r in report.failedRequests)
+            for (final r in failed)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Text(
-                  '${r.method} ${r.url}'
+                  '${r.variant != null ? '${r.variant}: ' : ''}${r.method} ${r.url}'
                   '${r.status != null ? " → ${r.status}" : ""}'
                   '${r.failure != null ? " (${r.failure})" : ""}',
                   style: FuzzText.mono.copyWith(color: c.textPrimary),
