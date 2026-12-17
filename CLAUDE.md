@@ -34,14 +34,17 @@ playwright install chromium
 - Smoke test: `fuzzmark extract "file://$(pwd)/fixtures/form.html"` — expect 6
   fields (`email`, `fullname`, `zip`, `age`, `state`, `message`); the hidden
   input and submit button are skipped.
-- Tests: run `pytest` from `engine/`.
+- Tests: run `pytest` from `engine/`; add `--run-browser` for the browser
+  tests. `tests/test_security_dod.py` runs each breakage payload 3 times;
+  set `FUZZMARK_SECURITY_TRIALS=20` for the spec's full gate (several minutes).
 - Run the smoke test after any change to `extractor` or `cli`.
 - App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
   `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.
   Add `--dart-define=FUZZMARK_SHOTS=<dir>` for screenshots of each screen.
   `variants_flow_test.dart` runs the same way against the same site.
   `login_flow_test.dart` runs the same way and needs no site; it opens a
-  browser window.
+  browser window. `security_flow_test.dart` runs the same way and needs no
+  site: it uses the engine's `fixtures/security/` pages.
 
 ## Conventions
 
@@ -58,16 +61,19 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: security oracles
+## Scope guardrails — current phase: none planned
 
-- In scope: security oracles, the spec's §11, item 14. Tokened payloads
-  that call a function only Fuzzmark's browser defines, then oracles for
-  executed script, injected markup, and database error pages, with their
-  report, agent, skill, and app surfaces. Approved; build the steps in
-  order, one step per commit.
-- An oracle must never fire on an escaped or refused payload. No payload
-  calls `alert` or reaches another host, and the guard keeps refusing every
-  security value on production, the retired literal ones included.
+- No phase is planned after security oracles. Ask before starting new
+  work; plan it in the spec first, and build only once it is approved.
+- Done: security oracles, the spec's §11, item 14. Tokened payloads call a
+  function only Fuzzmark's browser defines; oracles report executed script,
+  injected markup, and database errors in runs, reports, the agent, and
+  the app. An oracle must never fire on an escaped or refused payload. No
+  payload calls `alert` or reaches another host, and the guard keeps
+  refusing every security value on production, the retired literal ones
+  included. `clean` means no oracle fired, never that a field is safe.
+  Waiting: MySQL and PostgreSQL error rows (need a real server to verify),
+  and the stored leg against the CMS sites' inboxes.
 - Done: Phase 11 (variants), with the spec's item 12 (navigation) and item
   13 (one baseline per capture). Tests without variants stay unchanged: same
   result shape, same baseline keys, same agent output. Two tests in a

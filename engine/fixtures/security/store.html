@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>stored sink: send</title><script src="_common.js"></script></head>
+<body>
+<h1>Send a message</h1>
+<div id="form"></div>
+<p id="done"></p>
+<script>
+  fzmForm('store.html');
+  const { q } = fzmParams();
+  if (q !== null) {
+    localStorage.setItem('fzm-message', q);
+    document.getElementById('done').textContent = 'Thanks, your message was kept.';
+  }
+</script>
+</body></html>

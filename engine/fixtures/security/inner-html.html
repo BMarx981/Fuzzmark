@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>innerHTML sink</title><script src="_common.js"></script></head>
+<body>
+<h1>innerHTML sink</h1>
+<div id="form"></div>
+<div id="out"></div>
+<script>
+  fzmForm('inner-html.html');
+  const { q, mode } = fzmParams();
+  if (q !== null) {
+    const out = document.getElementById('out');
+    if (mode === 'escape') out.textContent = 'You said: ' + q;
+    else out.innerHTML = 'You said: ' + q;
+  }
+</script>
+</body></html>

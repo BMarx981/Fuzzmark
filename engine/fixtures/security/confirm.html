@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>own confirm</title><script src="_common.js"></script></head>
+<body>
+<h1>A form that asks before sending</h1>
+<div id="form"></div>
+<div id="out"></div>
+<script>
+  fzmForm('confirm.html');
+  document.querySelector('form').addEventListener('submit', (e) => {
+    if (!confirm('Send this message?')) e.preventDefault();
+  });
+  const { q } = fzmParams();
+  if (q !== null) document.getElementById('out').textContent = 'You said: ' + q;
+</script>
+</body></html>

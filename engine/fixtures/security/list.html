@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>stored sink: inbox</title><script src="_common.js"></script></head>
+<body>
+<h1>Inbox</h1>
+<div id="out"></div>
+<script>
+  const { mode } = fzmParams();
+  const kept = localStorage.getItem('fzm-message');
+  const out = document.getElementById('out');
+  if (kept === null) out.textContent = 'No messages.';
+  else if (mode === 'escape') out.textContent = kept;
+  else out.innerHTML = kept;
+</script>
+</body></html>

@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>link sink</title><script src="_common.js"></script></head>
+<body>
+<h1>link sink</h1>
+<div id="form"></div>
+<div id="out"></div>
+<script>
+  fzmForm('link.html');
+  const { q, mode } = fzmParams();
+  if (q !== null) {
+    const a = document.createElement('a');
+    a.id = 'link';
+    a.textContent = 'your website';
+    if (mode === 'escape') {
+      if (/^https?:\/\//i.test(q)) a.href = q;
+    } else {
+      a.setAttribute('href', q);
+    }
+    document.getElementById('out').appendChild(a);
+  }
+</script>
+</body></html>
