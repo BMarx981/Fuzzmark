@@ -52,6 +52,8 @@ from .models import (
     INTERACT,
     INTERACT_ACTIONS,
     MAX_VARIANTS,
+    OPTION_NOT_OFFERED,
+    RADIO_NOT_IN_GROUP,
     SELECT_OPTION,
     SKIP,
     SPAM_OUTCOMES,
@@ -167,6 +169,8 @@ __all__ = [
     "CAPTURE",
     "WAIT",
     "CLICK",
+    "OPTION_NOT_OFFERED",
+    "RADIO_NOT_IN_GROUP",
     "SELECT_OPTION",
     "SKIP",
 ]

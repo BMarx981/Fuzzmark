@@ -90,6 +90,8 @@ from .models import (
     OUTCOME_ERROR,
     OUTCOME_UNDETERMINED,
     REJECTED,
+    OPTION_NOT_OFFERED,
+    RADIO_NOT_IN_GROUP,
     SELECT_OPTION,
     SKIP,
     SPAM_OVER_CAP,
@@ -603,6 +605,14 @@ class _Pending:
     browser_value: Optional[str] = None
     held_back: Optional[str] = None
     control: bool = False
+
+
+class _ChoiceRefused(Exception):
+    """A variant's select or radio override the page cannot take as given."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class _VariantStopped(Exception):
@@ -1126,6 +1136,10 @@ def run_flow(
                     sel: FillOverride(value=_clip_value(o.value), expect=o.expect)
                     for sel, o in (variant.fill.items() if variant is not None else ())
                 },
+                interact={
+                    sel: o if o.value is None else replace(o, value=_clip_value(o.value))
+                    for sel, o in (variant.interact.items() if variant is not None else ())
+                },
                 status=status,
                 step_index=at,
                 reason=reason,
@@ -1487,6 +1501,9 @@ def _run_one_viewport(
         raise _VariantStopped(
             state.step_index, message[0] if message else "the step failed"
         ) from exc
+    except _ChoiceRefused as exc:
+        _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
+        raise _VariantStopped(state.step_index, exc.reason) from exc
     finally:
         context.close()
 
@@ -1583,6 +1600,8 @@ def _execute_step(
     if step.kind == INTERACT:
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
+        if state.variant is not None:
+            _check_choice(page, locator, step, novalidate=state.novalidate, timeout_ms=timeout_ms)
         submits = False
         if step.action == CLICK:
             watching = (
@@ -1726,6 +1745,49 @@ def _execute_step(
 
 
 _DROP_MAXLENGTH_JS = r"""(el) => el.removeAttribute('maxlength')"""
+
+_OPTION_OFFERED_JS = r"""(el, v) => el.tagName === 'SELECT'
+  ? [...el.options].some((o) => o.value === v || o.label.trim() === v)
+  : null"""
+
+_ADD_OPTION_JS = r"""(el, v) => {
+  const o = document.createElement('option');
+  o.value = v;
+  o.textContent = v;
+  el.appendChild(o);
+}"""
+
+_SAME_RADIO_GROUP_JS = r"""(el, first) => el.type === 'radio' && first.type === 'radio'
+  && !!el.name && el.name === first.name && el.form === first.form"""
+
+
+def _check_choice(page, locator, step: FlowStep, *, novalidate: bool, timeout_ms: int) -> None:
+    """Hold a variant's select or radio step to what the page offers, before it runs.
+
+    A `select_option` value the list does not offer raises `_ChoiceRefused`,
+    unless the test has `novalidate`: then the option is added, as
+    `novalidate` drops `maxlength`, so the server's own check is what gets
+    tested. A radio chosen in place of the flow's (`replaces`) must be a
+    radio in the same `name` group of the same form. A control that is not a
+    native select is left to the browser.
+    """
+    if step.action == SELECT_OPTION:
+        value = step.value or ""
+        if locator.evaluate(_OPTION_OFFERED_JS, value, timeout=timeout_ms) is not False:
+            return
+        if not novalidate:
+            raise _ChoiceRefused(
+                f"{OPTION_NOT_OFFERED}: {step.selector} offers no option {value!r}; "
+                "only a test with novalidate sends a value the list does not offer"
+            )
+        locator.evaluate(_ADD_OPTION_JS, value, timeout=timeout_ms)
+    elif step.replaces is not None:
+        first = page.locator(step.replaces).element_handle(timeout=timeout_ms)
+        if not locator.evaluate(_SAME_RADIO_GROUP_JS, first, timeout=timeout_ms):
+            raise _ChoiceRefused(
+                f"{RADIO_NOT_IN_GROUP}: {step.selector} is not a radio in the same group "
+                f"as {step.replaces}, the radio the flow selects"
+            )
 
 _NOVALIDATE_JS = r"""() => document.querySelectorAll('form').forEach((f) => { f.noValidate = true; })"""
 

@@ -23,7 +23,7 @@ from ..baselines import baseline_path as baseline_target_path
 from ..compare import DEFAULT_THRESHOLD, MaskRegion, compare_images
 from ..driver.models import DEFAULT_VARIANT, VARIANT_RAN, VARIANT_SKIPPED, VARIANT_STOPPED
 from ..driver.oracles import MARKUP_INJECTED, SCRIPT_EXECUTED, SECURITY_KINDS, SQL_ERROR
-from .grid import CLEAN, NOT_JUDGED, VERDICT_ORDER, VariantCell, VariantRow, variant_grid
+from .grid import CLEAN, NOT_JUDGED, VERDICT_ORDER, VariantCell, VariantRow, choice_text, variant_grid
 from .models import (
     ACCEPTED_INVALID,
     ASSERTION_FAILED,
@@ -446,12 +446,14 @@ def _row_name(row: VariantRow) -> str:
 def _value_html(row: VariantRow) -> str:
     if row.control:
         return '<span class="note">as written</span>'
-    lines = [html.escape(_value_text(row.value))]
-    lines += [
-        f'<div class="note">{html.escape(sel)}: {html.escape(_value_text(o.get("value")))}</div>'
-        for sel, o in row.fill.items()
+    lines = [html.escape(row.change if row.change is not None else _value_text(row.value))]
+    others = [(sel, _value_text(o.get("value"))) for sel, o in row.fill.items() if sel != row.field]
+    others += [
+        (sel, choice_text(o) or _value_text(o.get("value")))
+        for sel, o in row.interact.items()
         if sel != row.field
     ]
+    lines += [f'<div class="note">{html.escape(sel)}: {html.escape(text)}</div>' for sel, text in others]
     return "".join(lines)
 
 

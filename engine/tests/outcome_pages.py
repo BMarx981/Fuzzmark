@@ -113,6 +113,7 @@ def _choices_form(query: str, form: dict, invalid: set[str], messages: str) -> b
 
     The browser enforces `required` on each, and the POST handler checks them
     again, so a value that gets past the browser (`novalidate`) meets the server.
+    An optional second radio group, priority, gives a radio outside the first.
     """
     def attrs(field: str) -> str:
         return ' class="error" aria-invalid="true"' if field in invalid else ""
@@ -137,6 +138,11 @@ def _choices_form(query: str, form: dict, invalid: set[str], messages: str) -> b
   <div class="form-item"><label for="edit-topic">Topic</label>
     <select id="edit-topic" name="topic" required{attrs("topic")}>{options}</select></div>
   <fieldset id="edit-contact"><legend>How should we reply?</legend>{radios}</fieldset>
+  <fieldset id="edit-priority"><legend>Priority</legend>
+    <div class="form-item"><input type="radio" id="edit-priority-normal" name="priority" value="normal">
+      <label for="edit-priority-normal">Normal</label></div>
+    <div class="form-item"><input type="radio" id="edit-priority-urgent" name="priority" value="urgent">
+      <label for="edit-priority-urgent">Urgent</label></div></fieldset>
   <div class="form-item"><input type="checkbox" id="edit-consent" name="consent" value="1" required{consent}{attrs("consent")}>
     <label for="edit-consent">I agree to be contacted</label></div>
   <input type="submit" id="edit-submit" value="Send message">

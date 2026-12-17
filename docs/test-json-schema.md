@@ -390,17 +390,33 @@ a fresh browser context. `fuzzmark run` and `fuzzmark check` take
   the run, as in a test without variants.
 - **The environment guard checks every variant before the browser starts.**
   One refusal refuses the whole run and names the variant.
+- **A choice the page can't take stops that variant.** Before an interact
+  override's step runs, the page is checked:
+  - A select value the list does not offer, by value or label, stops the
+    variant with a reason starting `option-not-offered`. On a test with
+    `novalidate`, the runner adds the option to the select just before
+    choosing it, as `novalidate` drops `maxlength`, so the server's own check
+    is what gets tested.
+  - A radio chosen with `select` must be a radio in the same `name` group,
+    in the same form, as the radio the flow selects. Anything else stops the
+    variant with a reason starting `radio-not-in-group`.
+  - A selector the page doesn't have stops the variant, as a missing fill
+    field does.
 
 Every result a variant produced carries `variant`; the control's do not. The
 run's `variants` has one row per variant, the control first as `default`, with
-its overrides, a `status` (`ran`, `stopped`, or `skipped`, with the step and
-reason), and its error counts. Screenshots land under `@<id>/`.
+its overrides (`fill`, and `interact` when it has any), a `status` (`ran`,
+`stopped`, or `skipped`, with the step and reason), and its error counts.
+Screenshots land under `@<id>/`.
 
 The report opens with a grid of those rows: the control, then the variants
 grouped by field, each with its value, expected outcome, actual outcome and
 the rule that decided it, outcome verdict, visual verdict, errors, and whether
 it ran. A row shows its worst result; where viewports differ, the cell lists
-each one. The row links to the variant's captures and outcomes below.
+each one. The row links to the variant's captures and outcomes below. A
+choice override shows as the control's selector and what the variant did:
+a select's option, `(empty option)`, `checked`, `unchecked`, `left as the
+page set it`, another radio's selector with `chosen`, or `no radio chosen`.
 
 ### Variant baselines
 

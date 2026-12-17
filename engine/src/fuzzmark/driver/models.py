@@ -89,6 +89,9 @@ INTERACT_ACTIONS = (CLICK, CHECK, UNCHECK, SELECT_OPTION)
 
 SKIP = "skip"
 
+OPTION_NOT_OFFERED = "option-not-offered"
+RADIO_NOT_IN_GROUP = "radio-not-in-group"
+
 HONEYPOT = "honeypot"
 
 SPAM_PASSED_ON_RETRY = "passed_on_retry"
@@ -407,7 +410,8 @@ class VariantRun:
     Long values in `fill` are clipped. The counts cover every viewport.
     `security` lists the selectors this run filled with a security payload:
     the variant's overrides, or the control's own fill steps. It is left out
-    of `to_dict` when empty.
+    of `to_dict` when empty, and so is `interact`, the variant's interact
+    overrides.
     """
 
     id: str
@@ -419,6 +423,7 @@ class VariantRun:
     page_errors: int = 0
     failed_requests: int = 0
     security: tuple[str, ...] = ()
+    interact: dict[str, InteractOverride] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         out = asdict(self)
@@ -427,6 +432,10 @@ class VariantRun:
             out["security"] = list(self.security)
         else:
             del out["security"]
+        if self.interact:
+            out["interact"] = {sel: o.to_dict() for sel, o in self.interact.items()}
+        else:
+            del out["interact"]
         return out
 
 

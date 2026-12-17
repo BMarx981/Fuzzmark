@@ -185,3 +185,54 @@ class TestHtml:
         page = Path(report.index_path).read_text(encoding="utf-8")
         body = page[page.index("<body>"):]
         assert 'id="' not in body and "Variants" not in body
+
+
+class TestInteractRows:
+    @pytest.mark.parametrize(
+        ("override", "change", "value"),
+        [
+            ({"action": "uncheck", "expect": "rejected"}, "unchecked", None),
+            ({"action": "check", "expect": "rejected"}, "checked", None),
+            ({"action": "skip", "expect": "rejected"}, "left as the page set it", None),
+            ({"select": "#phone", "expect": "accepted"}, "#phone chosen", None),
+            ({"select": "skip", "expect": "rejected"}, "no radio chosen", None),
+            ({"value": "", "expect": "rejected"}, "(empty option)", ""),
+            ({"value": "complaint", "expect": "accepted"}, None, "complaint"),
+        ],
+    )
+    def test_the_row_says_what_the_variant_chose(self, override: dict, change: str | None, value: str | None) -> None:
+        [row] = variant_grid([_run("v", interact={"#c": override})], [], [])
+        assert (row.field, row.change, row.value, row.expected) == ("#c", change, value, override["expect"])
+        assert row.to_dict()["interact"] == {"#c": override}
+        assert row.to_dict()["change"] == change
+
+    def test_the_field_is_the_override_with_the_expectation_across_both(self) -> None:
+        run = _run("v", _fill("#name", "Grace", None), interact={"#consent": {"action": "skip", "expect": "rejected"}})
+        [row] = variant_grid([run], [], [])
+        assert (row.field, row.change, row.expected) == ("#consent", "left as the page set it", "rejected")
+
+    def test_a_fill_field_has_no_change(self) -> None:
+        run = _run("v", _fill("#mail", "nope"), interact={"#consent": {"action": "skip"}})
+        [row] = variant_grid([run], [], [])
+        assert (row.field, row.change, row.value) == ("#mail", None, "nope")
+
+    def test_rows_without_interact_keep_their_shape(self) -> None:
+        [row] = variant_grid([_run("v", _fill("#mail"))], [], [])
+        assert "interact" not in row.to_dict() and "change" not in row.to_dict()
+
+    def test_choice_variants_group_by_their_control(self) -> None:
+        rows = variant_grid(
+            [_run("default"), _run("c1", interact={"#c": {"action": "skip"}}), _run("m1", _fill("#mail")),
+             _run("c2", interact={"#c": {"action": "uncheck"}})],
+            [], [],
+        )
+        assert [r.id for r in rows] == ["default", "c1", "c2", "m1"]
+
+    def test_the_html_lists_other_overrides_with_their_choice(self, tmp_path: Path) -> None:
+        result = _result(tmp_path)
+        result["variants"][1] = _run(
+            "bad", _fill("#mail", "nope"), interact={"#consent": {"action": "skip"}, "#topic": {"value": "x"}}
+        )
+        table = _table(_page(result, tmp_path))
+        assert "#consent: left as the page set it" in table
+        assert "#topic: &#x27;x&#x27;" in table

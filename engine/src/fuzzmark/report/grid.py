@@ -1,4 +1,4 @@
-"""One row per variant: what it filled, what the form did, and how it looked.
+"""One row per variant: what it filled or chose, what the form did, and how it looked.
 
 Pure: built from a run result's `variants` rows plus the report's entries,
 outcomes, skipped runs, and security findings. A test without variants has
@@ -7,13 +7,16 @@ no grid.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Iterable, Optional
 
 from ..compare import CONTENT_CHANGE, LAYOUT_BREAK, PASS, SIZE_SHIFT
 from ..driver.models import (
     ACCEPTED,
+    CHECK,
     DEFAULT_VARIANT,
+    SKIP,
+    UNCHECK,
     VARIANT_RAN,
     VERDICT_ACCEPTED_INVALID,
     VERDICT_ERROR,
@@ -26,6 +29,26 @@ from ..driver.oracles import SECURITY_KINDS
 
 NOT_JUDGED = "not-judged"
 CLEAN = "clean"
+
+
+def choice_text(override: dict) -> Optional[str]:
+    """How an interact override reads in a row: what it did to a checkbox or
+    radio, or `(empty option)` for a select's empty value. None for any other
+    select value, which reads as a value."""
+    action, select = override.get("action"), override.get("select")
+    if action == CHECK:
+        return "checked"
+    if action == UNCHECK:
+        return "unchecked"
+    if action == SKIP:
+        return "left as the page set it"
+    if select == SKIP:
+        return "no radio chosen"
+    if select:
+        return f"{select} chosen"
+    if override.get("value") == "":
+        return "(empty option)"
+    return None
 
 VERDICT_ORDER = {
     LAYOUT_BREAK: 0,
@@ -78,7 +101,11 @@ class VariantRow:
     """One row of the grid.
 
     `field`, `value`, and `expected` come from the first override that
-    carries an expectation, else the first override; `fill` holds them all.
+    carries an expectation, else the first override; `fill` and `interact`
+    hold them all, fill overrides first. When that override is an interact
+    one, `change` says what it did (see `choice_text`) and `value` is a
+    select's option, if any. `interact` and `change` are left out of
+    `to_dict` for a row without interact overrides.
     The control has no field and expects `accepted` where it was judged.
     `worst` sums up every viewport and `viewports` has one cell each, empty
     when the test names no viewports. `status`, `status_step`, and
@@ -102,6 +129,8 @@ class VariantRow:
     page_errors: int = 0
     failed_requests: int = 0
     security_fields: tuple[str, ...] = ()
+    interact: dict = field(default_factory=dict)
+    change: Optional[str] = None
 
     @property
     def security(self) -> Optional[str]:
@@ -135,6 +164,8 @@ class VariantRow:
         for key in ("viewport", "skipped", "security"):
             worst.pop(key, None)
         extra = {"security": self.security} if self.security is not None else {}
+        if self.interact:
+            extra = {**extra, "interact": dict(self.interact), "change": self.change}
         return {
             "id": self.id,
             "control": self.control,
@@ -205,9 +236,13 @@ def variant_counts(rows: Iterable[VariantRow]) -> dict[str, int]:
 
 def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]) -> VariantRow:
     fill = run.get("fill") or {}
+    interact = run.get("interact") or {}
+    overrides = [*fill.items(), *interact.items()]
     control = vid == DEFAULT_VARIANT
-    selector = next((s for s, o in fill.items() if o.get("expect")), next(iter(fill), None))
-    override = fill.get(selector) or {}
+    selector, override = next(
+        ((s, o) for s, o in overrides if o.get("expect")), overrides[0] if overrides else (None, {})
+    )
+    chose = any(override is o for o in interact.values())
     expected = override.get("expect")
     if control:
         expected = ACCEPTED if worst.verdict is not None else None
@@ -227,6 +262,8 @@ def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]
         page_errors=run.get("page_errors") or 0,
         failed_requests=run.get("failed_requests") or 0,
         security_fields=tuple(run.get("security") or ()),
+        interact=interact,
+        change=choice_text(override) if chose else None,
     )
 
 
