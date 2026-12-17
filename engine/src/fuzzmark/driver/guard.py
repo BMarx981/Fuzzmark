@@ -260,7 +260,7 @@ class Guard:
     def _preflight_flow(self, flow: list[FlowStep]) -> None:
         """Check one resolved flow.
 
-        A click is checked as a submit when a fill with `expect` waits on it,
+        A click is checked as a submit when a fill or interact with `expect` waits on it,
         since that click is what submits the form. Other clicks are checked
         live, once the page shows whether they hit a submit control.
         """
@@ -281,6 +281,8 @@ class Guard:
             elif step.kind == INTERACT and step.action == CLICK and expecting:
                 self.check_submit(url, step_index=idx, selector=step.selector, clicked=True)
                 expecting = False
+            elif step.kind == INTERACT:
+                expecting = expecting or step.expect is not None
 
     def describe(self, test: Test) -> dict:
         """The environment of the flow's first page, and the allowances in force."""

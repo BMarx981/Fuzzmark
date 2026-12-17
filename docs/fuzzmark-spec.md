@@ -428,7 +428,8 @@ The MVP bar is **catch, not classify**. Correctly distinguishing size-shift from
     - **Pages as they are found.** The scan's pages appear as a tree of paths while it runs (home, sections, pages), each with its form and button counts. Any page can be opened and worked on before the scan ends, and found pages are kept without a separate save step; the user removes the ones they don't want.
     - **A starter test per form.** "Test this form" builds a ready-to-run test: known-good values for each field from its format-valid suggestions (an email field gets a working address, a select its first real option), the form's submit button, a success signal guessed from the page, a capture named after the page, and a variant for every suggestion with an expectation. The user sees the values and the number of submissions before the first run, which submits real data.
     - **What to do next.** The page tree marks what needs attention: findings, captures to review, forms never tested, pages that need a login. A short list on the project screen says what to do next, so a returning user resumes in one click.
-    - **Open questions.** Whether "paths" also means journeys across pages (fill a form, land on a confirmation, continue), which would build on replaying flows; where projects live by default; and how much the starter test may decide before the user has looked, given that every submit is real.
+    - **Journeys.** The user means "paths" as journeys from start to finish, not only pages: log in, choose a link, scroll the next page, choose something on it, and view its details. Recording and running such a journey, and finding the journeys a site offers, belong in this item's planning pass and build on replaying flows.
+    - **Open questions.** Where projects live by default; and how much the starter test may decide before the user has looked, given that every submit is real.
 
 ---
 

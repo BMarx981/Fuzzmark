@@ -63,11 +63,13 @@ playwright install chromium
 
 ## Scope guardrails — current phase: variants for choices
 
-- Planned, not approved: the spec's §11, item 16 (variants that override
-  `interact` steps for selects, checkboxes, and radios). Build nothing
-  until the user approves; then one step per commit, in order.
-- Future, not scheduled: item 17 (from URL to first test). It gets its own
-  planning pass with mockups after item 16; don't build toward it.
+- Approved, in progress: the spec's §11, item 16 (variants that override
+  `interact` steps for selects, checkboxes, and radios). One step per
+  commit, in order; the user says "next" to advance. Saved tests without
+  `interact` overrides load, run, and report exactly as before.
+- Future, not scheduled: item 17 (from URL to first test, where a path is
+  a journey from start to finish across pages). It gets its own planning
+  pass with mockups after item 16; don't build toward it.
 - Done: MySQL and PostgreSQL rows, the spec's §11, item 15. Messages were
   verified on MySQL 8.0 and PostgreSQL 16; a `sql-error` row exists only
   for a verified message, and an error a parameterized query also raises

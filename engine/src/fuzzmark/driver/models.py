@@ -87,6 +87,8 @@ SELECT_OPTION = "select_option"
 
 INTERACT_ACTIONS = (CLICK, CHECK, UNCHECK, SELECT_OPTION)
 
+SKIP = "skip"
+
 HONEYPOT = "honeypot"
 
 SPAM_PASSED_ON_RETRY = "passed_on_retry"
@@ -151,6 +153,7 @@ class FlowStep:
     status: Optional[str] = None
     timeout_s: Optional[float] = None
     expect: Optional[str] = None
+    replaces: Optional[str] = None
 
     def to_dict(self) -> dict:
         out: dict = {"kind": self.kind}
@@ -192,18 +195,55 @@ class FillOverride:
 
 
 @dataclass(frozen=True)
-class Variant:
-    """One more run of a test's flow, with some `fill` steps given other values.
+class InteractOverride:
+    """What a variant does at one `interact` step instead, and what a correct form does then.
 
-    `fill` maps a selector to its override, in the order the JSON gave them.
-    Each selector is filled by exactly one `fill` step of the flow.
+    Exactly one of these is set: `value`, another option for a `select_option`
+    step; `action`, the other of `check` and `uncheck`, or `skip` to leave the
+    control as the page set it; `select`, the selector of another radio for a
+    `check` step to choose instead, or `skip` for none chosen. Like a fill
+    override, it replaces the step's expectation too.
+    """
+
+    value: Optional[str] = None
+    action: Optional[str] = None
+    select: Optional[str] = None
+    expect: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        out: dict = {}
+        for attr in ("value", "action", "select", "expect"):
+            v = getattr(self, attr)
+            if v is not None:
+                out[attr] = v
+        return out
+
+
+@dataclass(frozen=True)
+class Variant:
+    """One more run of a test's flow, with some steps changed.
+
+    `fill` maps a selector to the value its `fill` step types instead, and
+    `interact` maps a selector to what its `interact` step does instead, each
+    in the order the JSON gave them. Each selector names exactly one step of
+    its kind in the flow, and at least one of the two maps is non-empty.
     """
 
     id: str
     fill: dict[str, FillOverride]
+    interact: dict[str, InteractOverride] = field(default_factory=dict)
+
+    def overrides_expect(self) -> bool:
+        """Whether any override carries an expectation."""
+        return any(o.expect is not None for o in (*self.fill.values(), *self.interact.values()))
 
     def to_dict(self) -> dict:
-        return {"id": self.id, "fill": {sel: o.to_dict() for sel, o in self.fill.items()}}
+        out: dict = {"id": self.id}
+        if self.fill:
+            out["fill"] = {sel: o.to_dict() for sel, o in self.fill.items()}
+        if self.interact:
+            out["interact"] = {sel: o.to_dict() for sel, o in self.interact.items()}
+        return out
 
 
 @dataclass(frozen=True)

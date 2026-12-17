@@ -91,6 +91,7 @@ from .models import (
     OUTCOME_UNDETERMINED,
     REJECTED,
     SELECT_OPTION,
+    SKIP,
     SPAM_OVER_CAP,
     SPAM_PASSED_ON_RETRY,
     SPAM_RATE_LIMITED,
@@ -1574,6 +1575,11 @@ def _execute_step(
 
         return redo
 
+    if step.kind == INTERACT and step.action == SKIP:
+        if step.expect is not None:
+            state.pending.append(_Pending(idx, step))
+        return
+
     if step.kind == INTERACT:
         locator = page.locator(step.selector)
         _scroll_into_view(locator, timeout_ms=timeout_ms)
@@ -1610,6 +1616,8 @@ def _execute_step(
             state.begin_submit()
         try:
             _perform_action(page, tracker, action, timeout_ms=timeout_ms, cancel=cancel)
+            if step.expect is not None:
+                state.pending.append(_Pending(idx, step))
             if step.action == CLICK:
                 spam = _honor_spam_wait(
                     page,

@@ -270,7 +270,9 @@ assertion. All but the last two checks retry for up to `timeout_s` seconds (defa
 
 A test can carry many values for its fields without a copy per value. The
 flow holds known-good values; each variant names fill steps by selector and
-gives them other values, each with its own expectation.
+gives them other values, each with its own expectation. A variant can also
+change what an `interact` step does to a select, checkbox, or radio; see
+[Interact overrides](#interact-overrides).
 
 ```json
 {
@@ -294,7 +296,8 @@ A variant object:
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `id` | string | yes | Matches `[A-Za-z0-9][A-Za-z0-9_-]*`, unique within the test. `default` is reserved for the flow as written. |
-| `fill` | object | yes | Non-empty. Each key is the selector of a `fill` step in the flow; each value is an override. |
+| `fill` | object | no | Non-empty when present. Each key is the selector of a `fill` step in the flow; each value is an override. |
+| `interact` | object | no | Non-empty when present. Each key is the selector of an `interact` step in the flow; each value is an [interact override](#interact-overrides). A variant has `fill`, `interact`, or both. |
 
 An override:
 
@@ -326,6 +329,44 @@ Variants are matched to steps by selector, not position, so inserting or
 reordering steps leaves them on their fields. If an edit leaves an override
 whose selector no fill step fills, or two do, the test is refused on load,
 naming the variant and the selector; fix the variant or the flow.
+
+### Interact overrides
+
+An interact override changes what one `interact` step does, with the same
+rules as a fill override: it names exactly one `interact` step by selector,
+it replaces that step's expectation too, and its `expect` is judged after
+the submit that follows, as a fill's is. It has exactly one of `value`,
+`action`, or `select`, and an optional `expect`:
+
+| The step | Override | What the variant does |
+|---|---|---|
+| `select_option` | `{"value": "complaint"}` | Chooses that option instead. `""` chooses the empty option, such as a "- Select -" placeholder. |
+| `check` | `{"action": "uncheck"}` | Unchecks the box instead. |
+| `uncheck` | `{"action": "check"}` | Checks the box instead. |
+| `check` or `uncheck` | `{"action": "skip"}` | Leaves the control as the page set it. |
+| `check` on a radio | `{"select": "#contact-phone"}` | Selects that radio instead. |
+| `check` on a radio | `{"select": "skip"}` | Selects no radio, leaving the group as the page set it. |
+
+```json
+"variants": [
+  { "id": "topic-placeholder", "interact": { "#edit-topic": { "value": "", "expect": "rejected" } } },
+  { "id": "consent-unchecked", "interact": { "#edit-consent": { "action": "skip", "expect": "rejected" } } },
+  { "id": "contact-phone", "interact": { "#edit-contact-email": { "select": "#edit-contact-phone", "expect": "accepted" } } }
+]
+```
+
+The loader refuses:
+
+- an override of a `click` step: a variant never clicks a different button
+  or link;
+- an override that gives the step's own action, or a key the step cannot
+  take, such as `value` on a checkbox or `select` on an `uncheck` step;
+- a `select` that names the radio the flow already selects;
+- more than one `expect` before the same submit, counting fill and interact
+  overrides together.
+
+A flow's own `interact` steps still take no `expect`; only an override gives
+one. Saved tests without `interact` load and run as before.
 
 ### How variants run
 

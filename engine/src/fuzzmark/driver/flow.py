@@ -16,6 +16,7 @@ from typing import Iterable
 from ..compare import MaskRegion
 from .models import (
     CAPTURE,
+    CHECK,
     CLICK,
     EXPECTATIONS,
     CHECK_ELEMENT_HIDDEN,
@@ -32,13 +33,17 @@ from .models import (
     INTERACT,
     INTERACT_ACTIONS,
     MAX_VARIANTS,
+    SELECT_OPTION,
+    SKIP,
     STEP_KINDS,
     SUBMIT,
+    UNCHECK,
     VISIT,
     WAIT,
     WAITING_CHECKS,
     FillOverride,
     FlowStep,
+    InteractOverride,
     Test,
     Variant,
     Viewport,
@@ -47,8 +52,11 @@ from .models import (
 
 _VIEWPORT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
-_VARIANT_KEYS = frozenset({"id", "fill"})
+_VARIANT_KEYS = frozenset({"id", "fill", "interact"})
 _OVERRIDE_KEYS = frozenset({"value", "expect"})
+_INTERACT_CHANGES = ("value", "action", "select")
+_INTERACT_OVERRIDE_KEYS = frozenset({*_INTERACT_CHANGES, "expect"})
+_OTHER_ACTION = {CHECK: UNCHECK, UNCHECK: CHECK}
 
 _STATUS_CLASS_RE = re.compile(r"^[1-5]xx$")
 
@@ -97,7 +105,7 @@ def parse_test(raw: dict) -> Test:
         raise ValueError("flow must begin with a 'visit' step")
     variants = _parse_variants(raw.get("variants"), steps)
     if not any(s.kind in (CAPTURE, EXPECT) or s.expect is not None for s in steps) and not any(
-        o.expect is not None for v in variants for o in v.fill.values()
+        v.overrides_expect() for v in variants
     ):
         raise ValueError(
             "flow must contain at least one 'capture' or 'expect' step, or a 'fill' with 'expect'"
@@ -162,14 +170,31 @@ def select_variants(test: Test, ids: Iterable[str]) -> Test:
 
 
 def _apply_variant(steps: list[FlowStep], variant: Variant) -> list[FlowStep]:
-    """Put each override's value and expectation on the fill step it names."""
+    """Put each override's change and expectation on the step it names.
+
+    A `skip` becomes an `interact` step with action `skip`, which does
+    nothing but keeps the step's place and expectation. A radio chosen
+    instead keeps the flow's radio in `replaces`.
+    """
     out = []
     for step in steps:
-        override = variant.fill.get(step.selector) if step.kind == FILL else None
-        if override is not None:
+        if step.kind == FILL and step.selector in variant.fill:
+            override = variant.fill[step.selector]
             step = replace(step, value=override.value, expect=override.expect)
+        elif step.kind == INTERACT and step.selector in variant.interact:
+            step = _apply_interact(step, variant.interact[step.selector])
         out.append(step)
     return out
+
+
+def _apply_interact(step: FlowStep, override: InteractOverride) -> FlowStep:
+    if override.value is not None:
+        return replace(step, value=override.value, expect=override.expect)
+    if override.action is not None:
+        return replace(step, action=override.action, expect=override.expect)
+    if override.select == SKIP:
+        return replace(step, action=SKIP, expect=override.expect)
+    return replace(step, selector=override.select, replaces=step.selector, expect=override.expect)
 
 
 def _parse_variants(raw: object, steps: list[FlowStep]) -> tuple[Variant, ...]:
@@ -193,14 +218,17 @@ def _parse_variants(raw: object, steps: list[FlowStep]) -> tuple[Variant, ...]:
                 "expectations on the variants: the flow holds known-good values and is the control"
             )
     fill_steps: dict[str, list[int]] = {}
+    interact_steps: dict[str, list[int]] = {}
     for i, step in enumerate(steps):
         if step.kind == FILL:
             fill_steps.setdefault(step.selector, []).append(i)
+        elif step.kind == INTERACT:
+            interact_steps.setdefault(step.selector, []).append(i)
 
     variants: list[Variant] = []
     seen: set[str] = set()
     for idx, item in enumerate(raw):
-        variant = _parse_variant(item, idx, fill_steps)
+        variant = _parse_variant(item, idx, fill_steps, interact_steps, steps)
         if variant.id.lower() in seen:
             raise ValueError(
                 f"variant ids must be unique within a test, ignoring case; {variant.id!r} repeats"
@@ -210,13 +238,21 @@ def _parse_variants(raw: object, steps: list[FlowStep]) -> tuple[Variant, ...]:
     return tuple(variants)
 
 
-def _parse_variant(raw: object, idx: int, fill_steps: dict[str, list[int]]) -> Variant:
+def _parse_variant(
+    raw: object,
+    idx: int,
+    fill_steps: dict[str, list[int]],
+    interact_steps: dict[str, list[int]],
+    steps: list[FlowStep],
+) -> Variant:
     where = f"variants[{idx}]"
     if not isinstance(raw, dict):
         raise ValueError(f"{where}: must be an object")
     unknown = raw.keys() - _VARIANT_KEYS
     if unknown:
-        raise ValueError(f"{where}: unknown keys {sorted(unknown)}; a variant has 'id' and 'fill'")
+        raise ValueError(
+            f"{where}: unknown keys {sorted(unknown)}; a variant has 'id', 'fill', and 'interact'"
+        )
     vid = raw.get("id")
     if not isinstance(vid, str) or not _VIEWPORT_NAME_RE.match(vid):
         raise ValueError(f"{where}: 'id' must match [A-Za-z0-9][A-Za-z0-9_-]*")
@@ -224,11 +260,15 @@ def _parse_variant(raw: object, idx: int, fill_steps: dict[str, list[int]]) -> V
         raise ValueError(f"{where}: 'id' cannot be {DEFAULT_VARIANT!r}, which names the flow as written")
     where = f"variant {vid!r}"
     fill_raw = raw.get("fill")
-    if not isinstance(fill_raw, dict) or not fill_raw:
-        raise ValueError(f"{where}: 'fill' must be a non-empty object of selector to override")
+    interact_raw = raw.get("interact")
+    if "fill" not in raw and "interact" not in raw:
+        raise ValueError(f"{where}: needs 'fill' or 'interact', an object of selector to override")
+    for key, value in (("fill", fill_raw), ("interact", interact_raw)):
+        if key in raw and (not isinstance(value, dict) or not value):
+            raise ValueError(f"{where}: '{key}' must be a non-empty object of selector to override")
 
     overrides: dict[str, FillOverride] = {}
-    for selector, override_raw in fill_raw.items():
+    for selector, override_raw in (fill_raw or {}).items():
         if not selector.strip():
             raise ValueError(f"{where}: an override's selector must be non-empty")
         found = fill_steps.get(selector, [])
@@ -243,7 +283,26 @@ def _parse_variant(raw: object, idx: int, fill_steps: dict[str, list[int]]) -> V
                 "a variant can only override a field the flow fills once"
             )
         overrides[selector] = _parse_override(override_raw, f"{where} {selector!r}")
-    return Variant(id=vid, fill=overrides)
+
+    interacts: dict[str, InteractOverride] = {}
+    for selector, override_raw in (interact_raw or {}).items():
+        if not selector.strip():
+            raise ValueError(f"{where}: an override's selector must be non-empty")
+        found = interact_steps.get(selector, [])
+        if not found:
+            raise ValueError(
+                f"{where} overrides {selector!r} in 'interact', but no interact step in the flow "
+                "acts on it; a variant can only change a select, checkbox, or radio the flow sets"
+            )
+        if len(found) > 1:
+            raise ValueError(
+                f"{where} overrides {selector!r}, which steps {found} all act on; "
+                "a variant can only override a control the flow sets once"
+            )
+        interacts[selector] = _parse_interact_override(
+            override_raw, f"{where} {selector!r}", found[0], steps[found[0]]
+        )
+    return Variant(id=vid, fill=overrides, interact=interacts)
 
 
 def _parse_override(raw: object, where: str) -> FillOverride:
@@ -261,16 +320,76 @@ def _parse_override(raw: object, where: str) -> FillOverride:
     return FillOverride(value=value, expect=expect)
 
 
+def _parse_interact_override(raw: object, where: str, step_index: int, step: FlowStep) -> InteractOverride:
+    """Validate one interact override against the step it changes."""
+    shape = "an interact override has one of 'value', 'action', or 'select', and optional 'expect'"
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: {shape}")
+    unknown = raw.keys() - _INTERACT_OVERRIDE_KEYS
+    if unknown:
+        raise ValueError(f"{where}: unknown keys {sorted(unknown)}; {shape}")
+    given = [k for k in _INTERACT_CHANGES if k in raw]
+    if len(given) != 1:
+        raise ValueError(f"{where}: {shape}")
+    key = given[0]
+    change = raw[key]
+    expect = raw.get("expect")
+    if expect is not None and expect not in EXPECTATIONS:
+        raise ValueError(f"{where}: 'expect' must be one of {list(EXPECTATIONS)}")
+    at = f"step {step_index} ({step.action})"
+
+    if step.action == CLICK:
+        raise ValueError(
+            f"{where}: {at} clicks it, and a variant never clicks something else; "
+            "only a select, checkbox, or radio can be overridden"
+        )
+    if step.action == SELECT_OPTION:
+        if key != "value":
+            raise ValueError(f"{where}: {at} chooses an option, so its override gives another 'value'")
+        if not isinstance(change, str):
+            raise ValueError(f"{where}: 'value' must be a string (empty chooses the empty option)")
+        return InteractOverride(value=change, expect=expect)
+    if key == "value":
+        raise ValueError(
+            f"{where}: {at} has no value to change; give 'action' "
+            f"({_OTHER_ACTION[step.action]!r} or 'skip')"
+            + (" or, for a radio, 'select'" if step.action == CHECK else "")
+        )
+    if key == "action":
+        allowed = (_OTHER_ACTION[step.action], SKIP)
+        if change not in allowed:
+            raise ValueError(
+                f"{where}: {at} can be overridden with 'action' {allowed[0]!r} or 'skip', "
+                f"not {change!r}"
+            )
+        return InteractOverride(action=change, expect=expect)
+    if step.action != CHECK:
+        raise ValueError(
+            f"{where}: 'select' chooses another radio in place of the one a 'check' step "
+            f"selects, and {at} unchecks"
+        )
+    if not isinstance(change, str) or not change.strip():
+        raise ValueError(f"{where}: 'select' must be another radio's selector, or 'skip' for none chosen")
+    if change == step.selector:
+        raise ValueError(f"{where}: 'select' names the radio the flow already selects; name another")
+    return InteractOverride(select=change, expect=expect)
+
+
+def _expects(step: FlowStep) -> bool:
+    return step.expect is not None and step.kind in (FILL, INTERACT)
+
+
 def check_expectations(steps: list[FlowStep]) -> None:
     """Raise `ValueError` unless each expectation can be judged on its own.
 
-    A `fill` with `expect` must be followed by a `submit` step or an
-    `interact` click before the next `visit` or the end of the flow, and no
-    other `fill` with `expect` may come before that submit, so a rejection is
-    never blamed on the wrong field. Pure: runs on any resolved flow.
+    A `fill` or `interact` with `expect` (an interact gets one only from a
+    variant's override) must be followed by a `submit` step or an `interact`
+    click before the next `visit` or the end of the flow, and no other step
+    with `expect` may come before that submit, so a rejection is never blamed
+    on the wrong field. Pure: runs on any resolved flow.
     """
     for i, step in enumerate(steps):
-        if step.kind != FILL or step.expect is None:
+        if not _expects(step):
             continue
         for j in range(i + 1, len(steps)):
             later = steps[j]
@@ -278,17 +397,17 @@ def check_expectations(steps: list[FlowStep]) -> None:
                 break
             if later.kind == VISIT:
                 raise ValueError(
-                    f"step {i} (fill) sets 'expect' but no submit or click follows it "
+                    f"step {i} ({step.kind}) sets 'expect' but no submit or click follows it "
                     f"before the visit at step {j}"
                 )
-            if later.kind == FILL and later.expect is not None:
+            if _expects(later):
                 raise ValueError(
                     f"steps {i} and {j} both set 'expect' before the same submit; "
                     "fuzz one field at a time"
                 )
         else:
             raise ValueError(
-                f"step {i} (fill) sets 'expect' but no submit or click follows it"
+                f"step {i} ({step.kind}) sets 'expect' but no submit or click follows it"
             )
 
 

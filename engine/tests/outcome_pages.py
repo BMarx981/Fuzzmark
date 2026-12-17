@@ -104,6 +104,67 @@ _CF7_FORM = """<div class="wpcf7 js" id="wpcf7-f5-p6-o1" lang="en-US" dir="ltr">
 </form></div>"""
 
 
+_TOPICS = {"praise": "Praise", "complaint": "Complaint"}
+_CONTACTS = {"email": "By email", "phone": "By phone"}
+
+
+def _choices_form(query: str, form: dict, invalid: set[str], messages: str) -> bytes:
+    """A Drupal-style form with a required select, consent box, and radio group.
+
+    The browser enforces `required` on each, and the POST handler checks them
+    again, so a value that gets past the browser (`novalidate`) meets the server.
+    """
+    def attrs(field: str) -> str:
+        return ' class="error" aria-invalid="true"' if field in invalid else ""
+
+    topic = form.get("topic", "")
+    options = '<option value="">- Select -</option>' + "".join(
+        f'<option value="{v}"{" selected" if v == topic else ""}>{label}</option>'
+        for v, label in _TOPICS.items()
+    )
+    radios = "".join(
+        f'<div class="form-item"><input type="radio" id="edit-contact-{v}" name="contact" value="{v}" required'
+        f'{" checked" if form.get("contact") == v else ""}{attrs("contact")}>'
+        f'<label for="edit-contact-{v}">{label}</label></div>'
+        for v, label in _CONTACTS.items()
+    )
+    consent = " checked" if form.get("consent") == "1" else ""
+    return _page(
+        f"""{messages}
+<form id="contact-message-choices-form" method="post" action="/outcome/choices{query}">
+  <div class="form-item"><label for="edit-name">Your name</label>
+    <input id="edit-name" name="name" type="text" required value="{html.escape(form.get("name", ""))}"{attrs("name")}></div>
+  <div class="form-item"><label for="edit-topic">Topic</label>
+    <select id="edit-topic" name="topic" required{attrs("topic")}>{options}</select></div>
+  <fieldset id="edit-contact"><legend>How should we reply?</legend>{radios}</fieldset>
+  <div class="form-item"><input type="checkbox" id="edit-consent" name="consent" value="1" required{consent}{attrs("consent")}>
+    <label for="edit-consent">I agree to be contacted</label></div>
+  <input type="submit" id="edit-submit" value="Send message">
+</form>"""
+    )
+
+
+def _choices_post(query: str, form: dict) -> tuple[int, str, bytes, dict]:
+    errors: list[str] = []
+    invalid: set[str] = set()
+    if not form.get("name", "").strip():
+        errors.append("Your name field is required.")
+        invalid.add("name")
+    if form.get("topic") not in _TOPICS:
+        errors.append("An illegal choice has been detected." if form.get("topic") else "Topic field is required.")
+        invalid.add("topic")
+    if form.get("contact") not in _CONTACTS:
+        errors.append("How should we reply? field is required.")
+        invalid.add("contact")
+    if form.get("consent") != "1":
+        errors.append("I agree to be contacted field is required.")
+        invalid.add("consent")
+    if errors:
+        page = _choices_form(query, form, invalid, _drupal_messages("error", errors))
+        return 200, "text/html; charset=utf-8", page, {}
+    return 303, "text/plain", b"", {"Location": "/outcome/front"}
+
+
 def _plain_form(action: str, extra: str = "", notice: str = "") -> bytes:
     return _page(
         f"""{notice}
@@ -196,6 +257,8 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
         return 200, "text/html; charset=utf-8", _vendor_form(xhr_target=target), {}
     if path == "/outcome/drupal":
         return 200, "text/html; charset=utf-8", _drupal_form(q, "", "", set(), ""), {}
+    if path == "/outcome/choices":
+        return 200, "text/html; charset=utf-8", _choices_form(q, {}, set(), ""), {}
     if path == "/outcome/front":
         body = _page(_drupal_messages("status", ["Your message has been sent."]) + "<h1>Home</h1>")
         return 200, "text/html; charset=utf-8", body, {}
@@ -237,6 +300,8 @@ def handle_post(path: str, query: str, body: bytes) -> tuple[int, str, bytes, di
             page = _drupal_form(q, name, mail, invalid, _drupal_messages("error", errors))
             return 200, "text/html; charset=utf-8", page, {}
         return 303, "text/plain", b"", {"Location": "/outcome/front"}
+    if path == "/outcome/choices":
+        return _choices_post(q, form)
     if path == "/outcome/cf7-feedback":
         mail = form.get("your-email", "")
         if params.get("spam") == ["1"]:
