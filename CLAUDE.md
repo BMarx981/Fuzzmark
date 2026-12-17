@@ -61,10 +61,15 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: none planned
+## Scope guardrails — current phase: MySQL and PostgreSQL rows, then variants for choices
 
-- No phase is planned after security oracles. Ask before starting new
-  work; plan it in the spec first, and build only once it is approved.
+- Planned, not approved: the spec's §11, item 15 (verify MySQL and
+  PostgreSQL error messages on real servers, then add `sql-error` rows only
+  for what they say), then item 16 (variants that override `interact`
+  steps for selects, checkboxes, and radios). Build nothing until the user
+  approves; then one step per commit, in order.
+- Future, not scheduled: item 17 (from URL to first test). It gets its own
+  planning pass with mockups after items 15 and 16; don't build toward it.
 - Done: security oracles, the spec's §11, item 14. Tokened payloads call a
   function only Fuzzmark's browser defines; oracles report executed script,
   injected markup, and database errors in runs, reports, the agent, and
@@ -72,7 +77,7 @@ playwright install chromium
   payload calls `alert` or reaches another host, and the guard keeps
   refusing every security value on production, the retired literal ones
   included. `clean` means no oracle fired, never that a field is safe.
-  Waiting: MySQL and PostgreSQL error rows (need a real server to verify),
+  Waiting: MySQL and PostgreSQL error rows (item 15, planned),
   and the stored leg against the CMS sites' inboxes.
 - Done: Phase 11 (variants), with the spec's item 12 (navigation) and item
   13 (one baseline per capture). Tests without variants stay unchanged: same
@@ -87,7 +92,7 @@ playwright install chromium
   edits `environment` and `vendor_sandboxes`; the allow flags stay CLI-only.
 - Out of scope: time-based and blind SQL injection, callbacks to an outside
   host, an in-app chat panel, replaying flows to land on a screen, and
-  variants that override clicks or select options.
+  variants that click a different button.
 - `file://` targets count as `local`; fixtures and the smoke test use them.
 - Diff definition of done still holds: zero false positives across 20
   identical captures of an unchanged page, and 100% catch on the breakage
