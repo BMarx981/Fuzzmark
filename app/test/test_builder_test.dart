@@ -150,6 +150,10 @@ Future<_Engine> _open(WidgetTester tester, {bool canRun = true}) async {
 
 Future<void> _save(WidgetTester tester,
     {bool novalidate = false, String? name, String? capture}) async {
+  if (novalidate) {
+    await tester.tap(find.text('Bypass browser validation'));
+    await tester.pump();
+  }
   await tester.tap(find.text('Save test'));
   await tester.pumpAndSettle();
   if (capture != null) {
@@ -157,10 +161,6 @@ Future<void> _save(WidgetTester tester,
   }
   if (name != null) {
     await tester.enterText(find.widgetWithText(TextFormField, 'Test name'), name);
-  }
-  if (novalidate) {
-    await tester.tap(find.text('Bypass browser validation'));
-    await tester.pumpAndSettle();
   }
   await tester.tap(find.widgetWithText(FilledButton, 'Save'));
   await tester.pump();

@@ -381,6 +381,8 @@ class FieldSuggestion {
     required this.value,
     required this.label,
     this.expect,
+    this.interact,
+    this.needsNovalidate = false,
   });
 
   final String category;
@@ -391,13 +393,74 @@ class FieldSuggestion {
   /// answer certain; null otherwise.
   final String? expect;
 
+  /// For a select, checkbox, or radio: the interact override a variant
+  /// applies, one of `value`, `action`, or `select` and its value.
+  final ({String key, String value})? interact;
+
+  /// A select value the list does not offer, which runs only on a test with
+  /// `novalidate`.
+  final bool needsNovalidate;
+
   factory FieldSuggestion.fromJson(Map<String, dynamic> json) => FieldSuggestion(
         category: json['category'] as String,
         value: json['value'] as String? ?? '',
         label: json['label'] as String? ?? '',
         expect: json['expect'] as String?,
+        interact: switch (json['interact']) {
+          {'value': final String v} => (key: 'value', value: v),
+          {'action': final String v} => (key: 'action', value: v),
+          {'select': final String v} => (key: 'select', value: v),
+          _ => null,
+        },
+        needsNovalidate: json['needs_novalidate'] == true,
       );
 }
+
+/// A variant's override of an interact step: a select's [value], a
+/// checkbox's [action] (`check`, `uncheck`, or `skip`), or a radio's
+/// [select] (another radio's selector, or `skip` for none chosen).
+class ChoiceOverride {
+  const ChoiceOverride({this.value, this.action, this.select, this.expect});
+
+  final String? value;
+  final String? action;
+  final String? select;
+  final String? expect;
+
+  factory ChoiceOverride.fromJson(Map<String, dynamic> json) => ChoiceOverride(
+        value: json['value'] as String?,
+        action: json['action'] as String?,
+        select: json['select'] as String?,
+        expect: json['expect'] as String?,
+      );
+
+  /// What it does to a checkbox or radio, or `(empty option)` for a select's
+  /// empty value; null for any other select value, which reads as a value.
+  String? get change => choiceText(action: action, select: select, value: value);
+}
+
+/// How an interact override reads in a row, as the engine's grid words it.
+String? choiceText({String? action, String? select, String? value}) {
+  if (action == 'check') return 'checked';
+  if (action == 'uncheck') return 'unchecked';
+  if (action == 'skip') return 'left as the page set it';
+  if (select == 'skip') return 'no radio chosen';
+  if (select != null) return '$select chosen';
+  if (value == '') return '(empty option)';
+  return null;
+}
+
+/// The override in [interact] that acts on [selector], found by the radio
+/// chosen for a radio's; null without one.
+ChoiceOverride? choiceFor(String selector, Map<String, ChoiceOverride> interact) =>
+    interact[selector] ??
+    interact.values.where((o) => o.select == selector).firstOrNull;
+
+Map<String, ChoiceOverride> _interact(Object? raw) => {
+      for (final e in (raw as Map? ?? const {}).entries)
+        if (e.value is Map)
+          e.key as String: ChoiceOverride.fromJson((e.value as Map).cast<String, dynamic>()),
+    };
 
 /// Outcome verdicts that are findings: a bug whatever the visual verdict.
 const findingVerdicts = {'accepted-invalid', 'rejected-valid', 'error'};
@@ -840,11 +903,13 @@ const controlVariant = 'default';
 
 /// How one variant's run went, as a run result lists it. The control's id is
 /// `default` and it has no `fill`. [fill] maps each selector to its
-/// override's `value` and `expect`.
+/// override's `value` and `expect`; [interact] each interact step's
+/// selector to its override.
 class RunVariant {
   const RunVariant({
     required this.id,
     required this.fill,
+    this.interact = const {},
     required this.status,
     this.stepIndex,
     this.reason,
@@ -856,6 +921,7 @@ class RunVariant {
 
   final String id;
   final Map<String, ({String value, String? expect})> fill;
+  final Map<String, ChoiceOverride> interact;
 
   /// The selectors this run filled with a security payload.
   final List<String> security;
@@ -882,6 +948,7 @@ class RunVariant {
                 expect: (e.value as Map)['expect'] as String?,
               ),
         },
+        interact: _interact(json['interact']),
         status: json['status'] as String? ?? 'ran',
         stepIndex: (json['step_index'] as num?)?.toInt(),
         reason: json['reason'] as String?,
@@ -964,10 +1031,19 @@ class VariantGridRow {
     this.pageErrors = 0,
     this.failedRequests = 0,
     this.security,
+    this.change,
+    this.interact = const {},
   });
 
   final String id;
   final bool control;
+
+  /// What the row's interact override did to a checkbox or radio, or
+  /// `(empty option)`; null for a fill override or a select's other values.
+  final String? change;
+
+  /// The row's interact overrides by the flow step's selector.
+  final Map<String, ChoiceOverride> interact;
 
   /// The row's security verdict: the worst finding's kind, or `clean` when
   /// it filled a security payload and no oracle fired, which is not proof
@@ -1005,6 +1081,8 @@ class VariantGridRow {
         pageErrors: (json['page_errors'] as num?)?.toInt() ?? 0,
         failedRequests: (json['failed_requests'] as num?)?.toInt() ?? 0,
         security: json['security'] as String?,
+        change: json['change'] as String?,
+        interact: _interact(json['interact']),
       );
 }
 

@@ -52,6 +52,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   /// Checkboxes and radios to set, by selector: `check` or `uncheck`.
   final Map<String, String> _toggles = {};
 
+  /// Selects to set, by selector: the value of the option to choose.
+  final Map<String, String> _selects = {};
+
+  /// Turns off the browser's own form checks, so values reach the server.
+  bool _novalidate = false;
+
   List<ExtractedCta> _ctas = const [];
   final Set<String> _selectedCtas = {};
 
@@ -107,10 +113,21 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   /// Adds [s] as a variant of [field] and says nothing when it is already
   /// one, if [quiet]. An empty field takes an accepted suggestion as its
-  /// control value, so the control starts from a value the form takes.
+  /// control value, so the control starts from a value the form takes; a
+  /// select, checkbox, or radio gets a control its chip can override.
   void _addVariant(ExtractedField field, FieldSuggestion s, {bool quiet = false}) {
+    final kind = s.interact == null ? _fill : _choiceKind(field);
+    if (kind == null) return;
+    if (s.needsNovalidate && !_novalidate) {
+      if (!quiet) _showSnack(_needsNovalidateNote);
+      return;
+    }
+    final group = kind == _radio ? _groupKey(field) : null;
     final existing = _variants
-        .where((v) => v.selector == field.selector && v.value.text == s.value)
+        .where((v) =>
+            v.kind == kind &&
+            v.value.text == s.value &&
+            (group != null ? v.group == group : v.selector == field.selector))
         .firstOrNull;
     if (existing != null) {
       if (!quiet) _showSnack('Already a variant: ${existing.id}');
@@ -120,17 +137,155 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _showSnack('A test holds at most $_maxVariants variants');
       return;
     }
-    final control = _values[field.selector];
-    if (control != null && control.text.isEmpty && s.expect == 'accepted') {
-      control.text = s.value;
+    if (kind == _fill) {
+      final control = _values[field.selector];
+      if (control != null && control.text.isEmpty && s.expect == 'accepted') {
+        control.text = s.value;
+      }
+    } else if (!_setChoiceControl(field, kind, s, quiet: quiet)) {
+      return;
     }
     _variants.add(_VariantDraft(
       id: _variantId(field, s.label),
       selector: field.selector,
       value: s.value,
       expect: s.expect,
+      kind: kind,
+      group: group,
     ));
     _expectSelector = null;
+  }
+
+  /// `select`, `checkbox`, or `radio` for a control a variant overrides with
+  /// an interact override; null for any other field.
+  String? _choiceKind(ExtractedField f) => _isSelect(f)
+      ? _select
+      : _isToggle(f)
+          ? (f.type == 'radio' ? _radio : _checkbox)
+          : null;
+
+  /// Gives the control a setting [s] can override, unless it has one: a
+  /// select its first option, a checkbox the other action, a radio group
+  /// this radio. False, with a note unless [quiet], when the control already
+  /// does what the chip does.
+  bool _setChoiceControl(ExtractedField field, String kind, FieldSuggestion s,
+      {required bool quiet}) {
+    void note(String message) {
+      if (!quiet) _showSnack(message);
+    }
+
+    switch (kind) {
+      case _select:
+        if (_selects[field.selector] != null) return true;
+        final pick = s.expect == 'accepted' && s.value.isNotEmpty
+            ? s.value
+            : field.options.where((o) => o.value.isNotEmpty).firstOrNull?.value;
+        if (pick == null) {
+          note('This list has no option to choose for the control');
+          return false;
+        }
+        _selects[field.selector] = pick;
+        return true;
+      case _checkbox:
+        final control = _toggles[field.selector];
+        if (control == null) {
+          _toggles[field.selector] = s.value == 'check' ? 'uncheck' : 'check';
+          return true;
+        }
+        if (control == s.value) {
+          note('The control already ${control}s this box, so the variant would change nothing');
+          return false;
+        }
+        return true;
+      case _radio:
+        var selected = _selectedRadio(_groupKey(field));
+        if (selected == null && s.value != field.selector) {
+          _pickRadio(field);
+          selected = field.selector;
+        }
+        if (selected == s.value) {
+          note('The control already selects this radio');
+          return false;
+        }
+        return true;
+    }
+    return false;
+  }
+
+  /// A radio's group: its `name`, or its selector when it has none.
+  static String _groupKey(ExtractedField f) =>
+      f.name?.isNotEmpty == true ? f.name! : f.selector;
+
+  List<ExtractedField> _radioGroup(String group) => [
+        for (final f in _fields)
+          if (_isToggle(f) && f.type == 'radio' && _groupKey(f) == group) f,
+      ];
+
+  /// The radio the control selects in [group]; null when it selects none.
+  String? _selectedRadio(String group) => _radioGroup(group)
+      .where((f) => _toggles[f.selector] == 'check')
+      .firstOrNull
+      ?.selector;
+
+  /// Selects [radio] and clears the others in its group: a group has one.
+  void _pickRadio(ExtractedField radio) {
+    for (final f in _radioGroup(_groupKey(radio))) {
+      _toggles.remove(f.selector);
+    }
+    _toggles[radio.selector] = 'check';
+  }
+
+  /// Why a choice variant can't be saved as it stands; null when it can.
+  String? _choiceProblem(_VariantDraft v) {
+    switch (v.kind) {
+      case _select:
+        if (_selects[v.selector] == null) {
+          return 'Variant ${v.id} changes ${v.selector}: choose an option for it above, as the control';
+        }
+        if (!_novalidate && !_offers(v.selector, v.value.text)) {
+          return 'Variant ${v.id} tries a value the list does not offer. $_needsNovalidateNote';
+        }
+      case _checkbox:
+        final control = _toggles[v.selector];
+        if (control == null) {
+          return 'Variant ${v.id} changes ${v.selector}: check or uncheck it above, as the control';
+        }
+        if (control == v.value.text) {
+          return 'Variant ${v.id} does what the control does to ${v.selector}: change one of them';
+        }
+      case _radio:
+        final selected = _selectedRadio(v.group!);
+        if (selected == null) {
+          return 'Variant ${v.id} chooses a radio: select one in its group above, as the control';
+        }
+        if (selected == v.value.text) {
+          return 'Variant ${v.id} chooses the radio the control selects: choose another';
+        }
+    }
+    return null;
+  }
+
+  bool _offers(String selector, String value) =>
+      _fields
+          .where((f) => f.selector == selector)
+          .firstOrNull
+          ?.options
+          .any((o) => o.value == value) ??
+      false;
+
+  /// The test's `variants`: a fill override, or an interact override under
+  /// the flow step's selector, which for a radio is the radio the control
+  /// selects.
+  Map<String, Object> _variantJson(_VariantDraft v) {
+    final override = {
+      _overrideKey[v.kind] ?? 'value': v.value.text,
+      if (v.expect != null) 'expect': v.expect!,
+    };
+    if (v.kind == _fill) {
+      return {'id': v.id, 'fill': {v.selector: override}};
+    }
+    final selector = v.kind == _radio ? _selectedRadio(v.group!)! : v.selector;
+    return {'id': v.id, 'interact': {selector: override}};
   }
 
   void _removeVariant(_VariantDraft v) {
@@ -216,6 +371,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _ctas = const [];
       _selectedCtas.clear();
       _toggles.clear();
+      _selects.clear();
       _expectSelector = null;
       _error = null;
       for (final c in _values.values) {
@@ -266,7 +422,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     final page = _selectedPage;
     if (page == null) return;
     final filled = _filledFields();
-    if (filled.isEmpty && _toggles.isEmpty && _selectedCtas.isEmpty) {
+    if (filled.isEmpty && _toggles.isEmpty && _selects.isEmpty && _selectedCtas.isEmpty) {
       _showSnack('Fill a field or pick a CTA to click before saving');
       return;
     }
@@ -289,6 +445,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       }
       checkSteps.add(step);
     }
+    for (final v in _variants) {
+      if (_choiceProblem(v) case final problem?) {
+        _showSnack(problem);
+        return;
+      }
+    }
     final draft = await showDialog<_SaveTestDraft>(
       context: context,
       builder: (_) => _SaveTestDialog(initialName: _defaultName(page)),
@@ -303,6 +465,13 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         for (final f in _fields)
           if (_toggles[f.selector] case final action?)
             {'kind': 'interact', 'selector': f.selector, 'action': action}
+          else if (_selects[f.selector] case final value?)
+            {
+              'kind': 'interact',
+              'selector': f.selector,
+              'action': 'select_option',
+              'value': value,
+            }
           else if (filled[f.selector] case final value?)
             {
               'kind': 'fill',
@@ -319,20 +488,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         ...checkSteps,
         {'kind': 'capture', 'name': captureName},
       ],
-      if (draft.novalidate) 'novalidate': true,
+      if (_novalidate) 'novalidate': true,
       if (_variants.isNotEmpty)
-        'variants': [
-          for (final v in _variants)
-            {
-              'id': v.id,
-              'fill': {
-                v.selector: {
-                  'value': v.value.text,
-                  if (v.expect != null) 'expect': v.expect,
-                },
-              },
-            },
-        ],
+        'variants': [for (final v in _variants) _variantJson(v)],
     };
     setState(() => _saving = true);
     try {
@@ -371,7 +529,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       final v = _values[f.selector]?.text ?? '';
       if (v.isNotEmpty ||
           f.selector == _expectSelector ||
-          _variants.any((variant) => variant.selector == f.selector)) {
+          _variants.any((variant) => variant.kind == _fill && variant.selector == f.selector)) {
         out[f.selector] = v;
       }
     }
@@ -786,6 +944,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               'Tests don\'t set file inputs.',
               style: FuzzText.caption.copyWith(color: c.textMuted),
             )
+          else if (_isSelect(field))
+            _selectControl(field)
           else ...[
             TextField(
               controller: controller,
@@ -807,6 +967,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               const SizedBox(height: 6),
               _expectSelectorRow(field),
             ],
+          ],
+          if (!_isFile(field)) ...[
             if (suggestions.any((s) => s.expect != null)) ...[
               const SizedBox(height: 4),
               Align(
@@ -833,6 +995,14 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                     .map((s) => _chip(s, field))
                     .toList(growable: false),
               ),
+              if (!_novalidate && suggestions.any((s) => s.needsNovalidate)) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _offChipNote,
+                  key: ValueKey('needs-novalidate-${field.selector}'),
+                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                ),
+              ],
             ],
           ],
         ],
@@ -846,6 +1016,39 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       f.kind == 'input' && _toggleTypes.contains(f.type);
 
   bool _isFile(ExtractedField f) => f.kind == 'input' && f.type == 'file';
+
+  bool _isSelect(ExtractedField f) => f.kind == 'select' && f.options.isNotEmpty;
+
+  static String _optionText(FieldOption o) =>
+      o.label.isNotEmpty ? o.label : (o.value.isEmpty ? '(empty option)' : o.value);
+
+  /// Leave the select as the page set it, or choose one of its options.
+  Widget _selectControl(ExtractedField field) {
+    final c = context.fuzz;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: DropdownButton<String?>(
+        key: ValueKey('select-${field.selector}'),
+        value: _selects[field.selector],
+        isDense: true,
+        style: FuzzText.body.copyWith(color: c.textPrimary),
+        items: [
+          const DropdownMenuItem(value: null, child: Text('leave')),
+          for (final o in field.options)
+            DropdownMenuItem(value: o.value, child: Text(_optionText(o))),
+        ],
+        onChanged: _saving
+            ? null
+            : (v) => setState(() {
+                  if (v == null) {
+                    _selects.remove(field.selector);
+                  } else {
+                    _selects[field.selector] = v;
+                  }
+                }),
+      ),
+    );
+  }
 
   /// Leave, check, or uncheck; a radio can only be selected.
   Widget _toggleControl(ExtractedField field) {
@@ -867,6 +1070,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                   final action = s.first;
                   if (action.isEmpty) {
                     _toggles.remove(field.selector);
+                  } else if (radio) {
+                    _pickRadio(field);
                   } else {
                     _toggles[field.selector] = action;
                   }
@@ -877,6 +1082,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   Widget _chip(FieldSuggestion s, ExtractedField field) {
     final color = _categoryColor(s.category);
+    final off = s.needsNovalidate && !_novalidate;
     final lines = [
       s.category,
       s.label,
@@ -885,8 +1091,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         s.value,
         if (s.value.contains(payloadPlaceholder)) payloadTokenHelp,
       ],
+      if (off) _needsNovalidateNote,
     ];
     return ActionChip(
+      key: ValueKey('chip-${field.selector}-${s.label}'),
       visualDensity: VisualDensity.compact,
       tooltip: lines.join('\n'),
       backgroundColor: color.background,
@@ -895,7 +1103,83 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         s.label,
         style: FuzzText.caption.copyWith(color: color.foreground),
       ),
-      onPressed: _saving ? null : () => setState(() => _addVariant(field, s)),
+      onPressed: _saving || off ? null : () => setState(() => _addVariant(field, s)),
+    );
+  }
+
+  /// The choices a choice variant's dropdown offers, by override value.
+  Map<String, String> _choiceItems(_VariantDraft v, ExtractedField? field) {
+    switch (v.kind) {
+      case _select:
+        final items = {
+          for (final o in field?.options ?? const <FieldOption>[]) o.value: _optionText(o),
+        };
+        items.putIfAbsent(v.value.text, () => '"${v.value.text}" (not in the list)');
+        return items;
+      case _checkbox:
+        return const {
+          'check': 'checked',
+          'uncheck': 'unchecked',
+          'skip': 'left as the page set it',
+        };
+      default:
+        return {
+          for (final r in _radioGroup(v.group!))
+            r.selector: '${r.label?.isNotEmpty == true ? r.label! : r.selector} chosen',
+          'skip': 'none chosen',
+        };
+    }
+  }
+
+  Widget _fillValueEditor(_VariantDraft v) {
+    final c = context.fuzz;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: v.value,
+          enabled: !_saving,
+          decoration: const InputDecoration(
+            isDense: true,
+            border: OutlineInputBorder(),
+            hintText: '(empty)',
+          ),
+          onChanged: (_) => setState(v.onValueEdited),
+        ),
+        if (v.value.text.contains(payloadPlaceholder))
+          Tooltip(
+            message: payloadTokenHelp,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '$payloadPlaceholder becomes a token when the test runs',
+                key: ValueKey('token-note-${v.id}'),
+                style: FuzzText.caption.copyWith(color: c.textMuted),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _choiceDropdown(_VariantDraft v, ExtractedField? field) {
+    final c = context.fuzz;
+    final items = _choiceItems(v, field);
+    return DropdownButton<String>(
+      key: ValueKey('choice-${v.id}'),
+      value: items.containsKey(v.value.text) ? v.value.text : null,
+      isDense: true,
+      isExpanded: true,
+      style: FuzzText.caption.copyWith(color: c.textPrimary),
+      items: [
+        for (final e in items.entries)
+          DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+      ],
+      onChanged: _saving
+          ? null
+          : (choice) => setState(() {
+                if (choice != null) v.setChoice(choice);
+              }),
     );
   }
 
@@ -926,33 +1210,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: v.value,
-                  enabled: !_saving,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                    hintText: '(empty)',
-                  ),
-                  onChanged: (_) => setState(v.onValueEdited),
-                ),
-                if (v.value.text.contains(payloadPlaceholder))
-                  Tooltip(
-                    message: payloadTokenHelp,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        '$payloadPlaceholder becomes a token when the test runs',
-                        key: ValueKey('token-note-${v.id}'),
-                        style: FuzzText.caption.copyWith(color: c.textMuted),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            child: v.kind == _fill ? _fillValueEditor(v) : _choiceDropdown(v, field),
           ),
           const SizedBox(width: 8),
           DropdownButton<String?>(
@@ -1075,7 +1333,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
 
   Widget _footer(BuildContext context) {
     final c = context.fuzz;
-    final filledCount = _filledFields().length + _toggles.length;
+    final filledCount = _filledFields().length + _toggles.length + _selects.length;
     final ctaCount = _selectedCtas.length;
     final canSave = filledCount > 0 || ctaCount > 0;
     final summary = _selectedPage == null
@@ -1097,6 +1355,27 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             style: FuzzText.body.copyWith(color: c.textSecondary),
           ),
           const Spacer(),
+          Tooltip(
+            message: 'Turns off the browser\'s own form checks so the value '
+                'reaches the server and its validation is tested.',
+            child: InkWell(
+              onTap: _saving ? null : () => setState(() => _novalidate = !_novalidate),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Switch(
+                    key: const ValueKey('novalidate'),
+                    value: _novalidate,
+                    onChanged: _saving ? null : (v) => setState(() => _novalidate = v),
+                  ),
+                  const SizedBox(width: 4),
+                  Text('Bypass browser validation',
+                      style: FuzzText.body.copyWith(color: c.textSecondary)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
           FilledButton.icon(
             onPressed: _saving || !canSave ? null : _saveTest,
             icon: const Icon(Icons.save),
@@ -1188,23 +1467,54 @@ const _checkInputKey = {
   'response_status': 'status',
 };
 
+const _fill = 'fill';
+const _select = 'select';
+const _checkbox = 'checkbox';
+const _radio = 'radio';
+
+/// The key an interact override gives its new setting under, by kind.
+const _overrideKey = {_select: 'value', _checkbox: 'action', _radio: 'select'};
+
+const _needsNovalidateNote = 'A value the list does not offer reaches the server only '
+    'with browser validation bypassed: turn on "Bypass browser validation" at the bottom.';
+
+const _offChipNote = '"value not in options" is off: a browser can only choose an option '
+    'the list offers, so it needs "Bypass browser validation", at the bottom, '
+    'for the server\'s own check to be tested.';
+
 /// One variant: another value for one field, and what the form should do
-/// with it. Typing a different value clears the expectation, which belongs
-/// to the value it was set for.
+/// with it. Changing the value clears the expectation, which belongs to the
+/// value it was set for.
+///
+/// A fill variant types [value]. A choice variant ([kind] `select`,
+/// `checkbox`, or `radio`) overrides the flow's interact step for its
+/// control, and [value] holds the override: a select's option, a checkbox's
+/// action (`check`, `uncheck`, or `skip`), or a radio's chosen selector or
+/// `skip`. A radio variant belongs to [group] and is saved under the radio
+/// the control selects there.
 class _VariantDraft {
   _VariantDraft({
     required this.id,
     required this.selector,
     required String value,
     this.expect,
+    this.kind = _fill,
+    this.group,
   })  : value = TextEditingController(text: value),
         _expectValue = value;
 
   final String id;
   final String selector;
+  final String kind;
+  final String? group;
   final TextEditingController value;
   String? expect;
   String _expectValue;
+
+  void setChoice(String choice) {
+    value.text = choice;
+    onValueEdited();
+  }
 
   void setExpect(String? outcome) {
     expect = outcome;
@@ -1236,14 +1546,12 @@ class _SaveTestDraft {
     required this.filename,
     required this.captureName,
     required this.waitSeconds,
-    required this.novalidate,
   });
 
   final String name;
   final String filename;
   final String captureName;
   final num? waitSeconds;
-  final bool novalidate;
 }
 
 /// The default capture name for a test: its name made filename-safe, the way
@@ -1308,7 +1616,6 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
   final TextEditingController _filename = TextEditingController();
   final TextEditingController _wait = TextEditingController();
   final _form = GlobalKey<FormState>();
-  bool _novalidate = false;
 
   @override
   void dispose() {
@@ -1381,16 +1688,6 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
                   hintText: 'tests/<name>.json',
                 ),
               ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _novalidate,
-                onChanged: (v) => setState(() => _novalidate = v),
-                title: const Text('Bypass browser validation'),
-                subtitle: const Text(
-                    'Turns off the browser\'s own form checks so the value '
-                    'reaches the server and its validation is tested.'),
-              ),
             ],
           ),
         ),
@@ -1408,7 +1705,6 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
               filename: _filename.text.trim(),
               captureName: _capture.text.trim(),
               waitSeconds: _parseWait(_wait.text),
-              novalidate: _novalidate,
             ));
           },
           child: const Text('Save'),

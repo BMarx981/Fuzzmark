@@ -402,6 +402,9 @@ class _LiveResultView extends StatelessWidget {
                   outcomes: outcomes,
                   assertions: assertions,
                   novalidate: result?.novalidate ?? false,
+                  choices: {
+                    for (final v in result?.variants ?? const <RunVariant>[]) v.id: v.interact,
+                  },
                 ),
               if (spam.isNotEmpty || skipped.isNotEmpty)
                 SpamChecksPanel(checks: spam, skipped: skipped),

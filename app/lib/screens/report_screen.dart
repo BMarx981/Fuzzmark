@@ -332,6 +332,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                         outcomes: outcomes,
                         assertions: _inRows(null) ? report.assertions : const [],
                         novalidate: report.novalidate,
+                        choices: {for (final r in report.variants) r.id: r.interact},
                       ),
                     if (spamChecks.isNotEmpty || skippedRuns.isNotEmpty)
                       SpamChecksPanel(

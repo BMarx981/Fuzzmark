@@ -13,11 +13,16 @@ class FindingsPanel extends StatelessWidget {
     required this.outcomes,
     required this.assertions,
     this.novalidate = false,
+    this.choices = const {},
   });
 
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
+
+  /// Each variant's interact overrides by its id, so an outcome on a select,
+  /// checkbox, or radio says what the variant chose.
+  final Map<String, Map<String, ChoiceOverride>> choices;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +57,12 @@ class FindingsPanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: FuzzSpace.sm),
-            for (final o in outcomes) _OutcomeRow(outcome: o),
+            for (final o in outcomes)
+              _OutcomeRow(
+                outcome: o,
+                change: choiceFor(o.selector, choices[o.variant ?? controlVariant] ?? const {})
+                    ?.change,
+              ),
             if (noSignal)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -409,6 +419,15 @@ const _skipReasonText = {
 /// Why a run or variant was not started, in words.
 String skipReasonLabel(String reason) => _skipReasonText[reason] ?? reason;
 
+const _stopReasonText = {
+  'option-not-offered':
+      'the list does not offer this option; it runs only with browser validation bypassed',
+  'radio-not-in-group': "the radio is not in the same group as the flow's",
+};
+
+/// Why a variant stopped, in words; other reasons read as the runner gave them.
+String stopReasonLabel(String reason) => _stopReasonText[reason] ?? reason;
+
 /// Where a result item came from: its step, viewport, and variant.
 String whereLabel(int stepIndex, String? viewport, String? variant) =>
     'step $stepIndex'
@@ -584,9 +603,12 @@ String _clip(String text, int max) => text.length > max
     : text;
 
 class _OutcomeRow extends StatelessWidget {
-  const _OutcomeRow({required this.outcome});
+  const _OutcomeRow({required this.outcome, this.change});
 
   final RunOutcome outcome;
+
+  /// What a choice variant did to the control, shown in place of the value.
+  final String? change;
 
   @override
   Widget build(BuildContext context) {
@@ -618,7 +640,15 @@ class _OutcomeRow extends StatelessWidget {
                   fontSize: 12,
                 ),
               ),
-              if (o.value != null)
+              if (change != null)
+                Text(
+                  change!,
+                  style: FuzzText.mono.copyWith(
+                    color: c.textSecondary,
+                    fontSize: 12,
+                  ),
+                )
+              else if (o.value != null)
                 Text(
                   _clip(o.value!.isEmpty ? '(empty)' : '"${o.value}"', 60),
                   style: FuzzText.mono.copyWith(

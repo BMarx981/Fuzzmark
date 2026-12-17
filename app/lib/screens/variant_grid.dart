@@ -24,7 +24,12 @@ class GridRowView {
     this.statusReason,
     this.wait,
     this.security,
+    this.change,
   });
+
+  /// What the row's interact override did to a checkbox or radio, or
+  /// `(empty option)`; shown in place of the value.
+  final String? change;
 
   /// The worst security finding's kind, or `clean` for a payload row that
   /// ran without one; null otherwise.
@@ -74,6 +79,7 @@ List<GridRowView> gridRowsFromReport(RunReport report) => [
           control: r.control,
           field: r.field,
           value: r.value,
+          change: r.change,
           expected: r.expected,
           verdict: r.worst.verdict,
           outcome: r.worst.outcome,
@@ -143,21 +149,22 @@ GridRowView _liveRow(
     ..sort((a, b) =>
         (_outcomeOrder[a.verdict] ?? 99).compareTo(_outcomeOrder[b.verdict] ?? 99));
   final worst = judged.firstOrNull;
-  final fill = run?.fill ?? const {};
-  final selector = fill.entries
-          .where((e) => e.value.expect != null)
-          .map((e) => e.key)
-          .firstOrNull ??
-      fill.keys.firstOrNull;
-  final override = selector == null ? null : fill[selector];
+  final overrides = [
+    for (final e in (run?.fill ?? const {}).entries)
+      (selector: e.key, value: e.value.value, expect: e.value.expect, choice: null),
+    for (final e in (run?.interact ?? const <String, ChoiceOverride>{}).entries)
+      (selector: e.key, value: e.value.value, expect: e.value.expect, choice: e.value),
+  ];
+  final lead = overrides.where((o) => o.expect != null).firstOrNull ?? overrides.firstOrNull;
   final waits = spam.where((s) => mine(s.variant)).toList();
   final wait = waits.lastOrNull;
   return GridRowView(
     id: id,
     control: control,
-    field: selector,
-    value: override?.value,
-    expected: control ? (worst != null ? 'accepted' : null) : override?.expect,
+    field: lead?.selector,
+    value: lead?.value,
+    change: lead?.choice?.change,
+    expected: control ? (worst != null ? 'accepted' : null) : lead?.expect,
     verdict: worst?.verdict,
     outcome: worst?.outcome,
     rule: worst?.rule,
@@ -304,7 +311,9 @@ class VariantGrid extends StatelessWidget {
                       if (r.field != null)
                         Text(r.field!,
                             style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11)),
-                      if (r.value != null)
+                      if (r.change != null)
+                        Text(r.change!, key: ValueKey('change-${r.id}'), style: caption)
+                      else if (r.value != null)
                         Text(r.value!.isEmpty ? '(empty)' : _preview(r.value!), style: caption),
                     ],
                   ),
@@ -381,8 +390,8 @@ class VariantGrid extends StatelessWidget {
   String _statusText(GridRowView r) => switch (r.status) {
         'running' => 'running',
         'ran' => 'ran',
-        'stopped' =>
-          'stopped at step ${r.statusStep}${r.statusReason != null ? ': ${r.statusReason}' : ''}',
+        'stopped' => 'stopped at step ${r.statusStep}'
+            '${r.statusReason != null ? ': ${stopReasonLabel(r.statusReason!)}' : ''}',
         'skipped' => 'skipped: ${skipReasonLabel(r.statusReason ?? '')}',
         _ => 'waiting',
       };
