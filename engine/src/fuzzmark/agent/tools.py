@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..driver.models import DEFAULT_VARIANT
+from ..report.grid import lead_override
 from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
 from .images import ImageError, prepare_image
@@ -202,7 +203,7 @@ class Toolset:
                 "Suggest fuzz values",
                 "Rule-based fuzzing suggestions per form field, each with a category "
                 "(empty, boundary, format-valid, format-invalid, security, i18n, "
-                "type-specific, layout), a value, and a label. Layout values (long "
+                "type-specific, layout, choice), a value, and a label. Layout values (long "
                 "words and text, invisible and stacked characters, long names) make "
                 "pages break where the input is shown again. A suggestion's `expect` "
                 "(accepted or rejected) is what a correct form does with the value; copy it "
@@ -213,6 +214,15 @@ class Toolset:
                 "Security values carry a `{fzm}` placeholder that the runner fills with "
                 "a token, so the oracles can tell which payload landed: copy them exactly, "
                 "and never write or edit a security payload yourself. "
+                "Selects, checkboxes, and radios get chips with an `interact` override "
+                "(a select's {\"value\"}, a checkbox's {\"action\": check|uncheck}, a "
+                "radio's {\"select\": another radio's selector or \"skip\"}; checkbox and "
+                "radio chips have category choice): put it, with the chip's `expect`, in "
+                "a variant's `interact` under the selector of the flow's interact step "
+                "for that control (for a radio, the radio the flow selects). A chip "
+                "with `needs_novalidate` tries an option the select does not offer and "
+                "runs only on a test with novalidate; ask the user before setting it, "
+                "and never write an option yourself. "
                 "Pass `url` to extract the page's "
                 "fields first, or `fields` exactly as extract_fields returned them.",
                 _schema(
@@ -373,11 +383,14 @@ class Toolset:
                 "it; a validation error comes back word for word, so fix the test and "
                 "call again. Shape: {\"name\": str, \"flow\": [step, ...], "
                 "\"viewports\"?: [{\"name\", \"width\", \"height\"}], \"novalidate\"?: true, "
-                "\"variants\"?: [{\"id\": str, \"fill\": {selector: {\"value\" or \"value_ref\", "
-                "\"expect\"?}}}]}. To try several values on a form, save one test with "
-                "variants: the flow holds known-good values and no expect, and each variant "
-                "(at most 100) runs the flow again with its own values for fields the flow "
-                "fills once. "
+                "\"variants\"?: [{\"id\": str, \"fill\"?: {selector: {\"value\" or \"value_ref\", "
+                "\"expect\"?}}, \"interact\"?: {selector: {\"value\" or \"value_ref\" | "
+                "\"action\" | \"select\", \"expect\"?}}}]}. To try several values on a form, save "
+                "one test with variants: the flow holds known-good values and no expect, and "
+                "each variant (at most 100) runs the flow again with its own values for "
+                "fields the flow fills once. A variant needs fill, interact, or both; "
+                "interact overrides a select_option, check, uncheck, or radio step the flow "
+                "takes once, as a suggest_values chip gives it, and never a click. "
                 "novalidate turns off the browser's own form validation so the server's is "
                 "tested, when the user wants that. The flow must start with a visit "
                 "step and contain a capture, an expect step, or a fill with expect; capture "
@@ -495,7 +508,9 @@ class Toolset:
                 "Show what the user is reviewing in the Fuzzmark desktop app: the "
                 "test whose report is open, the captures they have selected for "
                 "approval, the variants they have selected in its grid "
-                "(selected_variants), and the verdict filter. Also lists recent baseline "
+                "(selected_variants, and selected_rows: each one's field and value, or "
+                "what it did to a select, checkbox, or radio), and the verdict filter. "
+                "Also lists recent baseline "
                 "approvals, newest first, each tagged with who approved it (app or "
                 "agent). Use it when the user refers to what they see or selected "
                 "in the app, and to check what was approved there.",
@@ -636,6 +651,8 @@ class Toolset:
             if k == "value":
                 out["value_ref"] = ref
                 out["preview"] = preview(value)
+            elif k == "interact" and isinstance(v, dict) and v.get("value") == value:
+                out[k] = {"value_ref": ref}
             elif k != "field_ref":
                 out[k] = v
         return _prune(out)
@@ -650,13 +667,16 @@ class Toolset:
         return out
 
     def _expand_variant(self, variant: Any) -> Any:
-        if not isinstance(variant, dict) or not isinstance(variant.get("fill"), dict):
+        if not isinstance(variant, dict):
             return variant
-        fill = {
-            selector: self._expand_value(override, f"variant {variant.get('id')!r} {selector!r}")
-            for selector, override in variant["fill"].items()
-        }
-        return {**variant, "fill": fill}
+        out = dict(variant)
+        for key in ("fill", "interact"):
+            if isinstance(variant.get(key), dict):
+                out[key] = {
+                    selector: self._expand_value(override, f"variant {variant.get('id')!r} {selector!r}")
+                    for selector, override in variant[key].items()
+                }
+        return out
 
     def _expand_value(self, item: Any, where: str) -> Any:
         """A fill step or an override with its `value_ref` swapped for the value."""
@@ -693,6 +713,12 @@ class Toolset:
                 if len(ids) > LIST_LIMIT:
                     a = {**a, "variants": ids[:LIST_LIMIT], "variants_total": len(ids)}
                 approvals.append(_prune({**a, "s_ago": _age(at, now)}))
+            if view and view.get("selected_variants") and view.get("test"):
+                rows = self._selected_rows(entry.get("project"), view["test"], view["selected_variants"])
+                if rows:
+                    view["selected_rows"] = rows[:LIST_LIMIT]
+                    if len(rows) > LIST_LIMIT:
+                        view["selected_rows_total"] = len(rows)
             projects.append({"project": entry.get("project"), "view": view, "approvals": approvals})
         out: dict = {"app_connected": self.locator.status().get("source") == "shared"}
         if not out["app_connected"]:
@@ -709,6 +735,41 @@ class Toolset:
         else:
             out["projects"] = projects
         return out
+
+    def _selected_rows(self, project: Any, test_path: str, ids: list) -> list[dict]:
+        """Each selected variant as its grid row reads: the field it changes and
+        the value it gives, or what it did to a checkbox or radio. Empty when the
+        test can't be read."""
+        try:
+            entry = self._resolve_test(str(project), test_path)
+            raw = json.loads(Path(entry["abs_path"]).read_text(encoding="utf-8"))
+        except (ToolError, EngineError, KeyError, OSError, ValueError):
+            return []
+        variants = {
+            v.get("id"): v for v in raw.get("variants") or [] if isinstance(v, dict)
+        } if isinstance(raw, dict) else {}
+        rows = []
+        for vid in ids:
+            v = variants.get(vid)
+            if v is None:
+                continue
+            fill, interact = v.get("fill") or {}, v.get("interact") or {}
+            if not isinstance(fill, dict) or not isinstance(interact, dict):
+                continue
+            selector, override, change = lead_override(fill, interact)
+            value = override.get("value")
+            rows.append(
+                _prune(
+                    {
+                        "variant": vid,
+                        "field": selector,
+                        "value": preview(value) if is_long(value) else value,
+                        "change": change,
+                        "expected": override.get("expect"),
+                    }
+                )
+            )
+        return rows
 
     def _list_jobs(self, args: dict) -> dict:
         query: dict = {}

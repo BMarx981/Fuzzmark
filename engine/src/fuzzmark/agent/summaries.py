@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Optional
 
+from ..report.grid import choice_text
 from .values import is_long, preview
 
 LIST_LIMIT = 10
@@ -14,6 +15,7 @@ ASSERTION_FAILED = "assertion-failed"
 UNDETERMINED = "undetermined"
 CONTROL = "default"
 CONTROL_REJECTED = "control-rejected"
+CHOICE_STOPS = ("option-not-offered", "radio-not-in-group")
 FINDING_VERDICTS = ("accepted-invalid", "rejected-valid", "error")
 SECURITY_KINDS = ("script-executed", "markup-injected", "sql-error")
 CLEAN = "clean"
@@ -123,6 +125,7 @@ def report_summary(body: dict) -> dict:
     """
     report = body.get("report") or {}
     rows = report.get("variants") or []
+    by_id = {r.get("id"): r for r in rows}
     entries = []
     needs_review = []
     for e in report.get("entries") or []:
@@ -177,7 +180,11 @@ def report_summary(body: dict) -> dict:
     if outcomes:
         out["outcome_counts"] = report.get("outcome_counts") or {}
         for key, verdicts in (("findings", FINDING_VERDICTS), ("undetermined", (UNDETERMINED,))):
-            items = [_outcome_item(o, named=bool(rows)) for o in outcomes if o.get("verdict") in verdicts]
+            items = [
+                _outcome_item(o, named=bool(rows), row=by_id.get(o.get("variant")))
+                for o in outcomes
+                if o.get("verdict") in verdicts
+            ]
             if items:
                 _capped(out, key, items)
         if any(o.get("reason") == CONTROL_REJECTED for o in outcomes):
@@ -285,14 +292,32 @@ def _variant_summary(report: dict, rows: list[dict]) -> dict:
     for key, reasons in (("undetermined_by_reason", undetermined), ("skipped_by_reason", skipped)):
         if reasons:
             out[key] = {str(r): reasons.count(r) for r in dict.fromkeys(reasons)}
-    stopped = [
-        _prune({"variant": r.get("id"), "step": r.get("status_step"), "reason": r.get("status_reason")})
-        for r in rows
-        if r.get("status") == "stopped"
-    ]
+    stopped = [_stopped_item(r) for r in rows if r.get("status") == "stopped"]
     if stopped:
         _capped(out, "stopped_variants", stopped)
+    if any(r.get("status_reason") in CHOICE_STOPS for r in rows):
+        out["choice_note"] = (
+            "option-not-offered: the variant chose an option the select does not "
+            "offer, which runs only on a test with novalidate, where the option is "
+            "added so the server's own check is tested; ask the user before turning "
+            "novalidate on, and never add an option yourself. radio-not-in-group: the "
+            "chosen radio is not in the flow's radio group; take radios from "
+            "suggest_values chips"
+        )
     return out
+
+
+def _stopped_item(r: dict) -> dict:
+    """A stopped variant; one with interact overrides also says what it chose."""
+    item: dict[str, Any] = {"variant": r.get("id"), "step": r.get("status_step"), "reason": r.get("status_reason")}
+    if r.get("interact"):
+        value = r.get("value")
+        item.update(
+            field=r.get("field"),
+            value=preview(value) if is_long(value) else value,
+            change=r.get("change"),
+        )
+    return _prune(item)
 
 
 def _capped(out: dict, key: str, items: list) -> None:
@@ -319,7 +344,7 @@ def _entry_item(e: dict, *, named: bool) -> dict:
     )
 
 
-def _outcome_item(o: dict, *, named: bool) -> dict:
+def _outcome_item(o: dict, *, named: bool, row: Optional[dict] = None) -> dict:
     return _prune(
         {
             "variant": (o.get("variant") or CONTROL) if named else None,
@@ -327,6 +352,7 @@ def _outcome_item(o: dict, *, named: bool) -> dict:
             "viewport": o.get("viewport"),
             "selector": o.get("selector"),
             "value": preview(o["value"]) if is_long(o.get("value")) else o.get("value"),
+            "change": _choice_for(o.get("selector"), row),
             "expected": o.get("expected"),
             "outcome": o.get("outcome"),
             "verdict": o.get("verdict"),
@@ -336,6 +362,16 @@ def _outcome_item(o: dict, *, named: bool) -> dict:
             "screenshot_path": o.get("screenshot_path"),
         }
     )
+
+
+def _choice_for(selector: Any, row: Optional[dict]) -> Optional[str]:
+    """What a variant's interact override on `selector` did to a checkbox or
+    radio, or `(empty option)`; a radio's override is found by the radio chosen."""
+    interact = (row or {}).get("interact") or {}
+    override = interact.get(selector) or next(
+        (o for o in interact.values() if o.get("select") == selector), None
+    )
+    return choice_text(override) if override else None
 
 
 def _environment(env: Any) -> Any:

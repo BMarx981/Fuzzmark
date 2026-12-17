@@ -84,6 +84,17 @@ form, so say how many submissions there will be before starting a long one.
   form rejects it, ask the user for one that works.
 - **Each variant changes one field.** Name it `<field>-<what>`, like
   `email-no-at`, and put the suggestion's value and `expect` on its override.
+- **Selects, checkboxes, and radios** are fuzzed with an `interact` override,
+  not `fill`. The flow chooses a known-good option, checks a required box, and
+  selects one radio with `interact` steps. A variant's `interact` maps that
+  step's selector (for a radio, the radio the flow selects) to the chip's
+  `interact` from `suggest_values`, with the chip's `expect` copied beside it:
+  `{"#consent": {"action": "uncheck", "expect": "rejected"}}`. Use only the
+  options and radios the chips give. Never add an option to a select or write
+  one yourself: a chip with `needs_novalidate` runs only on a test with
+  `novalidate`, so ask the user before setting it. Without it the variant
+  stops with `option-not-offered`; a radio outside the flow's group stops with
+  `radio-not-in-group`.
 - **Reading the report.** `variant_counts` counts every row, the control
   (`default`) included. `entries` lists only captures that don't pass, and
   long lists are capped with a `_total`. The grid in `report_html` has every
@@ -179,8 +190,9 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
 2. Security findings, each with its kind, variant if any, field, payload,
    and page, and where a stored one fired. Say how many rows were `clean`
    and that clean is not proof.
-3. Findings, each with the variant if any, field, value, expected and actual outcome, and
-   the signal that decided it; then failed expect steps; then undetermined
+3. Findings, each with the variant if any, field, value (or its `change`, what
+   a choice variant did), expected and actual outcome, and the signal that
+   decided it; then failed expect steps; then undetermined
    outcomes with their reasons.
 4. Each capture that needs review, with what changed (from what you saw in
    `view_capture`).

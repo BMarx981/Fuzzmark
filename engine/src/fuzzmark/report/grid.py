@@ -50,6 +50,19 @@ def choice_text(override: dict) -> Optional[str]:
         return "(empty option)"
     return None
 
+
+def lead_override(fill: dict, interact: dict) -> tuple[Optional[str], dict, Optional[str]]:
+    """The override a row is shown by: the first that carries an expectation,
+    else the first, fill overrides before interact ones. Returns its selector,
+    the override, and `choice_text` when it is an interact override."""
+    overrides = [*fill.items(), *interact.items()]
+    selector, override = next(
+        ((s, o) for s, o in overrides if o.get("expect")), overrides[0] if overrides else (None, {})
+    )
+    chose = any(override is o for o in interact.values())
+    return selector, override, choice_text(override) if chose else None
+
+
 VERDICT_ORDER = {
     LAYOUT_BREAK: 0,
     CONTENT_CHANGE: 1,
@@ -237,12 +250,8 @@ def variant_counts(rows: Iterable[VariantRow]) -> dict[str, int]:
 def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]) -> VariantRow:
     fill = run.get("fill") or {}
     interact = run.get("interact") or {}
-    overrides = [*fill.items(), *interact.items()]
     control = vid == DEFAULT_VARIANT
-    selector, override = next(
-        ((s, o) for s, o in overrides if o.get("expect")), overrides[0] if overrides else (None, {})
-    )
-    chose = any(override is o for o in interact.values())
+    selector, override, change = lead_override(fill, interact)
     expected = override.get("expect")
     if control:
         expected = ACCEPTED if worst.verdict is not None else None
@@ -263,7 +272,7 @@ def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]
         failed_requests=run.get("failed_requests") or 0,
         security_fields=tuple(run.get("security") or ()),
         interact=interact,
-        change=choice_text(override) if chose else None,
+        change=change,
     )
 
 
