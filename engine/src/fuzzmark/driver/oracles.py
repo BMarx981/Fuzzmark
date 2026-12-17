@@ -58,14 +58,15 @@ class SqlErrorRule:
 SQL_ERROR_RULES: tuple[SqlErrorRule, ...] = (
     SqlErrorRule(
         "mariadb-syntax",
-        "MariaDB's syntax error (1064), verified on MariaDB 11.8 through PDO and "
-        "WordPress's wpdb: 'You have an error in your SQL syntax; check the manual "
-        "that corresponds to your MariaDB server version ...'.",
+        "MariaDB's and MySQL's syntax error (1064), verified on MariaDB 11.8 through "
+        "PDO and WordPress's wpdb, and on MySQL 8.0 through PDO and mysqli: 'You have "
+        "an error in your SQL syntax; check the manual that corresponds to your "
+        "MariaDB (or MySQL) server version ...'.",
         r"You have an error in your SQL syntax",
     ),
     SqlErrorRule(
         "pdo-syntax",
-        "PHP PDO's SQLSTATE 42000 prefix, verified on MariaDB 11.8: "
+        "PHP PDO's SQLSTATE 42000 prefix, verified on MariaDB 11.8 and MySQL 8.0: "
         "'SQLSTATE[42000]: Syntax error or access violation: 1064 ...'.",
         r"SQLSTATE\[42000\]: Syntax error or access violation",
     ),
@@ -81,6 +82,21 @@ SQL_ERROR_RULES: tuple[SqlErrorRule, ...] = (
         "WordPress's wpdb error notice, shown when database errors are displayed, "
         "verified on WordPress with MariaDB 11.8: 'WordPress database error: [...]'.",
         r"WordPress database error",
+    ),
+    SqlErrorRule(
+        "postgres-unterminated-identifier",
+        "PostgreSQL's error when the quote break's double quote opens an identifier "
+        "that never closes, verified on PostgreSQL 16 through PDO and pg_query: "
+        "'ERROR:  unterminated quoted identifier at or near ...'.",
+        r"unterminated quoted identifier at or near",
+    ),
+    SqlErrorRule(
+        "pdo-pgsql-syntax",
+        "PHP PDO's SQLSTATE 42601 prefix for PostgreSQL, verified on PostgreSQL 16: "
+        "'SQLSTATE[42601]: Syntax error: 7 ERROR: ...'. PostgreSQL's 22P02 ('invalid "
+        "input syntax for type ...') has no row: a parameterized query raises it too "
+        "when a value does not fit a typed column.",
+        r"SQLSTATE\[42601\]: Syntax error",
     ),
 )
 

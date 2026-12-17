@@ -26,7 +26,16 @@ from fuzzmark.driver.oracles import (
 from fuzzmark.driver.runner import _SecurityWatch
 from fuzzmark.report import render_report
 
-from .security_pages import MARIADB_ERROR, SQLITE_ERROR, WPDB_ERROR
+from .security_pages import (
+    MARIADB_ERROR,
+    MYSQL_ERROR,
+    MYSQLI_ERROR,
+    PARAMETERIZED_PGSQL_ERRORS,
+    PG_QUERY_ERROR,
+    PGSQL_ERROR,
+    SQLITE_ERROR,
+    WPDB_ERROR,
+)
 
 IMG = "<img src=x data-fzm=\"{fzm}\" onerror=\"__fzm('{fzm}')\">"
 
@@ -42,10 +51,18 @@ class TestSqlErrorRules:
             (MARIADB_ERROR, ["mariadb-syntax", "pdo-syntax"]),
             (SQLITE_ERROR, ["sqlite-unrecognized-token"]),
             (WPDB_ERROR, ["mariadb-syntax", "wpdb-error"]),
+            (MYSQL_ERROR, ["mariadb-syntax", "pdo-syntax"]),
+            (MYSQLI_ERROR, ["mariadb-syntax"]),
+            (PGSQL_ERROR, ["postgres-unterminated-identifier", "pdo-pgsql-syntax"]),
+            (PG_QUERY_ERROR, ["postgres-unterminated-identifier"]),
         ],
     )
     def test_each_verified_message_matches_its_rows(self, message: str, rules: list[str]) -> None:
         assert _matching(message) == rules
+
+    @pytest.mark.parametrize("message", PARAMETERIZED_PGSQL_ERRORS)
+    def test_errors_a_parameterized_query_raises_match_nothing(self, message: str) -> None:
+        assert _matching(message) == []
 
     def test_sqlite_itself_says_unrecognized_token(self) -> None:
         with pytest.raises(sqlite3.OperationalError) as exc:
@@ -55,7 +72,8 @@ class TestSqlErrorRules:
     @pytest.mark.parametrize(
         "text",
         ["Thanks for your message.", "Check the syntax of your email address.",
-         "The website encountered an unexpected error.", "SQLSTATE"],
+         "The website encountered an unexpected error.", "SQLSTATE",
+         "Syntax error in your search: unterminated quote.", "ERROR: invalid input"],
     )
     def test_ordinary_text_matches_nothing(self, text: str) -> None:
         assert _matching(text) == []

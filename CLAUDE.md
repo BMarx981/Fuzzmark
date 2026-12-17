@@ -61,15 +61,17 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: MySQL and PostgreSQL rows, then variants for choices
+## Scope guardrails — current phase: variants for choices
 
-- Planned, not approved: the spec's §11, item 15 (verify MySQL and
-  PostgreSQL error messages on real servers, then add `sql-error` rows only
-  for what they say), then item 16 (variants that override `interact`
-  steps for selects, checkboxes, and radios). Build nothing until the user
-  approves; then one step per commit, in order.
+- Planned, not approved: the spec's §11, item 16 (variants that override
+  `interact` steps for selects, checkboxes, and radios). Build nothing
+  until the user approves; then one step per commit, in order.
 - Future, not scheduled: item 17 (from URL to first test). It gets its own
-  planning pass with mockups after items 15 and 16; don't build toward it.
+  planning pass with mockups after item 16; don't build toward it.
+- Done: MySQL and PostgreSQL rows, the spec's §11, item 15. Messages were
+  verified on MySQL 8.0 and PostgreSQL 16; a `sql-error` row exists only
+  for a verified message, and an error a parameterized query also raises
+  (PostgreSQL's `invalid input syntax for type ...`) never gets one.
 - Done: security oracles, the spec's §11, item 14. Tokened payloads call a
   function only Fuzzmark's browser defines; oracles report executed script,
   injected markup, and database errors in runs, reports, the agent, and
@@ -77,8 +79,7 @@ playwright install chromium
   payload calls `alert` or reaches another host, and the guard keeps
   refusing every security value on production, the retired literal ones
   included. `clean` means no oracle fired, never that a field is safe.
-  Waiting: MySQL and PostgreSQL error rows (item 15, planned),
-  and the stored leg against the CMS sites' inboxes.
+  Waiting: the stored leg against the CMS sites' inboxes.
 - Done: Phase 11 (variants), with the spec's item 12 (navigation) and item
   13 (one baseline per capture). Tests without variants stay unchanged: same
   result shape, same baseline keys, same agent output. Two tests in a

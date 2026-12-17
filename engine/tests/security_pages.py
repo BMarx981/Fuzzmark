@@ -7,9 +7,10 @@ answer puts `q` into sink `S`:
 - `html`: inside `<div id="out">`.
 - `attr`: as the value of `<input id="echo">`.
 - `link`: as the `href` of `<a id="link">`.
-- `sql`, `sqlite`, `wpdb`: when `q` holds a quote, the database error that
-  MariaDB 11.8 (through PDO), SQLite (through PDO), or WordPress's wpdb gave
-  for the same input, copied from a real run.
+- `sql`, `sqlite`, `wpdb`, `mysql`, `pgsql`: when `q` holds a quote, the
+  database error that MariaDB 11.8 (through PDO), SQLite (through PDO),
+  WordPress's wpdb, MySQL 8.0 (through PDO), or PostgreSQL 16 (through PDO)
+  gave for the same input, copied from a real run.
 
 `mode=raw` puts `q` in as it came; `mode=escape` escapes it, and for `link`
 refuses any `href` that is not http or https; for the SQL sinks it answers
@@ -38,7 +39,36 @@ WPDB_ERROR = (
     "manual that corresponds to your MariaDB server version for the right syntax "
     "to use near '\"'' at line 1]"
 )
-_SQL_ERRORS = {"sql": MARIADB_ERROR, "sqlite": SQLITE_ERROR, "wpdb": WPDB_ERROR}
+MYSQL_ERROR = (
+    "SQLSTATE[42000]: Syntax error or access violation: 1064 You have an error in "
+    "your SQL syntax; check the manual that corresponds to your MySQL server version "
+    "for the right syntax to use near '\"'' at line 1"
+)
+MYSQLI_ERROR = (
+    "You have an error in your SQL syntax; check the manual that corresponds to your "
+    "MySQL server version for the right syntax to use near '\"'' at line 1"
+)
+_PG_LINE = "\nLINE 1: SELECT * FROM messages WHERE body = 'fzm0badc0de'\"'\n" + " " * 57 + "^"
+PGSQL_ERROR = (
+    "SQLSTATE[42601]: Syntax error: 7 ERROR:  unterminated quoted identifier at or "
+    "near \"\"'\"" + _PG_LINE
+)
+PG_QUERY_ERROR = (
+    "pg_query(): Query failed: ERROR:  unterminated quoted identifier at or near "
+    "\"\"'\"" + _PG_LINE
+)
+PARAMETERIZED_PGSQL_ERRORS = (
+    "SQLSTATE[22P02]: Invalid text representation: 7 ERROR:  invalid input syntax "
+    "for type boolean: \"fzm0badc0de'\"\"",
+    "ERROR:  invalid input syntax for type integer: \"' OR '1'='1 --\"",
+)
+_SQL_ERRORS = {
+    "sql": MARIADB_ERROR,
+    "sqlite": SQLITE_ERROR,
+    "wpdb": WPDB_ERROR,
+    "mysql": MYSQL_ERROR,
+    "pgsql": PGSQL_ERROR,
+}
 
 _STORE: dict[str, str] = {}
 _LOCK = threading.Lock()

@@ -65,7 +65,8 @@ def test_a_raw_sink_is_caught_and_an_escaped_one_never(
 @pytest.mark.parametrize(
     ("sink", "rule"),
     [("sql", "mariadb-syntax, pdo-syntax"), ("sqlite", "sqlite-unrecognized-token"),
-     ("wpdb", "mariadb-syntax, wpdb-error")],
+     ("wpdb", "mariadb-syntax, wpdb-error"), ("mysql", "mariadb-syntax, pdo-syntax"),
+     ("pgsql", "postgres-unterminated-identifier, pdo-pgsql-syntax")],
 )
 def test_a_database_error_after_the_quote_break_is_caught(
     tmp_path: Path, fixture_http_url: str, sink: str, rule: str

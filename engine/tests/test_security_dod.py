@@ -136,7 +136,8 @@ class TestCaughtOnEveryRun:
     @pytest.mark.parametrize(
         ("sink", "rule"),
         [("sql", "mariadb-syntax, pdo-syntax"), ("sqlite", "sqlite-unrecognized-token"),
-         ("wpdb", "mariadb-syntax, wpdb-error")],
+         ("wpdb", "mariadb-syntax, wpdb-error"), ("mysql", "mariadb-syntax, pdo-syntax"),
+         ("pgsql", "postgres-unterminated-identifier, pdo-pgsql-syntax")],
     )
     def test_database_errors(self, tmp_path: Path, fixture_http_url: str, sink: str, rule: str) -> None:
         url = f"{fixture_http_url}/security/form?sink={sink}&mode=raw"
@@ -157,7 +158,7 @@ class TestNoFalseFindings:
     def test_stored_escaped(self, tmp_path: Path) -> None:
         _clean(tmp_path, "dod-stored-escaped", _url("store.html"), then_visit=_url("list.html", "escape"))
 
-    @pytest.mark.parametrize("sink", ["sql", "sqlite", "wpdb"])
+    @pytest.mark.parametrize("sink", ["sql", "sqlite", "wpdb", "mysql", "pgsql"])
     def test_database_refuses_safely(self, tmp_path: Path, fixture_http_url: str, sink: str) -> None:
         _clean(
             tmp_path, f"dod-safe-{sink}",
