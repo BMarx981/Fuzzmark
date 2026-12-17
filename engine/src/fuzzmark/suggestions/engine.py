@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from typing import Iterable, Mapping, Optional
 
 from ..extractor import Field
 from .models import (
     ACCEPTED,
     BOUNDARY,
+    CHOICE,
     EMPTY,
     FORMAT_INVALID,
     FORMAT_VALID,
@@ -75,7 +76,7 @@ def _resolve_expect(s: Suggestion, field: Field) -> Suggestion:
 
 _STRIPS_WHITESPACE = ("email", "url")
 
-_TOGGLED = frozenset({"checkbox", "radio", "file"})
+_NOT_AN_OPTION = "__not_a_real_option__"
 
 
 def _empty_required(field: Field) -> list[Suggestion]:
@@ -158,14 +159,82 @@ def _fits_maxlength(s: Suggestion, field: Field) -> bool:
 
 
 def _select_suggestions(field: Field) -> list[Suggestion]:
+    """Each option, the placeholder, and a value the list does not offer.
+
+    The placeholder is the select's empty value, so a select gets no blank or
+    whitespace rows: a browser can only choose an option the list has.
+
+    The last expects `rejected` but needs `novalidate`: without it, the
+    runner stops the variant, since a browser can only choose an option the
+    list has.
+    """
     out: list[Suggestion] = []
     for opt in field.options:
         if opt.value == "":
-            out.append(Suggestion(EMPTY, "", f"placeholder option ({opt.label!r})"))
+            out.append(
+                Suggestion(EMPTY, "", f"placeholder option ({opt.label!r})", interact=("value", ""))
+            )
         else:
-            out.append(Suggestion(FORMAT_VALID, opt.value, f"option {opt.label!r}"))
+            out.append(
+                Suggestion(FORMAT_VALID, opt.value, f"option {opt.label!r}", interact=("value", opt.value))
+            )
     out.append(
-        Suggestion(FORMAT_INVALID, "__not_a_real_option__", "value not in options", expect=NO_EXPECT)
+        Suggestion(
+            FORMAT_INVALID,
+            _NOT_AN_OPTION,
+            "value not in options",
+            expect=REJECTED,
+            interact=("value", _NOT_AN_OPTION),
+            needs_novalidate=True,
+        )
+    )
+    return out
+
+
+def _checkbox_suggestions(field: Field) -> list[Suggestion]:
+    """Checked and unchecked; unchecked expects `rejected` on a required box."""
+    return [
+        Suggestion(CHOICE, "check", "checked", expect=NO_EXPECT, interact=("action", "check")),
+        Suggestion(
+            CHOICE,
+            "uncheck",
+            "unchecked",
+            expect=REJECTED if field.validation.required else NO_EXPECT,
+            interact=("action", "uncheck"),
+        ),
+    ]
+
+
+def _radio_suggestions(field: Field, page_fields: Iterable[Field]) -> list[Suggestion]:
+    """Every other radio in the field's group, then none chosen.
+
+    The group is the radios on the page sharing the field's `name`. Each is a
+    choice a real user can make, so it expects `accepted`; none chosen
+    expects `rejected` when any radio in the group is required. The field's
+    own radio is left out: choosing it is what the flow already does.
+    """
+    group = [
+        f for f in page_fields
+        if f.kind == "input" and f.type == "radio" and field.name and f.name == field.name
+    ]
+    out = [
+        Suggestion(
+            CHOICE,
+            other.selector,
+            f"option {(other.label or other.id or other.selector)!r} chosen",
+            expect=ACCEPTED,
+            interact=("select", other.selector),
+        )
+        for other in group
+        if other.selector != field.selector
+    ]
+    required = field.validation.required or any(f.validation.required for f in group)
+    out.append(
+        Suggestion(
+            CHOICE, "skip", "none chosen",
+            expect=REJECTED if required else NO_EXPECT,
+            interact=("select", "skip"),
+        )
     )
     return out
 
@@ -173,24 +242,35 @@ def _select_suggestions(field: Field) -> list[Suggestion]:
 def suggest(
     field: Field,
     tables: Optional[Mapping[str, tuple[Suggestion, ...]]] = None,
+    page_fields: Iterable[Field] = (),
 ) -> list[Suggestion]:
     """Return ordered, deduplicated suggestions for a single field.
 
     Each suggestion's `expect` is resolved for this field: the row's own
     expectation, else its category's default (see `_resolve_expect`).
 
-    Checkboxes, radios (ARIA switches included), and file inputs get none:
-    they take a check, uncheck, or file, never a typed value.
+    Checkboxes (ARIA switches included) and radios get `choice`
+    suggestions, which a variant applies with an interact override; a
+    radio's come from its group among `page_fields`, the fields extracted
+    from the same page. File inputs get none.
 
     The function is pure: same field in, same suggestions out, no I/O. Pass
     `tables` to override the built-in `TYPE_TABLES` map (e.g. with the result
     of `suggestions.custom.merge_tables`).
     """
     type_tables = tables if tables is not None else TYPE_TABLES
-    if field.kind == "input" and field.type in _TOGGLED:
+    if field.kind == "input" and field.type == "file":
         return []
+    if field.kind == "input" and field.type == "checkbox":
+        return [_resolve_expect(s, field).with_field(field.selector) for s in _checkbox_suggestions(field)]
+    if field.kind == "input" and field.type == "radio":
+        return [
+            _resolve_expect(s, field).with_field(field.selector)
+            for s in _radio_suggestions(field, page_fields)
+        ]
     suggestions: list[Suggestion] = []
-    suggestions.extend(_empty_required(field))
+    if field.kind != "select":
+        suggestions.extend(_empty_required(field))
 
     if field.kind == "select":
         suggestions.extend(_select_suggestions(field))
@@ -221,8 +301,9 @@ def suggest_all(
     fields: list[Field],
     tables: Optional[Mapping[str, tuple[Suggestion, ...]]] = None,
 ) -> dict[str, list[Suggestion]]:
-    """Generate suggestions for every field, keyed by selector."""
-    return {f.selector: suggest(f, tables=tables) for f in fields}
+    """Generate suggestions for every field, keyed by selector. `fields` come
+    from one page, so each radio's group is found among them."""
+    return {f.selector: suggest(f, tables=tables, page_fields=fields) for f in fields}
 
 
 def security_values(

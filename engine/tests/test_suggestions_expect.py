@@ -68,7 +68,7 @@ def test_optional_select_placeholder_has_no_expectation() -> None:
     expects = {(s.category, s.value): s.expect for s in suggest(field)}
     assert expects[(EMPTY, "")] is None
     assert expects[(FORMAT_VALID, "a")] == ACCEPTED
-    assert expects[(FORMAT_INVALID, "__not_a_real_option__")] is None
+    assert expects[(FORMAT_INVALID, "__not_a_real_option__")] == REJECTED
 
 
 def test_format_rows_on_a_typed_field() -> None:

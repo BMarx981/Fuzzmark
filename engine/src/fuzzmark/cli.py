@@ -127,7 +127,7 @@ def _cmd_suggest(args: argparse.Namespace) -> None:
         fields = extract_fields(url, headless=not args.headed, session=session, reveal=reveal)
         items = []
         for field in fields:
-            suggestions = suggest(field, tables=tables)
+            suggestions = suggest(field, tables=tables, page_fields=fields)
             items.append(
                 {
                     "selector": field.selector,

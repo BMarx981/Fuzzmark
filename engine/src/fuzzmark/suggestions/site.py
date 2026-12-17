@@ -22,9 +22,9 @@ def suggest_site(
     out_pages: list[dict] = []
     for page in site_extract.get("pages", []):
         out_fields = []
-        for raw in page.get("fields", []):
-            field = _field_from_dict(raw)
-            sugs = suggest(field, tables=tables)
+        fields = [_field_from_dict(raw) for raw in page.get("fields", [])]
+        for raw, field in zip(page.get("fields", []), fields):
+            sugs = suggest(field, tables=tables, page_fields=fields)
             out_fields.append(
                 {
                     **raw,

@@ -130,9 +130,13 @@ class TestTypeRoutes:
         s = suggest(_field(type="madeuptype"))
         assert SECURITY in _categories(s)
 
-    @pytest.mark.parametrize("type", ["checkbox", "radio", "file"])
-    def test_controls_that_take_no_typed_value_get_none(self, type):
-        assert suggest(_field(type=type, required=True)) == []
+    def test_file_inputs_get_none(self):
+        assert suggest(_field(type="file", required=True)) == []
+
+    @pytest.mark.parametrize("type", ["checkbox", "radio"])
+    def test_checkboxes_and_radios_get_only_choices(self, type):
+        s = suggest(_field(type=type, required=True))
+        assert s and _categories(s) == {"choice"}
 
     def test_textarea_includes_multiline(self):
         s = suggest(_field(kind="textarea", type=None))
