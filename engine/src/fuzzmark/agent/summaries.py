@@ -203,11 +203,29 @@ def report_summary(body: dict) -> dict:
         items = report.get(key) or []
         if items:
             _capped(out, key, items)
-    if report.get("skipped_runs"):
+    stops = [
+        _prune({k: s.get(k) for k in ("step_index", "reason", "url", "variant", "viewport")})
+        for s in report.get("stops") or []
+    ]
+    if stops:
+        _capped(out, "stops", stops)
+        if any(not s.get("variant") for s in stops):
+            out["stop_note"] = (
+                "the flow as written could not finish: a step could not run, so the run "
+                "fails; the report shows the page it stopped on. Tell the user the step "
+                "and reason; the page may have changed since the test was made"
+            )
+    skips = {s.get("reason") for s in report.get("skipped_runs") or []}
+    if skips - {"control-stopped"}:
         out["skipped_note"] = (
             "some runs were not started because the site's spam protection or flood "
             "control would refuse every further submit there (spam-limit, rate-limited); "
             "tell the user, who can run again once the limit has passed"
+        )
+    if "control-stopped" in skips:
+        out["control_stopped_note"] = (
+            "the variants were not run (control-stopped) because the control could not "
+            "finish its flow; fix that step first"
         )
     if report.get("blocked_requests"):
         out["blocked_note"] = (

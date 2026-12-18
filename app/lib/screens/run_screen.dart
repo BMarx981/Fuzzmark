@@ -8,6 +8,7 @@ import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
+import 'page_strip.dart';
 import 'report_screen.dart';
 import 'variant_grid.dart';
 
@@ -328,6 +329,9 @@ class _LiveResultView extends StatelessWidget {
     final dialogs = result?.dialogs ?? state.dialogs;
     final findings = outcomes.where((o) => o.isFinding).length;
     final failedChecks = assertions.where((a) => !a.passed).length;
+    final strips =
+        result == null ? const <PageStrip>[] : PageStrip.fromRun(result.captures, result.stops);
+    final stop = result?.stops.where((s) => s.variant == null).firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -338,6 +342,11 @@ class _LiveResultView extends StatelessWidget {
             const SizedBox(width: 16),
             if (security.isNotEmpty) ...[
               _pill(context, securityCountLabel(security.length),
+                  bg: c.dangerBg, fg: c.dangerText),
+              const SizedBox(width: 8),
+            ],
+            if (stop != null) ...[
+              _pill(context, 'stopped at step ${stop.stepIndex}',
                   bg: c.dangerBg, fg: c.dangerText),
               const SizedBox(width: 8),
             ],
@@ -395,6 +404,7 @@ class _LiveResultView extends StatelessWidget {
             children: [
               if (security.isNotEmpty || dialogs.isNotEmpty)
                 SecurityFindingsPanel(findings: security, dialogs: dialogs),
+              if (strips.isNotEmpty) PageStripsPanel(strips: strips),
               if (state.hasVariants)
                 VariantGrid(rows: gridRowsFromRun(state), live: state.isBusy),
               if (outcomes.isNotEmpty || assertions.isNotEmpty)

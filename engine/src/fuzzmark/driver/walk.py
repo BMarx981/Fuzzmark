@@ -67,6 +67,7 @@ from .runner import (
     _perform_action,
     _scroll_to_bottom,
     _settle,
+    matches_nothing,
 )
 
 MAX_WALKS = 2
@@ -356,7 +357,7 @@ class Walk:
         except PlaywrightError as exc:
             if self._left_for is not None:
                 raise self._left_error(index) from exc
-            if step.selector is not None and _matches_nothing(page, step.selector):
+            if step.selector is not None and matches_nothing(page, step.selector):
                 raise WalkError(
                     422, f"step {index} could not run: nothing on the page matches {step.selector}"
                 ) from exc
@@ -445,13 +446,6 @@ def _png_size(path: Path) -> tuple[int, int]:
         head = fh.read(24)
     width, height = struct.unpack(">II", head[16:24])
     return width, height
-
-
-def _matches_nothing(page, selector: str) -> bool:
-    try:
-        return page.locator(selector).count() == 0
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def _first_line(exc: BaseException) -> str:

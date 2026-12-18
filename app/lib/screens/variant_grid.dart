@@ -4,6 +4,7 @@ import '../api/client.dart';
 import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import 'findings_panel.dart';
+import 'page_strip.dart';
 
 /// One row of the variant grid, from a live run or from a report.
 class GridRowView {
@@ -25,7 +26,11 @@ class GridRowView {
     this.wait,
     this.security,
     this.change,
+    this.stopScreenshot,
   });
+
+  /// The page a stopped row stopped on.
+  final String? stopScreenshot;
 
   /// What the row's interact override did to a checkbox or radio, or
   /// `(empty option)`; shown in place of the value.
@@ -91,6 +96,7 @@ List<GridRowView> gridRowsFromReport(RunReport report) => [
           statusStep: r.statusStep,
           statusReason: r.statusReason,
           security: r.security,
+          stopScreenshot: r.stopScreenshot,
         ),
     ];
 
@@ -174,6 +180,7 @@ GridRowView _liveRow(
     statusReason: run?.reason ?? progress?.reason,
     wait: wait != null && wait.isRetrying ? wait : null,
     security: _liveSecurity(id, run, security),
+    stopScreenshot: run?.screenshot,
   );
 }
 
@@ -374,6 +381,14 @@ class VariantGrid extends StatelessWidget {
                     Flexible(child: Text(_statusText(r), style: caption)),
                   ],
                 ),
+                if (r.stopScreenshot case final shot?)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                    onPressed: () => showStoppedPage(context, shot,
+                        title: '${r.control ? 'control' : r.id} stopped at step ${r.statusStep}'),
+                    child: const Text('Page it stopped on'),
+                  ),
                 if (r.wait != null)
                   Text('waiting ${r.wait!.waitSeconds} s for spam protection',
                       style: FuzzText.caption.copyWith(color: c.textSecondary)),

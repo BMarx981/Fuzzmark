@@ -208,6 +208,8 @@ def _cmd_run(args: argparse.Namespace) -> None:
         _exit_refused(exc)
     json.dump(result.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
+    if result.control_stopped:
+        sys.exit(1)
 
 
 def _cmd_check(args: argparse.Namespace) -> None:

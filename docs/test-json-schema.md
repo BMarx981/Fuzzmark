@@ -52,6 +52,24 @@ The runner walks the flow in order, top to bottom. To run the same flow with
 other field values, give the test `variants` rather than saving a copy per
 value.
 
+### When a step cannot run
+
+A step the page can't carry out, such as a click on an element the page no
+longer has, stops the flow in that context. The run's `stops` lists each
+stop with its `step_index`, a `reason` (`nothing on the page matches
+<selector>` when the element is missing, else the browser's message), the
+page's `url`, and `screenshot_path`, a full-page screenshot of where the flow
+got to, under `_stopped/` in the run folder. That screenshot is shown, never
+compared or approved. A stop in the flow as written fails the run:
+`fuzzmark run` and `fuzzmark check` exit 1. A run that does not stop has no
+`stops` key.
+
+When a run of the flow captured more than one page, or stopped, each capture
+in the result carries its page's `url`, and the report shows the control's
+captures in step order as a strip of pages with their verdicts, ending with
+the page it stopped on. A run whose captures all show one page keeps the
+result it had before.
+
 ## Step kinds
 
 Every step is a JSON object whose `kind` selects which other fields apply.
@@ -422,8 +440,11 @@ a fresh browser context. `fuzzmark run` and `fuzzmark check` take
   after a value the form should refuse.
 - **A step that cannot run stops that variant, not the run.** When the flow
   goes on to a page a refused value never reaches, the variant ends at that
-  step and keeps the results it had. The same failure in the control fails
-  the run, as in a test without variants.
+  step and keeps the results it had, and its row links to the page it
+  stopped on. The same failure in the control fails the run, as in a test
+  without variants (see [When a step cannot run](#when-a-step-cannot-run)),
+  and the variants are not run: each is `skipped` with reason
+  `control-stopped`.
 - **The environment guard checks every variant before the browser starts.**
   One refusal refuses the whole run and names the variant.
 - **A choice the page can't take stops that variant.** Before an interact

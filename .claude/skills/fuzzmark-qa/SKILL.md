@@ -109,6 +109,10 @@ form, so say how many submissions there will be before starting a long one.
   control was spent. Report how many and the reason (`skipped_by_reason`);
   they are not passes. **Stopped variants** could not finish the flow, often
   because a refused value never reaches the next page; report the step.
+- **A stopped flow.** When the report has `stops` with a `stop_note`, the
+  flow as written could not finish, so the run failed: report the step, the
+  reason, and the page's URL. The report shows the page it stopped on. Any
+  variants were skipped as `control-stopped`.
 - **Captures belong to a variant.** Pass `variant` to `view_capture`; without
   it you see the control's. `approve_baseline` approves only the control's
   captures unless you pass `variants`. Name a variant there only after the

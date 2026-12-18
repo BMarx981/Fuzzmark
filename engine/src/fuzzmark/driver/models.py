@@ -119,6 +119,13 @@ VARIANT_STOPPED = "stopped"
 VARIANT_SKIPPED = "skipped"
 VARIANT_STATUSES = (VARIANT_RAN, VARIANT_STOPPED, VARIANT_SKIPPED)
 
+SKIP_CONTROL_STOPPED = "control-stopped"
+
+
+def page_url(url: str) -> str:
+    """`url` without the part after `#`, which names a place on the same page."""
+    return url.split("#", 1)[0]
+
 
 def drop_untagged(item: dict) -> dict:
     """Remove the keys only a test with variants sets, so other results keep their shape."""
@@ -325,6 +332,8 @@ class SkippedRun:
     An earlier context met a limit at `step_index` that every further submit
     there would fail or raise: `reason` is `spam-limit` (Honeypot asked for
     more than the retry cap) or `rate-limited` (the site's flood control).
+    `control-stopped` means the control could not finish its flow at
+    `step_index`, so no variant runs.
     """
 
     step_index: int
@@ -429,9 +438,12 @@ class VariantRun:
     failed_requests: int = 0
     security: tuple[str, ...] = ()
     interact: dict[str, InteractOverride] = field(default_factory=dict)
+    screenshot: Optional[str] = None
 
     def to_dict(self) -> dict:
         out = asdict(self)
+        if self.screenshot is None:
+            del out["screenshot"]
         out["fill"] = {sel: o.to_dict() for sel, o in self.fill.items()}
         if self.security:
             out["security"] = list(self.security)
@@ -547,8 +559,29 @@ class OutcomeResult:
 
 
 @dataclass(frozen=True)
+class StopRecord:
+    """Where a run of the flow in one context stopped: a step that could not run.
+
+    `screenshot_path` is the page it stopped on, taken for the report and
+    never compared or approved; it is None when the page could not be
+    photographed.
+    """
+
+    step_index: int
+    reason: str
+    url: str
+    screenshot_path: Optional[str] = None
+    viewport: Optional[str] = None
+    variant: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class CaptureArtifact:
-    """A screenshot produced by a `capture` step."""
+    """A screenshot produced by a `capture` step.
+
+    `url` is the page it shows. `RunResult.to_dict` writes it only for a run
+    that crossed pages or stopped, so a one-page run keeps its shape.
+    """
 
     name: str
     step_index: int
@@ -556,6 +589,7 @@ class CaptureArtifact:
     masks: tuple[MaskRegion, ...] = ()
     viewport: Optional[str] = None
     variant: Optional[str] = None
+    url: Optional[str] = None
 
     def to_dict(self) -> dict:
         out: dict = {
@@ -593,6 +627,11 @@ class RunResult:
     with; a run that filled none leaves the key out. `security_findings`
     are the payloads the oracles saw land, and `dialogs` the other dialogs
     pages opened; each key is left out when its list is empty.
+
+    `stops` has one record per context whose flow stopped at a step that
+    could not run, the control's included, with the page it stopped on; it
+    is left out when empty. When a run of the flow captured more than one
+    page, or any stopped, each capture carries its page's `url`.
     """
 
     test_name: str
@@ -612,6 +651,20 @@ class RunResult:
     payload_tokens: list[PayloadToken] = field(default_factory=list)
     security_findings: list[SecurityFinding] = field(default_factory=list)
     dialogs: list[DialogRecord] = field(default_factory=list)
+    stops: list[StopRecord] = field(default_factory=list)
+
+    @property
+    def crosses_pages(self) -> bool:
+        """Whether a run of the flow in one context captured more than one page."""
+        pages: dict[tuple, set[str]] = {}
+        for c in self.captures:
+            if c.url is not None:
+                pages.setdefault((c.viewport, c.variant), set()).add(page_url(c.url))
+        return any(len(urls) > 1 for urls in pages.values())
+
+    @property
+    def control_stopped(self) -> bool:
+        return any(s.variant is None for s in self.stops)
 
     @property
     def failed_assertions(self) -> list[AssertionResult]:
@@ -628,9 +681,13 @@ class RunResult:
     def to_dict(self) -> dict:
         out = asdict(self)
         del out["variants"]
-        for key in ("payload_tokens", "security_findings", "dialogs"):
+        for key in ("payload_tokens", "security_findings", "dialogs", "stops"):
             if not out[key]:
                 del out[key]
+        with_urls = self.crosses_pages or bool(self.stops)
+        for capture in out["captures"]:
+            if not with_urls or capture["url"] is None:
+                del capture["url"]
         for items in out.values():
             if isinstance(items, list):
                 for item in items:

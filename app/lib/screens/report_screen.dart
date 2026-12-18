@@ -9,6 +9,7 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'diff_viewer.dart';
+import 'page_strip.dart';
 import 'variant_grid.dart';
 
 /// A capture as approval sees it: its name in one variant. Its viewports
@@ -317,6 +318,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                   children: [
                     if (security.isNotEmpty || dialogs.isNotEmpty)
                       SecurityFindingsPanel(findings: security, dialogs: dialogs),
+                    if (report.strips.isNotEmpty && _inRows(null))
+                      PageStripsPanel(strips: report.strips),
                     if (report.variants.isNotEmpty)
                       VariantGrid(
                         rows: gridRowsFromReport(report),

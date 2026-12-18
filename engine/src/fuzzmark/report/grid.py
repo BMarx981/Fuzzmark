@@ -124,7 +124,8 @@ class VariantRow:
     when the test names no viewports. `status`, `status_step`, and
     `status_reason` say whether the variant ran, stopped, or was skipped.
     `security_fields` are the selectors the row filled with a security
-    payload.
+    payload. `stop_screenshot` is the page a stopped row stopped on, left out
+    of `to_dict` when there is none.
     """
 
     id: str
@@ -144,6 +145,7 @@ class VariantRow:
     security_fields: tuple[str, ...] = ()
     interact: dict = field(default_factory=dict)
     change: Optional[str] = None
+    stop_screenshot: Optional[str] = None
 
     @property
     def security(self) -> Optional[str]:
@@ -179,6 +181,7 @@ class VariantRow:
         extra = {"security": self.security} if self.security is not None else {}
         if self.interact:
             extra = {**extra, "interact": dict(self.interact), "change": self.change}
+        stop = {"stop_screenshot": self.stop_screenshot} if self.stop_screenshot else {}
         return {
             "id": self.id,
             "control": self.control,
@@ -192,6 +195,7 @@ class VariantRow:
             "status": self.status,
             "status_step": self.status_step,
             "status_reason": self.status_reason,
+            **stop,
             "console_errors": self.console_errors,
             "page_errors": self.page_errors,
             "failed_requests": self.failed_requests,
@@ -273,6 +277,7 @@ def _row(run: dict, vid: str, worst: VariantCell, cells: tuple[VariantCell, ...]
         security_fields=tuple(run.get("security") or ()),
         interact=interact,
         change=change,
+        stop_screenshot=run.get("screenshot"),
     )
 
 

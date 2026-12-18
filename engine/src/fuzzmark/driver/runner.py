@@ -121,6 +121,8 @@ from .models import (
     PayloadToken,
     SecurityFinding,
     SkippedRun,
+    SKIP_CONTROL_STOPPED,
+    StopRecord,
     SpamCheck,
     Test,
     Variant,
@@ -655,12 +657,58 @@ class _ChoiceRefused(Exception):
 
 
 class _VariantStopped(Exception):
-    """A step of a variant could not run, so the rest of its flow was left out."""
+    """A step could not run, so the rest of the flow in that context was left out.
 
-    def __init__(self, step_index: int, reason: str) -> None:
+    `url` is the page the flow stopped on and `screenshot` its picture, or
+    None when it could not be taken.
+    """
+
+    def __init__(
+        self, step_index: int, reason: str, url: str = "", screenshot: Optional[str] = None
+    ) -> None:
         super().__init__(reason)
         self.step_index = step_index
         self.reason = reason
+        self.url = url
+        self.screenshot = screenshot
+
+
+_STOPS_DIR = "_stopped"
+_STOP_SHOT_TIMEOUT_MS = 10_000
+
+
+def _stopped_at(page, out_dir: Path, step_index: int, reason: str) -> _VariantStopped:
+    """A stop at `step_index`, with a full-page screenshot of where the flow got to."""
+    url = ""
+    try:
+        url = page.url
+    except Exception:  # noqa: BLE001
+        pass
+    path = out_dir / _STOPS_DIR / f"step-{step_index}.png"
+    shot: Optional[str] = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(path), full_page=True, timeout=_STOP_SHOT_TIMEOUT_MS)
+        shot = str(path)
+    except Exception:  # noqa: BLE001
+        shot = None
+    return _VariantStopped(step_index, reason, url, shot)
+
+
+def _stop_reason(page, step: FlowStep, exc: BaseException) -> str:
+    """Why `step` could not run: the element it names is missing, else the browser's first line."""
+    if step.selector is not None and matches_nothing(page, step.selector):
+        return f"nothing on the page matches {step.selector}"
+    lines = str(exc).strip().splitlines()
+    return lines[0] if lines else "the step failed"
+
+
+def matches_nothing(page, selector: str) -> bool:
+    """Whether no element on the page matches `selector`; False when that can't be told."""
+    try:
+        return page.locator(selector).count() == 0
+    except Exception:  # noqa: BLE001
+        return False
 
 
 @dataclass
@@ -984,6 +1032,13 @@ def run_flow(
     used. The resolved session path is replayed into each per-viewport context
     so authenticated flows reuse the captured cookies and origins.
 
+    A step that cannot run stops the flow in that context: the run records
+    the step, why, and a full-page screenshot of the page it stopped on in
+    `RunResult.stops`, never compared or approved. When the control stops,
+    the variants are not run and are listed in `skipped_runs` as
+    `control-stopped`. A cancelled job, a guard refusal, or a browser that
+    went away still raises.
+
     `on_event` (optional) receives progress events as the flow runs — see the
     `event=...` strings below. `cancel` (optional) is a `threading.Event`
     polled between steps; setting it makes the next step raise `JobCancelled`,
@@ -1050,6 +1105,8 @@ def run_flow(
     payload_tokens: list[PayloadToken] = []
     security_findings: list[SecurityFinding] = []
     dialogs: list[DialogRecord] = []
+    stops: list[StopRecord] = []
+    control_stop: list[int] = []
     sources = token_sources(test, guard.security_labels)
     limits = _RateLimits()
 
@@ -1070,7 +1127,7 @@ def run_flow(
     tagged: tuple[list, ...] = (
         captures, console_errors, failed_requests, spam_checks,
         outcomes, blocked_requests, sandbox_requests, skipped_runs,
-        security_findings, dialogs,
+        security_findings, dialogs, stops,
     )
 
     def _run_variant(browser, variant: Optional[Variant]) -> None:
@@ -1083,6 +1140,7 @@ def run_flow(
             if on_event is not None:
                 emit = lambda event: on_event({**event, "variant": vid})
         marks = [len(items) for items in tagged]
+        skips_mark = len(skipped_runs)
         errors_mark = (len(console_errors), len(page_errors), len(failed_requests))
         stopped: Optional[_VariantStopped] = None
         row_id = vid or DEFAULT_VARIANT
@@ -1092,6 +1150,8 @@ def run_flow(
         for vp in viewports:
             viewport_tag = vp.name if tag_with_viewport else None
             spent = limits.blocking()
+            if variant is not None and control_stop:
+                spent = (control_stop[0], SKIP_CONTROL_STOPPED)
             if spent is not None:
                 skip = SkippedRun(step_index=spent[0], reason=spent[1], viewport=viewport_tag)
                 skipped_runs.append(skip)
@@ -1143,6 +1203,28 @@ def run_flow(
                 )
             except _VariantStopped as exc:
                 stopped = stopped or exc
+                stops.append(
+                    StopRecord(
+                        step_index=exc.step_index,
+                        reason=exc.reason,
+                        url=exc.url,
+                        screenshot_path=exc.screenshot,
+                        viewport=viewport_tag,
+                    )
+                )
+                _emit(
+                    emit,
+                    {
+                        "event": "stopped",
+                        "index": exc.step_index,
+                        "reason": exc.reason,
+                        "url": exc.url,
+                        "screenshot_path": exc.screenshot,
+                        "viewport": viewport_tag,
+                    },
+                )
+                if variant is None and not control_stop:
+                    control_stop.append(exc.step_index)
             except GuardRefused as exc:
                 if vid is None:
                     raise
@@ -1159,7 +1241,7 @@ def run_flow(
 
         if not test.has_control:
             return
-        skips = skipped_runs[marks[-1]:]
+        skips = skipped_runs[skips_mark:]
         status, at, reason = VARIANT_RAN, None, None
         if stopped is not None:
             status, at, reason = VARIANT_STOPPED, stopped.step_index, stopped.reason
@@ -1186,6 +1268,7 @@ def run_flow(
                 page_errors=len(page_errors) - errors_mark[1],
                 failed_requests=len(failed_requests) - errors_mark[2],
                 security=_security_selectors(test, variant, guard),
+                screenshot=stopped.screenshot if stopped is not None else None,
             )
         )
         done = {"variant": row_id, "index": at, "reason": reason}
@@ -1223,6 +1306,7 @@ def run_flow(
         payload_tokens=payload_tokens,
         security_findings=security_findings,
         dialogs=dialogs,
+        stops=stops,
     )
 
 
@@ -1287,8 +1371,9 @@ def _run_one_viewport(
 ) -> None:
     """Run the flow once in a fresh context.
 
-    With `variant` set, `expect` steps are left out and a step the browser
-    cannot run raises `_VariantStopped`, unless the browser itself is gone.
+    With `variant` set, `expect` steps are left out. A step the browser
+    cannot run raises `_VariantStopped` with a screenshot of the page,
+    unless the browser itself is gone.
     """
     from playwright.sync_api import Error as PlaywrightError
 
@@ -1533,16 +1618,14 @@ def _run_one_viewport(
             )
         _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
     except PlaywrightError as exc:
-        if variant is None or not browser.is_connected():
+        if not browser.is_connected():
             raise
         _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
-        message = str(exc).strip().splitlines()
-        raise _VariantStopped(
-            state.step_index, message[0] if message else "the step failed"
-        ) from exc
+        reason = _stop_reason(page, test.flow[state.step_index], exc)
+        raise _stopped_at(page, out_dir, state.step_index, reason) from exc
     except _ChoiceRefused as exc:
         _flush_pending(state, REASON_NO_SUBMIT, viewport_tag=viewport_tag, on_event=on_event)
-        raise _VariantStopped(state.step_index, exc.reason) from exc
+        raise _stopped_at(page, out_dir, state.step_index, exc.reason) from exc
     finally:
         context.close()
 
@@ -1746,6 +1829,7 @@ def _execute_step(
                 screenshot_path=str(path),
                 masks=masks,
                 viewport=viewport_tag,
+                url=page.url,
             )
         )
         _emit(

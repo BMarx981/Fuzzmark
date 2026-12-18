@@ -100,7 +100,9 @@ class Report:
     then outcome verdict, then `clean` for a security payload row with no
     finding, else by why a row has none (`stopped`, `skipped`, `not-judged`).
     `security_findings` and `dialogs` are the run's, and are left out of
-    `to_dict` when empty.
+    `to_dict` when empty. So are `stops`, where a run of the flow stopped,
+    each with the page it stopped on, and `strips`, the control's captures
+    in step order for a flow that crossed pages or stopped (see `strip.py`).
     """
 
     test_name: str
@@ -119,6 +121,8 @@ class Report:
     security_findings: list[dict] = field(default_factory=list)
     dialogs: list[dict] = field(default_factory=list)
     variants: list[VariantRow] = field(default_factory=list)
+    stops: list[dict] = field(default_factory=list)
+    strips: list[dict] = field(default_factory=list)
     output_dir: str = ""
     index_path: str = ""
 
@@ -186,6 +190,10 @@ class Report:
             out["security_findings"] = list(self.security_findings)
         if self.dialogs:
             out["dialogs"] = list(self.dialogs)
+        if self.stops:
+            out["stops"] = list(self.stops)
+        if self.strips:
+            out["strips"] = list(self.strips)
         if self.variants:
             out["variants"] = [v.to_dict() for v in self.variants]
             out["variant_counts"] = self.variant_counts

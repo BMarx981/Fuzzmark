@@ -43,7 +43,12 @@ class CheckResult:
 
     @property
     def passed(self) -> bool:
-        return not self.failing and not self.failed_assertions and not self.findings
+        return (
+            not self.failing
+            and not self.failed_assertions
+            and not self.findings
+            and not self.run.control_stopped
+        )
 
 
 def check_test(
@@ -90,8 +95,10 @@ def check_test(
         each undetermined outcome as `step <index> undetermined (<reason>)`,
         which does not fail the gate. `skipped` describes each context the
         runner did not start as `step <index> skipped (<reason>)`, which does
-        not fail it either, and neither does `stopped`, each variant whose
-        flow could not go on as `step <index> stopped`. A finding in any
+        not fail it either. `stopped` lists each variant whose flow could
+        not go on as `step <index> stopped[<variant>]`, or for a test
+        without variants each context as `step <index> stopped`; a variant's
+        stop does not fail the gate, but the control's does. A finding in any
         variant fails the gate, the control included, and so does a security
         finding, listed as `step <index> <kind>`. Labels are tagged
         `[<variant>]` and `@<viewport>` when set.
@@ -142,6 +149,10 @@ def check_test(
         for v in run.variants
         if v.status == VARIANT_STOPPED
     )
+    if not run.variants:
+        stopped += tuple(
+            _tag(f"step {s.step_index} stopped", {"viewport": s.viewport}) for s in run.stops
+        )
     return CheckResult(
         run=run,
         report=report,

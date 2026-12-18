@@ -9,7 +9,9 @@ Captures tagged with a `viewport` are grouped under per-viewport sections with
 their own verdict summaries; untagged captures render in a single flat list as
 before. A test with variants puts their grid first and groups captures by
 variant instead. Security findings come first, one card each, linked to the
-capture nearest where they fired.
+capture nearest where they fired. A flow that crossed pages or stopped gets
+a strip of the control's captures in step order, ending with the page it
+stopped on, if it did; that screenshot is shown, never compared.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from ..compare import DEFAULT_THRESHOLD, MaskRegion, compare_images
 from ..driver.models import DEFAULT_VARIANT, VARIANT_RAN, VARIANT_SKIPPED, VARIANT_STOPPED
 from ..driver.oracles import MARKUP_INJECTED, SCRIPT_EXECUTED, SECURITY_KINDS, SQL_ERROR
 from .grid import CLEAN, NOT_JUDGED, VERDICT_ORDER, VariantCell, VariantRow, choice_text, variant_grid
+from .strip import STRIP_STOP, page_strips
 from .models import (
     ACCEPTED_INVALID,
     ASSERTION_FAILED,
@@ -83,6 +86,14 @@ def render_report(
         )
         for capture in run_result.get("captures", [])
     ]
+    copied: dict[str, str] = {}
+    stops = [_copy_stop(s, images_dir, copied) for s in run_result.get("stops") or []]
+    runs = [
+        {**r, "screenshot": _copy_image(r["screenshot"], images_dir, copied)}
+        if r.get("screenshot")
+        else r
+        for r in run_result.get("variants") or []
+    ]
 
     report = Report(
         test_name=run_result.get("test_name", ""),
@@ -101,11 +112,15 @@ def render_report(
         security_findings=list(run_result.get("security_findings") or []),
         dialogs=list(run_result.get("dialogs") or []),
         variants=variant_grid(
-            run_result.get("variants") or [],
+            runs,
             [e.to_dict() for e in entries],
             run_result.get("outcomes") or [],
             run_result.get("skipped_runs") or [],
             run_result.get("security_findings") or [],
+        ),
+        stops=stops,
+        strips=page_strips(
+            run_result.get("captures", []), [e.to_dict() for e in entries], stops
         ),
         output_dir=str(out_dir),
     )
@@ -129,6 +144,34 @@ def _copy_outcome(outcome: dict, images_dir: Path) -> dict:
     dst = images_dir / f"{key}.png"
     shutil.copyfile(src, dst)
     return {**outcome, "screenshot_path": str(dst)}
+
+
+def _copy_stop(stop: dict, images_dir: Path, copied: dict[str, str]) -> dict:
+    """Copy the page a stop stopped on into the report and point the record at the copy."""
+    src = stop.get("screenshot_path")
+    if not src:
+        return dict(stop)
+    return {**stop, "screenshot_path": _copy_image(src, images_dir, copied, stop)}
+
+
+def _copy_image(
+    src: str, images_dir: Path, copied: dict[str, str], stop: Optional[dict] = None
+) -> Optional[str]:
+    """Copy a stop's screenshot once; None when the file is gone."""
+    if src in copied:
+        return copied[src]
+    if not Path(src).exists():
+        return None
+    stop = stop or {}
+    key = _image_key(
+        f"stopped-step-{stop.get('step_index', len(copied))}",
+        stop.get("viewport"),
+        stop.get("variant"),
+    )
+    dst = images_dir / f"{key}.png"
+    shutil.copyfile(src, dst)
+    copied[src] = str(dst)
+    return str(dst)
 
 
 def _masks_for(
@@ -284,10 +327,53 @@ def _render_html(report: Report) -> str:
         + _assertion_chips(report)
         + _outcome_chips(report),
         environment=_render_environment(report),
-        security=_render_security(report, base),
+        security=_render_security(report, base) + _render_strips(report, base),
         sections=sections or '<p class="empty">No captures in this run.</p>',
         errors=errors_html,
     )
+
+
+def _render_strips(report: Report, base: Path) -> str:
+    """The control's pages in step order, and where it stopped."""
+    if not report.strips:
+        return ""
+    parts = ['<section class="errors strips" id="pages"><h2>Pages</h2>']
+    for strip in report.strips:
+        if strip.get("viewport"):
+            parts.append(f'<h3>{html.escape(strip["viewport"])}</h3>')
+        figures = []
+        for item in strip["items"]:
+            where = f'step {item["step_index"]} &middot; {html.escape(_path_of(item.get("url")))}'
+            if item["kind"] == STRIP_STOP:
+                shot = item.get("screenshot_path")
+                picture = (
+                    _img(shot, base, "the page it stopped on")
+                    if shot
+                    else '<div class="no-shot">no screenshot</div>'
+                )
+                figures.append(
+                    f'<figure class="stop">{picture}<figcaption>{where}<br>'
+                    f'<b>Stopped:</b> {html.escape(item.get("reason") or "")}</figcaption></figure>'
+                )
+            else:
+                verdict = item.get("verdict")
+                figures.append(
+                    f'<figure>{_img(item["capture_path"], base, html.escape(item["name"]))}'
+                    f'<figcaption>{where}<br>{html.escape(item["name"])} {_visual_chip(verdict)}'
+                    "</figcaption></figure>"
+                )
+        parts.append('<div class="strip">' + '<span class="arrow">&rarr;</span>'.join(figures) + "</div>")
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def _path_of(url: Optional[str]) -> str:
+    """A URL's path and query, without its scheme and host."""
+    if not url:
+        return ""
+    rest = url.split("://", 1)[-1]
+    slash = rest.find("/")
+    return rest[slash:] if slash >= 0 else "/"
 
 
 def _render_viewport_group(
@@ -350,7 +436,9 @@ def _render_grid(report: Report) -> str:
                     f'<tr class="field"><th colspan="8">{html.escape(row.field or "")}</th></tr>'
                 )
             previous = key
-        group.append(_render_grid_row(row, row.id in with_captures, row.id in with_outcomes))
+        group.append(
+            _render_grid_row(row, row.id in with_captures, row.id in with_outcomes, Path(report.output_dir))
+        )
     bodies.append(f"<tbody>{''.join(group)}</tbody>")
 
     counts = report.variant_counts
@@ -382,7 +470,7 @@ def _count_chip_class(key: str) -> str:
     return f"chip-outcome-{key}"
 
 
-def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool) -> str:
+def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool, base: Path) -> str:
     name = _row_name(row)
     if has_captures:
         name = f'<a href="#variant-{html.escape(row.id)}">{name}</a>'
@@ -405,7 +493,7 @@ def _render_grid_row(row: VariantRow, has_captures: bool, has_outcomes: bool) ->
         verdict,
         _cell_html(row, lambda c: _visual_chip(c.visual)),
         html.escape(_errors_text(row)),
-        html.escape(_status_text(row)),
+        _status_html(row, base),
     )
     return f'<tr class="{html.escape(row.status)}{finding}">' + "".join(
         f"<td>{c}</td>" for c in cells
@@ -491,6 +579,15 @@ def _errors_text(row: VariantRow) -> str:
         (row.failed_requests, "request"),
     )
     return ", ".join(f"{n} {what}" for n, what in counts if n) or "0"
+
+
+def _status_html(row: VariantRow, base: Path) -> str:
+    """The row's run status, with the page a stopped row stopped on."""
+    text = html.escape(_status_text(row))
+    if row.stop_screenshot:
+        link = html.escape(_rel(row.stop_screenshot, base))
+        text += f' <a href="{link}">page it stopped on</a>'
+    return text
 
 
 def _status_text(row: VariantRow) -> str:
@@ -732,6 +829,7 @@ _SPAM_OUTCOME_TEXT = {
 _SKIP_REASON_TEXT = {
     "spam-limit": "Honeypot asked for longer than the runner's cap",
     "rate-limited": "the site's flood control refused more messages",
+    "control-stopped": "the control could not finish its flow",
 }
 
 
@@ -1066,6 +1164,16 @@ _PAGE = """<!doctype html>
   .errors table {{ width: 100%; border-collapse: collapse; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }}
   .errors th, .errors td {{ text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }}
   .empty {{ color: var(--muted); }}
+  .strips {{ margin-bottom: 24px; overflow-x: auto; }}
+  .strip {{ display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }}
+  .strip figure {{ margin: 0; width: 200px; flex: none; }}
+  .strip img {{ width: 100%; height: 140px; object-fit: cover; object-position: top;
+                border: 1px solid var(--line); border-radius: 4px; background: white; }}
+  .strip figcaption {{ font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }}
+  .strip figure.stop img, .strip .no-shot {{ border: 2px dashed var(--finding); }}
+  .strip .no-shot {{ height: 140px; display: flex; align-items: center; justify-content: center; color: var(--muted); }}
+  .strip figure.stop figcaption b {{ color: var(--finding); }}
+  .strip .arrow {{ align-self: center; color: var(--muted); font-size: 18px; }}
   .environment {{ margin: 8px 0 0; color: var(--muted); font-family: ui-monospace, Menlo, monospace; }}
   .environment b {{ color: var(--fg); }}
 </style>

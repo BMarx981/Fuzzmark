@@ -837,6 +837,7 @@ class RunCapture {
     required this.screenshotPath,
     required this.viewport,
     this.variant,
+    this.url,
   });
 
   final String name;
@@ -845,13 +846,145 @@ class RunCapture {
   final String? viewport;
   final String? variant;
 
+  /// The page the capture shows; the engine sends it only for a run that
+  /// crossed pages or stopped.
+  final String? url;
+
   factory RunCapture.fromJson(Map<String, dynamic> json) => RunCapture(
         name: json['name'] as String,
         stepIndex: (json['step_index'] as num).toInt(),
         screenshotPath: json['screenshot_path'] as String,
         viewport: json['viewport'] as String?,
         variant: json['variant'] as String?,
+        url: json['url'] as String?,
       );
+}
+
+/// Where a run of the flow stopped: a step that could not run, and a picture
+/// of the page it stopped on, which is never compared or approved.
+class RunStop {
+  const RunStop({
+    required this.stepIndex,
+    required this.reason,
+    required this.url,
+    this.screenshotPath,
+    this.viewport,
+    this.variant,
+  });
+
+  final int stepIndex;
+  final String reason;
+  final String url;
+  final String? screenshotPath;
+  final String? viewport;
+  final String? variant;
+
+  factory RunStop.fromJson(Map<String, dynamic> json) => RunStop(
+        stepIndex: (json['step_index'] as num).toInt(),
+        reason: json['reason'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        screenshotPath: json['screenshot_path'] as String?,
+        viewport: json['viewport'] as String?,
+        variant: json['variant'] as String?,
+      );
+}
+
+List<RunStop> _stops(Object? raw) => (raw as List? ?? const [])
+    .whereType<Map>()
+    .map((s) => RunStop.fromJson(s.cast<String, dynamic>()))
+    .toList(growable: false);
+
+/// One picture in a page strip: a capture with its verdict (null before the
+/// report compares it), or the stop with the page it stopped on.
+class PageStripItem {
+  const PageStripItem({
+    required this.isStop,
+    required this.stepIndex,
+    required this.url,
+    this.name,
+    this.verdict,
+    this.imagePath,
+    this.reason,
+  });
+
+  final bool isStop;
+  final int stepIndex;
+  final String? url;
+  final String? name;
+  final String? verdict;
+  final String? imagePath;
+  final String? reason;
+
+  factory PageStripItem.fromJson(Map<String, dynamic> json) {
+    final stop = json['kind'] == 'stop';
+    return PageStripItem(
+      isStop: stop,
+      stepIndex: (json['step_index'] as num).toInt(),
+      url: json['url'] as String?,
+      name: json['name'] as String?,
+      verdict: json['verdict'] as String?,
+      imagePath: (stop ? json['screenshot_path'] : json['capture_path']) as String?,
+      reason: json['reason'] as String?,
+    );
+  }
+}
+
+/// The control's captures in step order at one viewport, for a flow that
+/// crossed pages or stopped.
+class PageStrip {
+  const PageStrip({required this.viewport, required this.items});
+
+  final String? viewport;
+  final List<PageStripItem> items;
+
+  factory PageStrip.fromJson(Map<String, dynamic> json) => PageStrip(
+        viewport: json['viewport'] as String?,
+        items: (json['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((i) => PageStripItem.fromJson(i.cast<String, dynamic>()))
+            .toList(growable: false),
+      );
+
+  /// The strips a run's result shows before its report: the control's
+  /// captures without verdicts, as the engine builds them for the report.
+  static List<PageStrip> fromRun(List<RunCapture> captures, List<RunStop> stops) {
+    String page(String url) => url.split('#').first;
+    final mine = captures.where((c) => c.variant == null).toList();
+    final ends = stops.where((s) => s.variant == null).toList();
+    final viewports = <String?>{...mine.map((c) => c.viewport), ...ends.map((s) => s.viewport)};
+    return [
+      for (final vp in viewports)
+        if (_strip(mine.where((c) => c.viewport == vp).toList(),
+                ends.where((s) => s.viewport == vp).firstOrNull, page)
+            case final strip?)
+          PageStrip(viewport: vp, items: strip),
+    ];
+  }
+
+  static List<PageStripItem>? _strip(
+      List<RunCapture> captures, RunStop? stop, String Function(String) page) {
+    final pages = {for (final c in captures) if (c.url != null) page(c.url!)};
+    if (pages.length < 2 && stop == null) return null;
+    captures.sort((a, b) => a.stepIndex.compareTo(b.stepIndex));
+    return [
+      for (final c in captures)
+        PageStripItem(
+          isStop: false,
+          stepIndex: c.stepIndex,
+          url: c.url,
+          name: c.name,
+          imagePath: c.screenshotPath,
+        ),
+      if (stop != null)
+        PageStripItem(
+          isStop: true,
+          stepIndex: stop.stepIndex,
+          url: stop.url,
+          imagePath: stop.screenshotPath,
+          reason: stop.reason,
+        ),
+    ];
+  }
 }
 
 class RunConsoleMessage {
@@ -1075,11 +1208,15 @@ class RunVariant {
     this.pageErrors = 0,
     this.failedRequests = 0,
     this.security = const [],
+    this.screenshot,
   });
 
   final String id;
   final Map<String, ({String value, String? expect})> fill;
   final Map<String, ChoiceOverride> interact;
+
+  /// The page a stopped run stopped on.
+  final String? screenshot;
 
   /// The selectors this run filled with a security payload.
   final List<String> security;
@@ -1116,6 +1253,7 @@ class RunVariant {
         security: (json['security'] as List? ?? const [])
             .whereType<String>()
             .toList(growable: false),
+        screenshot: json['screenshot'] as String?,
       );
 }
 
@@ -1191,10 +1329,14 @@ class VariantGridRow {
     this.security,
     this.change,
     this.interact = const {},
+    this.stopScreenshot,
   });
 
   final String id;
   final bool control;
+
+  /// The page a stopped row stopped on.
+  final String? stopScreenshot;
 
   /// What the row's interact override did to a checkbox or radio, or
   /// `(empty option)`; null for a fill override or a select's other values.
@@ -1241,6 +1383,7 @@ class VariantGridRow {
         security: json['security'] as String?,
         change: json['change'] as String?,
         interact: _interact(json['interact']),
+        stopScreenshot: json['stop_screenshot'] as String?,
       );
 }
 
@@ -1264,9 +1407,16 @@ class RunResult {
     this.variants = const [],
     this.securityFindings = const [],
     this.dialogs = const [],
+    this.stops = const [],
   });
 
   final String testName;
+
+  /// Where a run of the flow stopped, the control's included.
+  final List<RunStop> stops;
+
+  /// Whether the flow as written could not finish, which fails the run.
+  bool get controlStopped => stops.any((s) => s.variant == null);
 
   /// One row per variant, the control first; empty for a test without any.
   final List<RunVariant> variants;
@@ -1318,6 +1468,7 @@ class RunResult {
       variants: _runVariants(result['variants']),
       securityFindings: _securityFindings(result['security_findings']),
       dialogs: _dialogs(result['dialogs']),
+      stops: _stops(result['stops']),
       runDir: json['run_dir'] as String,
       resultPath: json['result_path'] as String,
       raw: result,
@@ -1387,9 +1538,18 @@ class RunReport {
     this.variantCounts = const {},
     this.securityFindings = const [],
     this.dialogs = const [],
+    this.stops = const [],
+    this.strips = const [],
   });
 
   final List<RunSecurityFinding> securityFindings;
+
+  /// Where a run of the flow stopped, each with the page it stopped on.
+  final List<RunStop> stops;
+
+  /// The control's captures in step order, for a flow that crossed pages or
+  /// stopped; empty for any other.
+  final List<PageStrip> strips;
 
   /// Dialogs the page opened by itself; never findings.
   final List<RunDialog> dialogs;
@@ -1460,6 +1620,11 @@ class RunReport {
           .toList(growable: false),
       securityFindings: _securityFindings(report['security_findings']),
       dialogs: _dialogs(report['dialogs']),
+      stops: _stops(report['stops']),
+      strips: (report['strips'] as List? ?? const [])
+          .whereType<Map>()
+          .map((s) => PageStrip.fromJson(s.cast<String, dynamic>()))
+          .toList(growable: false),
       variantCounts: (report['variant_counts'] as Map? ?? const {})
           .map((k, v) => MapEntry(k as String, (v as num).toInt())),
       novalidate: report['novalidate'] == true,

@@ -414,6 +414,7 @@ const _spamOutcomeText = {
 const _skipReasonText = {
   'spam-limit': "Honeypot asked for longer than the runner's cap",
   'rate-limited': "the site's flood control refused more messages",
+  'control-stopped': 'the control could not finish its flow',
 };
 
 /// Why a run or variant was not started, in words.
