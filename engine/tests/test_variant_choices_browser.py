@@ -18,7 +18,9 @@ from fuzzmark.driver import (
     parse_test,
     run_flow,
 )
+from fuzzmark.extractor import extract_fields
 from fuzzmark.report import render_report
+from fuzzmark.suggestions import suggest_all
 
 pytestmark = pytest.mark.browser
 
@@ -131,3 +133,60 @@ def test_rows_and_the_report_show_what_each_variant_chose(tmp_path: Path, fixtur
     for text in ("no radio chosen", "#edit-contact-phone chosen", "left as the page set it",
                  "unchecked", "(empty option)", "&#x27;complaint&#x27;"):
         assert text in page, text
+
+
+def _chip_variants(fields, flow: list[dict]) -> tuple[list[dict], dict[str, tuple]]:
+    """A variant for every select, checkbox, and radio chip, made the way the
+    app and the agent make one: under the flow step's selector (for a radio,
+    the radio the flow selects), with the chip's own `expect`. A chip that
+    does what the flow already does is left out, and a group's chips once.
+    Returns the variants and each one's chip expectation and novalidate need."""
+    steps = {s["selector"]: s for s in flow if s["kind"] == "interact"}
+    radios = {f.selector: f.name for f in fields if f.kind == "input" and f.type == "radio"}
+    chosen = {radios[s]: s for s, step in steps.items() if s in radios and step["action"] == "check"}
+    variants, expected, seen = [], {}, set()
+    for selector, chips in suggest_all(fields).items():
+        for chip in chips:
+            if chip.interact is None:
+                continue
+            key, value = chip.interact
+            target = chosen[radios[selector]] if selector in radios else selector
+            step = steps.get(target)
+            if step is None or (key, value) in {("action", step["action"]), ("select", target)}:
+                continue
+            if (target, key, value) in seen:
+                continue
+            seen.add((target, key, value))
+            vid = f"{target.lstrip('#')}-{len(variants)}"
+            override = {key: value, **({"expect": chip.expect} if chip.expect else {})}
+            variants.append({"id": vid, "interact": {target: override}})
+            expected[vid] = (chip.expect, chip.needs_novalidate)
+    return variants, expected
+
+
+@pytest.mark.parametrize("novalidate", [False, True])
+def test_every_chip_gives_its_expected_outcome(tmp_path: Path, fixture_http_url: str, novalidate: bool) -> None:
+    url = f"{fixture_http_url}/outcome/choices"
+    flow = [
+        *_flow(fixture_http_url)[:5],
+        {"kind": "interact", "selector": "#edit-priority-normal", "action": "check"},
+        *_flow(fixture_http_url)[5:],
+    ]
+    variants, expected = _chip_variants(extract_fields(url), flow)
+    assert len(variants) == 9, variants
+    raw = {"name": "chips", "flow": flow, "variants": variants, **({"novalidate": True} if novalidate else {})}
+    result = run_flow(parse_test(raw), tmp_path, viewport=(800, 900))
+
+    judged = {o.variant or "default": (o.outcome, o.verdict) for o in result.outcomes}
+    runs = {v.id: v for v in result.variants}
+    assert judged.pop("default") == (ACCEPTED, VERDICT_PASS)
+    for vid, (expect, needs_novalidate) in expected.items():
+        if needs_novalidate and not novalidate:
+            assert (runs[vid].status, runs[vid].reason.split(":")[0]) == ("stopped", OPTION_NOT_OFFERED), vid
+            assert vid not in judged
+        elif expect is None:
+            assert runs[vid].status == "ran" and vid not in judged, vid
+        else:
+            assert judged.pop(vid) == (expect, VERDICT_PASS), (vid, runs[vid].interact)
+    assert judged == {}
+    assert sorted(e for e, _ in expected.values() if e) == [ACCEPTED] * 4 + [REJECTED] * 4
