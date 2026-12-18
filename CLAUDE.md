@@ -25,7 +25,7 @@ site under test.
 cd engine
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -e '.[test]'
 playwright install chromium
 ```
 
@@ -34,9 +34,21 @@ playwright install chromium
 - Smoke test: `fuzzmark extract "file://$(pwd)/fixtures/form.html"` — expect 6
   fields (`email`, `fullname`, `zip`, `age`, `state`, `message`); the hidden
   input and submit button are skipped.
-- Tests: run `pytest` from `engine/`; add `--run-browser` for the browser
-  tests. `tests/test_security_dod.py` runs each breakage payload 3 times;
-  set `FUZZMARK_SECURITY_TRIALS=20` for the spec's full gate (several minutes).
+- Tests: run `pytest -n auto` from `engine/` (pytest-xdist, one worker per
+  core; each worker has its own fixture server). Add `--run-browser` for the
+  browser tests and `--run-gate` for the security oracles' definition of
+  done (`tests/test_security_dod.py`, each breakage payload 3 times; set
+  `FUZZMARK_SECURITY_TRIALS=20` for the spec's full gate). A test must not
+  share a port, file, or directory with another test: use port 0 and
+  `tmp_path`.
+- Which tests to run:
+  - Each step: the non-browser suite, plus the browser tests for the
+    modules the step touched.
+  - The full browser suite (`-n auto --run-browser`): after a change to a
+    shared module (`driver/runner.py`, `extractor`, `guard`, `server`), and
+    at acceptance.
+  - The gate (`--run-gate`): at acceptance, and after a change to the
+    oracles or the security payloads.
 - Run the smoke test after any change to `extractor` or `cli`.
 - App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
   `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.

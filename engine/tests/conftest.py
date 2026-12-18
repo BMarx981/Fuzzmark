@@ -23,6 +23,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Run tests marked `browser` (requires a Playwright Chromium install).",
     )
     parser.addoption(
+        "--run-gate",
+        action="store_true",
+        default=False,
+        help="Run tests marked `gate`: the security oracles' definition of done.",
+    )
+    parser.addoption(
         "--run-sim",
         action="store_true",
         default=False,
@@ -36,6 +42,8 @@ def pytest_collection_modifyitems(
     skips: list[tuple[str, pytest.MarkDecorator]] = []
     if not config.getoption("--run-browser"):
         skips.append(("browser", pytest.mark.skip(reason="needs --run-browser")))
+    if not config.getoption("--run-gate"):
+        skips.append(("gate", pytest.mark.skip(reason="needs --run-gate")))
     if not config.getoption("--run-sim"):
         skips.append(("simulator", pytest.mark.skip(reason="needs --run-sim")))
     if not skips:

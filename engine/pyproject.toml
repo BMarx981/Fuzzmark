@@ -10,6 +10,12 @@ dependencies = [
     "scikit-image>=0.22",
 ]
 
+[project.optional-dependencies]
+test = [
+    "pytest>=8",
+    "pytest-xdist>=3.6",
+]
+
 [project.scripts]
 fuzzmark = "fuzzmark.cli:main"
 
@@ -24,5 +30,6 @@ where = ["src"]
 testpaths = ["tests"]
 markers = [
     "browser: requires a running Chromium; skipped unless --run-browser is passed",
+    "gate: the security oracles' definition of done; skipped unless --run-gate is passed",
     "simulator: requires Xcode + iOS Simulator on macOS; skipped unless --run-sim is passed",
 ]

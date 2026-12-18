@@ -11,8 +11,11 @@ from the fixture server's `/security/` pages, which answer a quote with the
 messages MariaDB, SQLite, and wpdb gave for it. Each run is a variant, so
 each gets a fresh browser context and its own token.
 
-The spec's gate is 20 runs per payload, which takes several minutes, so the
-routine suite runs 3; set `FUZZMARK_SECURITY_TRIALS=20` for the full gate.
+These tests are marked `gate` and run only with `--run-gate` (and
+`--run-browser`): at acceptance, and when the oracles or the security
+payloads change. The spec's gate is 20 runs per payload, which takes several
+minutes, so a gate run does 3; set `FUZZMARK_SECURITY_TRIALS=20` for the full
+gate.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from fuzzmark.driver.oracles import MARKUP_INJECTED, SCRIPT_EXECUTED, SQL_ERROR
 from fuzzmark.suggestions.models import SECURITY
 from fuzzmark.suggestions.tables import TYPE_TABLES
 
-pytestmark = pytest.mark.browser
+pytestmark = [pytest.mark.browser, pytest.mark.gate]
 
 TRIALS = int(os.environ.get("FUZZMARK_SECURITY_TRIALS") or 3)
 
