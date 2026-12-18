@@ -37,6 +37,7 @@ from .discovery import (
     remove_discovery,
     write_discovery,
 )
+from ..driver.walk import close_all_walks
 from .routes import API_VERSION, RouteError, dispatch, parse_job_events_path
 
 
@@ -234,6 +235,7 @@ def serve_forever(
     finally:
         if advertise:
             remove_discovery(path, token)
+        close_all_walks()
         server.server_close()
 
 

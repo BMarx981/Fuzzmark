@@ -17,6 +17,8 @@ comment form on each post.
   page adds on `load`, a related section far down the page that loads its
   text when scrolled into view, and a comment form.
 - `POST /journey/posts/<slug>/comment` answers "Your comment was received."
+- `/journey/login` has a username and a password field.
+- Every page's footer links to another host, which a walk must not follow.
 """
 
 from __future__ import annotations
@@ -55,11 +57,14 @@ _MENU = (
 )
 
 
+_FOOTER = '<footer><a href="http://elsewhere.invalid/" id="elsewhere">Elsewhere</a></footer>'
+
+
 def _page(title: str, body: str, script: str = "") -> bytes:
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         f"<title>{html.escape(title)}</title>{_STYLE}</head>"
-        f"<body>{_MENU}<main>{body}</main>{script}</body></html>"
+        f"<body>{_MENU}<main>{body}</main>{_FOOTER}{script}</body></html>"
     ).encode()
 
 
@@ -158,6 +163,14 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
         order = params.get("order", [""])[0]
         items = [_teaser(s) for s in _ordered(order)[offset:offset + PAGE_SIZE]]
         return 200, "application/json", json.dumps(items).encode(), {}
+    if path == "/journey/login":
+        body = (
+            '<form method="post" action="/journey/login">'
+            '<label for="login-user">Username</label><input id="login-user" name="user">'
+            '<label for="login-pass">Password</label><input id="login-pass" name="pass" type="password">'
+            '<button type="submit" id="login-submit">Log in</button></form>'
+        )
+        return 200, "text/html; charset=utf-8", _page("Log in", body), {}
     if path == "/journey/related":
         return 200, "application/json", b'{"text": "Related posts loaded"}', {}
     if path == "/journey/slow.png":

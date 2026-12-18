@@ -38,6 +38,7 @@ from ..driver import (
     select_variants,
     run_flow as _real_run_flow,
 )
+from ..driver.walk import WalkConfig, WalkError, close_walk, get_walk, open_walk
 from ..extractor import (
     CTA,
     Field,
@@ -1240,6 +1241,59 @@ def _jobs_cancel(job_id: str, _payload: dict) -> dict:
     return {"ok": True, "job_id": job_id}
 
 
+def _walk_config(path: str, project: Project) -> WalkConfig:
+    """A walk's view of the project: its site, first viewport, login, and guard."""
+    viewport = project.viewports[0] if project.viewports else None
+    return WalkConfig(
+        base_url=project.base_url,
+        project_file=path,
+        viewport=(viewport.width, viewport.height) if viewport else (1280, 800),
+        session=_session_arg(project),
+        guard=Guard.for_project(project, project_file=path),
+    )
+
+
+def _walk_call(fn: Callable[[], dict]) -> dict:
+    """Run a walk call, answering a refusal or a failed step with its status."""
+    try:
+        return fn()
+    except WalkError as exc:
+        raise RouteError(exc.status, exc.message) from exc
+    except GuardRefused as exc:
+        raise RouteError(403, str(exc)) from exc
+
+
+def _walks_open(payload: dict) -> dict:
+    """Open a walk on `url`, a page of the project's site.
+
+    Answers with `walk_id`, the `steps` so far (the visit), and `page`: its
+    `url`, `title`, `screenshot` path and `size`, and its `ctas` and
+    `fields` as the extractors give them, each with a `box` on the
+    screenshot, or null when it has no visible box.
+    """
+    path = _require_str(payload, "path")
+    url = _require_str(payload, "url")
+    config = _walk_config(path, _load_project(path))
+    return _walk_call(lambda: open_walk(config, url))
+
+
+def _walks_step(walk_id: str, payload: dict) -> dict:
+    """Run one step in the walk: the step as saved, its index, and the new page."""
+    if "step" not in payload:
+        raise RouteError(400, "missing 'step'")
+    return _walk_call(lambda: get_walk(walk_id).step(payload["step"]))
+
+
+def _walks_rebuild(walk_id: str, payload: dict) -> dict:
+    """Replay `steps` in a fresh browser; each step gets a status, and
+    `failed_at` names the first that no longer works."""
+    return _walk_call(lambda: get_walk(walk_id).rebuild(payload.get("steps")))
+
+
+def _walks_close(walk_id: str, _payload: dict) -> dict:
+    return {"ok": True, "closed": close_walk(walk_id)}
+
+
 Route = Callable[[dict], dict]
 TemplatedRoute = Callable[[str, dict], dict]
 
@@ -1266,6 +1320,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/jobs/extract"): _jobs_extract_start,
     ("POST", "/api/jobs/ctas"): _jobs_ctas_start,
     ("POST", "/api/jobs/suggest"): _jobs_suggest_start,
+    ("POST", "/api/walks"): _walks_open,
 }
 
 
@@ -1274,12 +1329,18 @@ _JOB_CANCEL_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/cancel$")
 _JOB_DONE_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/done$")
 _JOB_EVENTS_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/events$")
 _JOB_LOG_RE = re.compile(r"^/api/jobs/(?P<id>[a-zA-Z0-9_-]+)/log$")
+_WALK_STEPS_RE = re.compile(r"^/api/walks/(?P<id>[a-zA-Z0-9_-]+)/steps$")
+_WALK_REBUILD_RE = re.compile(r"^/api/walks/(?P<id>[a-zA-Z0-9_-]+)/rebuild$")
+_WALK_CLOSE_RE = re.compile(r"^/api/walks/(?P<id>[a-zA-Z0-9_-]+)/close$")
 
 TEMPLATED_ROUTES: list[tuple[str, "re.Pattern[str]", TemplatedRoute]] = [
     ("GET", _JOB_GET_RE, _jobs_get),
     ("GET", _JOB_LOG_RE, _jobs_log),
     ("POST", _JOB_CANCEL_RE, _jobs_cancel),
     ("POST", _JOB_DONE_RE, _jobs_done),
+    ("POST", _WALK_STEPS_RE, _walks_step),
+    ("POST", _WALK_REBUILD_RE, _walks_rebuild),
+    ("POST", _WALK_CLOSE_RE, _walks_close),
 ]
 
 
