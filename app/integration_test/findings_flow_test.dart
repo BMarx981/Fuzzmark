@@ -232,14 +232,14 @@ void main() {
     await _tap(tester, find.text('Add check'));
     await tester.enterText(find.widgetWithText(TextField, 'Text that should be visible'), _successText);
     await tester.pump();
+    await _tap(tester, find.text('Bypass browser validation'));
+    await _settle(tester);
     await _shot(tester, '3-builder');
 
     await _tap(tester, find.text('Save test'));
     await _settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Test name'), 'findings-flow');
     await tester.enterText(find.widgetWithText(TextField, 'Wait after filling, in seconds (optional)'), '6');
-    await _tap(tester, find.text('Bypass browser validation'));
-    await _settle(tester);
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     await _waitFor(tester, find.text('Run now'));
 

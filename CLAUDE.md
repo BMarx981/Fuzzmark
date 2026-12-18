@@ -61,15 +61,22 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: variants for choices
+## Scope guardrails — current phase: from URL to first test, and journeys
 
-- Approved, in progress: the spec's §11, item 16 (variants that override
-  `interact` steps for selects, checkboxes, and radios). One step per
-  commit, in order; the user says "next" to advance. Saved tests without
-  `interact` overrides load, run, and report exactly as before.
-- Future, not scheduled: item 17 (from URL to first test, where a path is
-  a journey from start to finish across pages). It gets its own planning
-  pass with mockups after item 16; don't build toward it.
+- Planned, waiting for approval: the spec's §11, item 17, in 11 steps
+  (scroll and list items, walks, journey builder, journey run and report,
+  journey ideas, starter tests, start from a URL, pages as found, what to
+  do next, agent surfaces, acceptance), with sketches in
+  `docs/item-17-mockups.md`. Don't build until the user approves; then one
+  step per commit, and the user says "next" to advance. Saved tests and
+  projects from before item 17 load, run, and report exactly as before.
+- Future, not scheduled: a recorder that watches the user browse in a
+  separate window and writes the same steps a walk does.
+- Done: variants for choices, the spec's §11, item 16. A variant may
+  override an `interact` step: a select's value, a checkbox's action or
+  `skip`, a radio's chosen radio or `skip`; clicks are never overridden.
+  Saved tests without `interact` overrides load, run, and report exactly
+  as before.
 - Done: MySQL and PostgreSQL rows, the spec's §11, item 15. Messages were
   verified on MySQL 8.0 and PostgreSQL 16; a `sql-error` row exists only
   for a verified message, and an error a parameterized query also raises
