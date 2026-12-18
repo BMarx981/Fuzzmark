@@ -29,6 +29,13 @@ final scannedPagesProvider =
   (ref, projectPath) => ref.watch(apiProvider).listScannedPages(projectPath),
 );
 
+/// Journeys a project's saved scan suggests, by project path. Invalidate it
+/// with [scannedPagesProvider]. Only read it for a project that has a scan.
+final journeyIdeasProvider =
+    FutureProvider.autoDispose.family<List<JourneyIdea>, String>(
+  (ref, projectPath) => ref.watch(apiProvider).journeyIdeas(projectPath),
+);
+
 /// Opens a URL in the user's own browser; false when nothing could open it.
 final openUrlProvider = Provider<Future<bool> Function(Uri)>(
   (ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),

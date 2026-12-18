@@ -154,6 +154,19 @@ class Journey {
   }
 
   Map<String, dynamic> toTest() => {'name': name.trim(), 'flow': flow()};
+
+  /// A journey with [idea]'s steps, each followed by a capture of the page
+  /// it leads to. The walk has not run them yet: rebuild it to see them.
+  factory Journey.fromIdea(JourneyIdea idea) {
+    final journey = Journey(name: idea.name);
+    for (final s in idea.steps) {
+      final action = journey.newAction();
+      journey.add(Map.of(s.step), action,
+          target: s.target, list: s.list, itemSelector: s.itemSelector);
+      journey.addCapture(pageSlug(s.url), action);
+    }
+    return journey;
+  }
 }
 
 /// The page's part of a capture name: the last part of its path, or `home`.

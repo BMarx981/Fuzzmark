@@ -15,6 +15,51 @@ Journey _journey() {
 }
 
 void main() {
+  test('an idea becomes a journey with a capture after each step', () {
+    final idea = JourneyIdea.fromJson({
+      'kind': 'list',
+      'title': 'Home › Blog › Post A',
+      'name': 'blog-journey',
+      'page': 'http://site.test/blog',
+      'steps': [
+        {'step': {'kind': 'visit', 'url': 'http://site.test/'}, 'target': null, 'url': 'http://site.test/'},
+        {
+          'step': {'kind': 'interact', 'selector': '#blog', 'action': 'click'},
+          'target': 'Blog',
+          'url': 'http://site.test/blog',
+        },
+        {
+          'step': {'kind': 'interact', 'selector': '.post-a a', 'action': 'click'},
+          'target': 'Post A',
+          'url': 'http://site.test/blog/post-a',
+          'list': {'selector': 'ul > li > a >> nth=0', 'index': 1, 'count': 4},
+          'item_selector': '.post-a a',
+        },
+      ],
+    });
+    expect(idea.testsForm, isFalse);
+    final j = Journey.fromIdea(idea);
+    expect(j.name, 'blog-journey');
+    expect(j.flow(), [
+      {'kind': 'visit', 'url': 'http://site.test/'},
+      {'kind': 'capture', 'name': 'blog-journey-1-home'},
+      {'kind': 'interact', 'selector': '#blog', 'action': 'click'},
+      {'kind': 'capture', 'name': 'blog-journey-2-blog'},
+      {'kind': 'interact', 'selector': '.post-a a', 'action': 'click'},
+      {'kind': 'capture', 'name': 'blog-journey-3-post-a'},
+    ]);
+    final item = j.steps[4];
+    expect(item.target, 'Post A');
+    expect(item.list!.index, 1);
+    expect(item.itemSelector, '.post-a a');
+    expect(item.followsPosition, isFalse);
+    expect(describeStep(item), 'Click "Post A"');
+    expect(j.undo().map((s) => s.kind), ['interact', 'capture']);
+    expect(JourneyIdea.fromJson({...{
+      'kind': 'form', 'title': 't', 'name': 'n', 'page': 'p', 'steps': const [],
+    }, 'then': 'test-form'}).testsForm, isTrue);
+  });
+
   test('a page slug is the last part of the path, or home', () {
     expect(pageSlug('http://site.test/'), 'home');
     expect(pageSlug('http://site.test'), 'home');

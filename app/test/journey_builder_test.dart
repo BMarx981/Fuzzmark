@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/journey_builder_screen.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
+import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
@@ -208,7 +209,12 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-Future<_Engine> _open(WidgetTester tester, {String start = '$_site/', _Engine? engine}) async {
+Future<_Engine> _open(
+  WidgetTester tester, {
+  String start = '$_site/',
+  _Engine? engine,
+  JourneyIdea? idea,
+}) async {
   tester.view.physicalSize = const Size(1600, 1400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -224,7 +230,8 @@ Future<_Engine> _open(WidgetTester tester, {String start = '$_site/', _Engine? e
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => JourneyBuilderScreen(
                   project: FuzzmarkProject.fromJson(_projectJson),
-                  startUrl: start,
+                  startUrl: idea?.steps.first.url ?? start,
+                  idea: idea,
                   onClose: () => Navigator.of(context).pop(),
                   onProjectUpdated: (_) {},
                   onRunTest: e.ran.add,
@@ -256,7 +263,89 @@ Finder _outline(String selector) => find.byKey(ValueKey('outline-$selector'));
 /// Walks from the home page to the posts list.
 Future<void> _toPosts(WidgetTester tester) => _tapAndSettle(tester, _outline('#read-posts'));
 
+JourneyIdea _idea({String kind = 'list'}) => JourneyIdea.fromJson({
+      'kind': kind,
+      'title': kind == 'list' ? 'Home › Read the posts › Alpha' : 'Home › Read the posts › Alpha › test the form',
+      'name': kind == 'list' ? 'posts-journey' : 'alpha-form-journey',
+      'page': kind == 'list' ? '$_site/posts' : '$_site/posts/alpha',
+      'steps': [
+        {'step': {'kind': 'visit', 'url': '$_site/'}, 'target': null, 'url': '$_site/'},
+        {
+          'step': {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+          'target': 'Read the posts',
+          'url': '$_site/posts',
+        },
+        {
+          'step': {'kind': 'interact', 'selector': '.post-1 a', 'action': 'click'},
+          'target': 'Alpha',
+          'url': '$_site/posts/alpha',
+          'list': {'selector': _position, 'index': 1, 'count': 3},
+          'item_selector': '.post-1 a',
+        },
+      ],
+      if (kind == 'form') 'then': 'test-form',
+    });
+
 void main() {
+  testWidgets('an idea opens with its steps, replayed in a walk before anything is saved', (tester) async {
+    final engine = await _open(tester, idea: _idea());
+    expect(engine.paths('/api/walks'), ['/api/walks']);
+    expect(engine.paths('/rebuild'), ['/api/walks/w1/rebuild']);
+    expect(engine.paths('/steps'), isEmpty);
+    expect(engine.requests.last.$2['steps'], [
+      {'kind': 'visit', 'url': '$_site/'},
+      {'kind': 'capture', 'name': 'posts-journey-1-home'},
+      {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+      {'kind': 'capture', 'name': 'posts-journey-2-posts'},
+      {'kind': 'interact', 'selector': '.post-1 a', 'action': 'click'},
+      {'kind': 'capture', 'name': 'posts-journey-3-alpha'},
+    ]);
+    expect(find.text('Journey idea: Home › Read the posts › Alpha'), findsOneWidget);
+    expect(find.text('Click "Read the posts"'), findsOneWidget);
+    expect(find.text('Click "Alpha"'), findsOneWidget);
+    expect(find.text('capture: posts-journey-3-alpha'), findsOneWidget);
+    expect(find.text('4  > you are here (/posts/alpha)'), findsOneWidget);
+    expect(find.byKey(const Key('idea-form-note')), findsNothing);
+
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(engine.saved!['name'], 'posts-journey');
+    expect(engine.saved!['flow'], hasLength(6));
+  });
+
+  testWidgets('a form idea ends at the form and says what to do there', (tester) async {
+    await _open(tester, idea: _idea(kind: 'form'));
+    expect(find.byKey(const Key('idea-form-note')), findsOneWidget);
+    expect(find.text('FIELDS (4)'), findsOneWidget);
+  });
+
+  testWidgets('an idea whose link no longer works marks that step', (tester) async {
+    final engine = _Engine()..broken.add('.post-1 a');
+    await _open(tester, idea: _idea(), engine: engine);
+    expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
+    expect(find.text('This step could not run: no .post-1 a'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(find.text('Click "Alpha"'), findsNothing);
+    expect(find.text('3  > you are here (/posts)'), findsOneWidget);
+  });
+
+  testWidgets('the ideas section lists each idea and opens the one tapped', (tester) async {
+    final opened = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: buildLightTheme(),
+      home: Scaffold(
+        body: JourneyIdeasSection(
+          ideas: [_idea(), _idea(kind: 'form')],
+          onOpenIdea: (idea) => opened.add(idea.name),
+        ),
+      ),
+    ));
+    expect(find.text('Journey ideas'), findsOneWidget);
+    expect(find.text('Home › Read the posts › Alpha'), findsOneWidget);
+    expect(find.text('form'), findsOneWidget);
+    await tester.tap(find.text('Home › Read the posts › Alpha › test the form'));
+    expect(opened, ['alpha-form-journey']);
+  });
+
   testWidgets('opens a walk on the start page and lists what can be clicked', (tester) async {
     final engine = await _open(tester);
     expect(engine.paths('/api/walks'), ['/api/walks']);

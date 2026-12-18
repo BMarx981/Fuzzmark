@@ -63,6 +63,7 @@ from ..project import (
     set_scan_path,
     set_settings,
 )
+from ..project.journeys import journey_ideas
 from ..project.update import SETTINGS
 from ..report import Report, render_report
 from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl, normalize_url
@@ -366,17 +367,7 @@ def _projects_pages(payload: dict) -> dict:
     """
     path = _require_str(payload, "path")
     project = _load_project(path)
-    scan_path = project.scan_resolved
-    if scan_path is None:
-        raise RouteError(400, "project has no saved scan; run a scan first")
-    if not scan_path.exists():
-        raise RouteError(400, f"scan file not found: {scan_path}")
-    try:
-        site_map = json.loads(scan_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise RouteError(400, f"scan file is not valid JSON: {exc}") from exc
-    if not isinstance(site_map, dict):
-        raise RouteError(400, "scan file must be a JSON object")
+    site_map = _load_scan(project)
     pages = []
     for raw in site_map.get("pages") or ():
         if not isinstance(raw, dict):
@@ -398,6 +389,33 @@ def _projects_pages(payload: dict) -> dict:
         )
     _attach_tests(project, pages)
     return {"base_url": site_map.get("base_url", project.base_url), "pages": pages}
+
+
+def _load_scan(project: Project) -> dict:
+    """The project's saved scan; 400 when it has none or the file can't be read."""
+    scan_path = project.scan_resolved
+    if scan_path is None:
+        raise RouteError(400, "project has no saved scan; run a scan first")
+    if not scan_path.exists():
+        raise RouteError(400, f"scan file not found: {scan_path}")
+    try:
+        site_map = json.loads(scan_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RouteError(400, f"scan file is not valid JSON: {exc}") from exc
+    if not isinstance(site_map, dict):
+        raise RouteError(400, "scan file must be a JSON object")
+    return site_map
+
+
+def _projects_journey_ideas(payload: dict) -> dict:
+    """Journeys the saved scan suggests, up to 5: to list pages, then to forms.
+
+    Read from the scan with no browser; see `project/journeys.py`. Each idea
+    has its steps as a walk rebuilds them, so opening one shows every page
+    before anything is saved.
+    """
+    project = _load_project(_require_str(payload, "path"))
+    return {"ideas": journey_ideas(_load_scan(project))}
 
 
 def _attach_tests(project: Project, pages: list[dict]) -> None:
@@ -1306,6 +1324,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/login/clear"): _projects_login_clear,
     ("POST", "/api/projects/scan/save"): _projects_scan_save,
     ("POST", "/api/projects/pages"): _projects_pages,
+    ("POST", "/api/projects/journey-ideas"): _projects_journey_ideas,
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
     ("POST", "/api/projects/tests/list"): _projects_tests_list,
     ("POST", "/api/projects/tests/report"): _projects_tests_report,

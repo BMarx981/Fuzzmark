@@ -533,6 +533,78 @@ class WalkState {
       );
 }
 
+/// One step of a journey idea, with what the builder shows for it.
+class JourneyIdeaStep {
+  const JourneyIdeaStep({
+    required this.step,
+    required this.url,
+    this.target,
+    this.list,
+    this.itemSelector,
+  });
+
+  final Map<String, dynamic> step;
+
+  /// The page the step leads to.
+  final String url;
+
+  /// The link's text, for a click.
+  final String? target;
+  final ListPosition? list;
+  final String? itemSelector;
+
+  factory JourneyIdeaStep.fromJson(Map<String, dynamic> json) => JourneyIdeaStep(
+        step: (json['step'] as Map).cast<String, dynamic>(),
+        url: json['url'] as String,
+        target: json['target'] as String?,
+        list: json['list'] is Map
+            ? ListPosition.fromJson((json['list'] as Map).cast<String, dynamic>())
+            : null,
+        itemSelector: json['item_selector'] as String?,
+      );
+}
+
+/// A journey the saved scan suggests: to a list page and its first item, or
+/// to a form page, ending in "Test this form".
+class JourneyIdea {
+  const JourneyIdea({
+    required this.kind,
+    required this.title,
+    required this.name,
+    required this.page,
+    required this.steps,
+    this.then,
+  });
+
+  /// `list` or `form`.
+  final String kind;
+  final String title;
+
+  /// The name the journey starts with.
+  final String name;
+
+  /// The list or form page the idea is for.
+  final String page;
+  final List<JourneyIdeaStep> steps;
+
+  /// `test-form` when the idea ends by testing the form on its last page.
+  final String? then;
+
+  bool get testsForm => then == 'test-form';
+
+  factory JourneyIdea.fromJson(Map<String, dynamic> json) => JourneyIdea(
+        kind: json['kind'] as String,
+        title: json['title'] as String,
+        name: json['name'] as String,
+        page: json['page'] as String,
+        steps: (json['steps'] as List)
+            .whereType<Map<String, dynamic>>()
+            .map(JourneyIdeaStep.fromJson)
+            .toList(growable: false),
+        then: json['then'] as String?,
+      );
+}
+
 class FieldSuggestion {
   FieldSuggestion({
     required this.category,
@@ -2324,6 +2396,15 @@ class FuzzmarkApi {
       if (dryRun) 'dry_run': true,
     });
     return ApprovalResult.fromJson(res);
+  }
+
+  /// Up to 5 journeys the project's saved scan suggests.
+  Future<List<JourneyIdea>> journeyIdeas(String projectPath) async {
+    final res = await _post('/api/projects/journey-ideas', {'path': projectPath});
+    return (res['ideas'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(JourneyIdea.fromJson)
+        .toList(growable: false);
   }
 
   /// Opens a walk on [url], a page of the project's site.

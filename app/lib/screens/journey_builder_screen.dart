@@ -25,10 +25,15 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
     required this.onProjectUpdated,
     this.onRunTest,
     this.returnLabel = 'Back to project',
+    this.idea,
   });
 
   final FuzzmarkProject project;
   final String startUrl;
+
+  /// A journey the scan suggested: the builder opens with its steps and
+  /// replays them, so every page shows before anything is saved.
+  final JourneyIdea? idea;
   final VoidCallback onClose;
   final ValueChanged<FuzzmarkProject> onProjectUpdated;
   final ValueChanged<String>? onRunTest;
@@ -40,7 +45,10 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
 
 class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   late final FuzzmarkApi _api = ref.read(apiProvider);
-  late final Journey _journey = Journey(name: defaultJourneyName(widget.startUrl));
+  late final Journey _journey = switch (widget.idea) {
+    final idea? => Journey.fromIdea(idea),
+    null => Journey(name: defaultJourneyName(widget.startUrl)),
+  };
   late final TextEditingController _name = TextEditingController(text: _journey.name);
   final TextEditingController _filter = TextEditingController();
 
@@ -85,7 +93,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     }
   }
 
-  Future<void> _start() => _run('Opening ${widget.startUrl}', () async {
+  Future<void> _start() {
+    if (widget.idea != null) {
+      return _run('Walking the journey', () async {
+        await _rebuild();
+      });
+    }
+    return _run('Opening ${widget.startUrl}', () async {
         final state = await _api.openWalk(projectPath: widget.project.path, url: widget.startUrl);
         _walkId = state.walkId;
         final action = _journey.newAction();
@@ -93,6 +107,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         _journey.addCapture(pageSlug(state.page.url), action);
         _page = state.page;
       });
+  }
 
   /// A walk is gone when it idled out or another walk took its place (404),
   /// or lost its page (409); a fresh one replays the journey.
@@ -337,7 +352,10 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         scrolledUnderElevation: 0,
         shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
         leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: widget.onClose),
-        title: Text('New journey: ${_journey.name}',
+        title: Text(
+            widget.idea == null
+                ? 'New journey: ${_journey.name}'
+                : 'Journey idea: ${widget.idea!.title}',
             style: FuzzText.title.copyWith(color: c.textPrimary)),
         actions: [
           Padding(
@@ -418,6 +436,16 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             child: Text(
               'A step no longer works. Edit or remove it, or undo, to go on.',
               style: FuzzText.caption.copyWith(color: c.dangerText),
+            ),
+          ),
+        if (widget.idea?.testsForm == true && _page != null && failedAt == null)
+          Padding(
+            key: const Key('idea-form-note'),
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'This journey ends at a form. Fill its fields from the list on '
+              'the right, submit it, and capture what the site answers.',
+              style: FuzzText.caption.copyWith(color: c.textMuted),
             ),
           ),
         const SizedBox(height: FuzzSpace.lg),

@@ -57,6 +57,65 @@ class PagesSection extends StatelessWidget {
   }
 }
 
+/// Journeys the saved scan suggests. Opening one walks its steps in the
+/// journey builder before anything is saved.
+class JourneyIdeasSection extends StatelessWidget {
+  const JourneyIdeasSection({super.key, required this.ideas, required this.onOpenIdea});
+
+  final List<JourneyIdea> ideas;
+  final ValueChanged<JourneyIdea> onOpenIdea;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Journey ideas', style: FuzzText.title.copyWith(color: c.textPrimary)),
+        const SizedBox(height: 2),
+        Text(
+          'From the scan: open one to walk it, then save it as a test.',
+          style: FuzzText.caption.copyWith(color: c.textMuted),
+        ),
+        const SizedBox(height: FuzzSpace.sm),
+        _Card(children: [
+          for (final idea in ideas)
+            InkWell(
+              key: Key('idea-${idea.name}'),
+              onTap: () => onOpenIdea(idea),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(FuzzSpace.md, 10, FuzzSpace.sm, 10),
+                child: Row(children: [
+                  Icon(idea.testsForm ? Icons.edit_note : Icons.route,
+                      size: 18, color: c.textSecondary),
+                  const SizedBox(width: FuzzSpace.sm),
+                  Expanded(
+                    child: Tooltip(
+                      message: idea.page,
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: Text(
+                        idea.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FuzzText.body.copyWith(color: c.textPrimary),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    idea.testsForm ? 'form' : 'list',
+                    style: FuzzText.caption.copyWith(color: c.textMuted),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right, size: 18, color: c.textMuted),
+                ]),
+              ),
+            ),
+        ]),
+      ],
+    );
+  }
+}
+
 /// Tests as a plain list, for the ones no scanned page can show.
 class TestsSection extends StatelessWidget {
   const TestsSection({

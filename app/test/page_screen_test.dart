@@ -48,6 +48,10 @@ class _Engine {
   final runs = <String>[];
   bool browserOpens = true;
 
+  /// What `/api/projects/journey-ideas` answers; null answers 404, as an
+  /// engine from before journey ideas does.
+  List<Map<String, dynamic>>? ideas;
+
   Map<String, dynamic> get project => {
         'path': '/work/site/project.json',
         'name': 'site',
@@ -65,7 +69,8 @@ class _Engine {
               ? <String, dynamic>{}
               : jsonDecode(text) as Map<String, dynamic>;
           http.StreamedResponse send(String body, [int status = 200]) =>
-              http.StreamedResponse(Stream.value(utf8.encode(body)), status);
+              http.StreamedResponse(Stream.value(utf8.encode(body)), status,
+                  headers: {'content-type': 'application/json; charset=utf-8'});
           http.StreamedResponse reply(Object json) => send(jsonEncode(json));
           if (path.endsWith('/events')) {
             final event = {
@@ -77,6 +82,8 @@ class _Engine {
           switch (path) {
             case '/api/projects/pages':
               return reply({'base_url': _base, 'pages': pages});
+            case '/api/projects/journey-ideas' when ideas != null:
+              return reply({'ideas': ideas});
             case '/api/jobs/extract':
               extracted.add(body['url'] as String);
               return reply({'job_id': 'extract', 'kind': 'extract'});
@@ -144,7 +151,69 @@ Future<void> _back(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _openProject(WidgetTester tester, _Engine engine) async {
+  tester.view.physicalSize = const Size(1200, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ProviderScope(
+    overrides: [apiProvider.overrideWithValue(engine.api())],
+    child: MaterialApp(
+      theme: buildLightTheme(),
+      home: ProjectScreen(
+        project: FuzzmarkProject.fromJson(engine.project),
+        onClose: () {},
+        onSwitchProject: (_) async {},
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('the project screen lists the scan\'s journey ideas above its pages',
+      (tester) async {
+    final engine = _Engine([
+      _page('', title: 'Home', fields: 0),
+      _page('contact', title: 'Contact', fields: 4),
+    ])
+      ..ideas = [
+        {
+          'kind': 'form',
+          'title': 'Home › Contact › test the form',
+          'name': 'contact-form-journey',
+          'page': '${_base}contact',
+          'steps': [
+            {'step': {'kind': 'visit', 'url': _base}, 'target': null, 'url': _base},
+            {
+              'step': {'kind': 'interact', 'selector': 'nav .contact', 'action': 'click'},
+              'target': 'Contact',
+              'url': '${_base}contact',
+            },
+          ],
+          'then': 'test-form',
+        },
+      ];
+    await _openProject(tester, engine);
+    expect(find.text('Journey ideas'), findsOneWidget);
+    expect(find.text('Home › Contact › test the form'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Journey ideas')).dy,
+      lessThan(tester.getTopLeft(find.text('Pages')).dy),
+    );
+  });
+
+  testWidgets('no ideas, or an engine without them, shows no ideas section',
+      (tester) async {
+    final engine = _Engine([_page('', title: 'Home', fields: 0)]);
+    await _openProject(tester, engine);
+    expect(find.text('Pages'), findsOneWidget);
+    expect(find.text('Journey ideas'), findsNothing);
+
+    engine.ideas = [];
+    await _openProject(tester, engine);
+    expect(find.text('Journey ideas'), findsNothing);
+  });
+
   testWidgets('a new test starts on the page and shows there once saved',
       (tester) async {
     final engine = _Engine([

@@ -35,6 +35,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
   void _contentUpdated(FuzzmarkProject project) {
     setState(() => _project = project);
     ref.invalidate(scannedPagesProvider(project.path));
+    ref.invalidate(journeyIdeasProvider(project.path));
   }
 
   Future<void> _openScan() async {
@@ -65,13 +66,15 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     );
   }
 
-  /// Opens the journey builder on [page], or on the site's base URL.
-  Future<void> _openJourneyBuilder({ScannedPage? page}) async {
+  /// Opens the journey builder on [page], on [idea]'s steps, or on the
+  /// site's base URL.
+  Future<void> _openJourneyBuilder({ScannedPage? page, JourneyIdea? idea}) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => JourneyBuilderScreen(
           project: _project,
-          startUrl: page?.url ?? _project.baseUrl,
+          startUrl: idea?.steps.first.url ?? page?.url ?? _project.baseUrl,
+          idea: idea,
           onClose: () => Navigator.of(context).pop(),
           onProjectUpdated: _contentUpdated,
           onRunTest: (testPath) => _openRun(testPath, start: true),
@@ -291,6 +294,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                 ),
                 const SizedBox(height: FuzzSpace.md),
               ],
+              ..._ideas(),
               PagesSection(
                   pages: pages, onOpenPage: _openPage, onRunTest: _openRun),
               ..._testsSection(
@@ -302,6 +306,20 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
             ];
           },
         );
+  }
+
+  /// The scan's journey ideas, when it has any. Ideas that can't be read
+  /// are left out: the pages below say what is wrong with the scan.
+  List<Widget> _ideas() {
+    final ideas = ref.watch(journeyIdeasProvider(_project.path)).valueOrNull ?? const [];
+    if (ideas.isEmpty) return const [];
+    return [
+      JourneyIdeasSection(
+        ideas: ideas,
+        onOpenIdea: (idea) => _openJourneyBuilder(idea: idea),
+      ),
+      const SizedBox(height: 24),
+    ];
   }
 
   Widget _settingsPanel(BuildContext context) {
