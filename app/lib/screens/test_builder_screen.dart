@@ -504,7 +504,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       setState(() => _saving = false);
       final runNow = await showDialog<bool>(
         context: context,
-        builder: (_) => _SavedDialog(
+        builder: (_) => SavedTestDialog(
           name: draft.name,
           testPath: saved.testPath,
           returnLabel: widget.returnLabel,
@@ -1563,8 +1563,10 @@ String captureNameFor(String testName) {
   return cleaned.isEmpty ? 'test' : cleaned;
 }
 
-class _SavedDialog extends StatelessWidget {
-  const _SavedDialog({
+/// Says where a test was saved, and offers to run it.
+class SavedTestDialog extends StatelessWidget {
+  const SavedTestDialog({
+    super.key,
     required this.name,
     required this.testPath,
     required this.returnLabel,

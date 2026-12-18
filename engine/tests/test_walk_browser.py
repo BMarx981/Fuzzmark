@@ -132,7 +132,9 @@ def test_rebuild_replays_and_marks_the_step_that_fails(
     failed = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": broken})
     assert [s["status"] for s in failed["steps"]] == ["ok", "failed", "not-run"]
     assert failed["failed_at"] == 1
-    assert "step 1 could not run" in failed["steps"][1]["error"]
+    assert failed["steps"][1]["error"] == (
+        'step 1 could not run: nothing on the page matches a[href="/journey/posts/alpha"]'
+    )
     assert failed["page"]["url"] == f"{fixture_http_url}/journey/posts?order=reversed"
     after = _step(wid, {"kind": "scroll", "to": "bottom"})
     assert after["index"] == 1
@@ -164,7 +166,7 @@ def test_password_placeholder_and_non_walk_steps_are_refused(
     _refused(400, _step, wid, {"kind": "visit", "url": f"{fixture_http_url}/journey/"})
     _refused(400, _step, wid, {"kind": "scroll"})
     missing = _refused(422, _step, wid, {"kind": "interact", "selector": "#nope", "action": "click"})
-    assert missing.startswith("step 1 could not run")
+    assert missing == "step 1 could not run: nothing on the page matches #nope"
     filled = _step(wid, {"kind": "fill", "selector": "#login-user", "value": "ada"})
     assert filled["index"] == 1
 

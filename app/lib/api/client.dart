@@ -314,6 +314,7 @@ class ExtractedField {
     required this.label,
     required this.validation,
     required this.options,
+    this.box,
   });
 
   final String selector;
@@ -324,6 +325,10 @@ class ExtractedField {
   final String? label;
   final FieldValidation validation;
   final List<FieldOption> options;
+
+  /// Where the field is on a walk's screenshot; null outside a walk or when
+  /// the field is hidden.
+  final ElementBox? box;
 
   factory ExtractedField.fromJson(Map<String, dynamic> json) => ExtractedField(
         selector: json['selector'] as String,
@@ -337,6 +342,7 @@ class ExtractedField {
         options: (json['options'] as List? ?? [])
             .map((o) => FieldOption.fromJson(o as Map<String, dynamic>))
             .toList(),
+        box: ElementBox.fromJsonOrNull(json['box']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -358,6 +364,8 @@ class ExtractedCta {
     required this.label,
     required this.href,
     required this.disabled,
+    this.list,
+    this.box,
   });
 
   final String selector;
@@ -366,12 +374,162 @@ class ExtractedCta {
   final String? href;
   final bool disabled;
 
+  /// Set when the link or button is one item of a list on the page.
+  final ListPosition? list;
+
+  /// Where it is on a walk's screenshot; null outside a walk or when hidden.
+  final ElementBox? box;
+
   factory ExtractedCta.fromJson(Map<String, dynamic> json) => ExtractedCta(
         selector: json['selector'] as String,
         kind: json['kind'] as String,
         label: json['label'] as String?,
         href: json['href'] as String?,
         disabled: json['disabled'] == true,
+        list: json['list'] is Map<String, dynamic>
+            ? ListPosition.fromJson(json['list'] as Map<String, dynamic>)
+            : null,
+        box: ElementBox.fromJsonOrNull(json['box']),
+      );
+}
+
+/// A CTA's place in a list: [selector] names "item [index] of the list" on
+/// any run, while the CTA's own selector names this item.
+class ListPosition {
+  const ListPosition({required this.selector, required this.index, required this.count});
+
+  final String selector;
+
+  /// 1-based.
+  final int index;
+  final int count;
+
+  factory ListPosition.fromJson(Map<String, dynamic> json) => ListPosition(
+        selector: json['selector'] as String,
+        index: (json['index'] as num).toInt(),
+        count: (json['count'] as num).toInt(),
+      );
+}
+
+/// A rectangle on a walk's full-page screenshot, in its pixels.
+class ElementBox {
+  const ElementBox({required this.x, required this.y, required this.width, required this.height});
+
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+
+  static ElementBox? fromJsonOrNull(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    return ElementBox(
+      x: (json['x'] as num).toDouble(),
+      y: (json['y'] as num).toDouble(),
+      width: (json['width'] as num).toDouble(),
+      height: (json['height'] as num).toDouble(),
+    );
+  }
+}
+
+/// The page a walk is on: its screenshot and what can be clicked or filled.
+class WalkPage {
+  const WalkPage({
+    required this.url,
+    required this.title,
+    required this.screenshot,
+    required this.width,
+    required this.height,
+    required this.ctas,
+    required this.fields,
+  });
+
+  final String url;
+  final String title;
+
+  /// Path of the full-page screenshot on this machine.
+  final String screenshot;
+  final double width;
+  final double height;
+  final List<ExtractedCta> ctas;
+  final List<ExtractedField> fields;
+
+  /// The URL without its scheme and host.
+  String get path {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    return uri.hasQuery ? '$path?${uri.query}' : path;
+  }
+
+  factory WalkPage.fromJson(Map<String, dynamic> json) {
+    final size = json['size'] as Map<String, dynamic>? ?? const {};
+    return WalkPage(
+      url: json['url'] as String,
+      title: json['title'] as String? ?? '',
+      screenshot: json['screenshot'] as String,
+      width: (size['width'] as num? ?? 0).toDouble(),
+      height: (size['height'] as num? ?? 0).toDouble(),
+      ctas: (json['ctas'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ExtractedCta.fromJson)
+          .toList(growable: false),
+      fields: (json['fields'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ExtractedField.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// A step a walk replayed: `ok`, `failed` (with [error]), `skipped` (a
+/// capture or check, which change nothing in the browser), or `not-run`
+/// (after a failed step).
+class WalkReplayedStep {
+  const WalkReplayedStep({required this.step, required this.status, this.error});
+
+  final Map<String, dynamic> step;
+  final String status;
+  final String? error;
+
+  factory WalkReplayedStep.fromJson(Map<String, dynamic> json) => WalkReplayedStep(
+        step: (json['step'] as Map).cast<String, dynamic>(),
+        status: json['status'] as String,
+        error: json['error'] as String?,
+      );
+}
+
+/// A walk's answer to opening, a step, or a rebuild.
+class WalkState {
+  const WalkState({
+    required this.walkId,
+    required this.page,
+    this.step,
+    this.replayed = const [],
+    this.failedAt,
+  });
+
+  final String? walkId;
+  final WalkPage page;
+
+  /// The step as the engine will save it, after a single step.
+  final Map<String, dynamic>? step;
+
+  /// Each step of a rebuild, in order.
+  final List<WalkReplayedStep> replayed;
+
+  /// The index of the step a rebuild stopped at.
+  final int? failedAt;
+
+  factory WalkState.fromJson(Map<String, dynamic> json) => WalkState(
+        walkId: json['walk_id'] as String?,
+        page: WalkPage.fromJson(json['page'] as Map<String, dynamic>),
+        step: (json['step'] as Map?)?.cast<String, dynamic>(),
+        replayed: (json['steps'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .where((s) => s.containsKey('status'))
+            .map(WalkReplayedStep.fromJson)
+            .toList(growable: false),
+        failedAt: (json['failed_at'] as num?)?.toInt(),
       );
 }
 
@@ -2001,6 +2159,28 @@ class FuzzmarkApi {
       if (dryRun) 'dry_run': true,
     });
     return ApprovalResult.fromJson(res);
+  }
+
+  /// Opens a walk on [url], a page of the project's site.
+  Future<WalkState> openWalk({required String projectPath, required String url}) async {
+    final res = await _post('/api/walks', {'path': projectPath, 'url': url});
+    return WalkState.fromJson(res);
+  }
+
+  /// Runs one fill, interact, submit, scroll, or wait step in the walk.
+  Future<WalkState> walkStep(String walkId, Map<String, dynamic> step) async {
+    final res = await _post('/api/walks/$walkId/steps', {'step': step});
+    return WalkState.fromJson(res);
+  }
+
+  /// Replays [steps], starting with a visit, in a fresh browser.
+  Future<WalkState> rebuildWalk(String walkId, List<Map<String, dynamic>> steps) async {
+    final res = await _post('/api/walks/$walkId/rebuild', {'steps': steps});
+    return WalkState.fromJson(res);
+  }
+
+  Future<void> closeWalk(String walkId) async {
+    await _post('/api/walks/$walkId/close', const {});
   }
 
   Future<FuzzmarkProject> initProject({

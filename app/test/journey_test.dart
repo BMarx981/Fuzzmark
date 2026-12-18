@@ -1,0 +1,117 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/state/journey.dart';
+
+Journey _journey() {
+  final j = Journey(name: 'blog-to-post');
+  final start = j.newAction();
+  j.add({'kind': 'visit', 'url': 'http://site.test/'}, start);
+  j.addCapture('home', start);
+  final click = j.newAction();
+  j.add({'kind': 'interact', 'selector': '#blog', 'action': 'click'}, click, target: 'Blog');
+  j.addCapture('blog', click);
+  return j;
+}
+
+void main() {
+  test('a page slug is the last part of the path, or home', () {
+    expect(pageSlug('http://site.test/'), 'home');
+    expect(pageSlug('http://site.test'), 'home');
+    expect(pageSlug('http://site.test/blog/Post_A/'), 'post-a');
+    expect(pageSlug('http://site.test/node/1?x=2#c'), '1');
+    expect(pageSlug('file:///work/site/index.html'), 'index-html');
+    expect(defaultJourneyName('http://site.test/blog'), 'blog-journey');
+  });
+
+  test('a new page ignores the part after #', () {
+    expect(isNewPage(null, 'http://a/'), isTrue);
+    expect(isNewPage('http://a/x', 'http://a/x#top'), isFalse);
+    expect(isNewPage('http://a/x', 'http://a/y'), isTrue);
+  });
+
+  test('ordinals', () {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111].map(ordinal).toList(),
+        ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '101st', '111th']);
+  });
+
+  test('captures are named after the journey, their place, and their page', () {
+    final j = _journey();
+    expect(j.flow(), [
+      {'kind': 'visit', 'url': 'http://site.test/'},
+      {'kind': 'capture', 'name': 'blog-to-post-1-home'},
+      {'kind': 'interact', 'selector': '#blog', 'action': 'click'},
+      {'kind': 'capture', 'name': 'blog-to-post-2-blog'},
+    ]);
+    j.name = 'Blog tour';
+    expect(j.captureName(j.steps[3]), 'Blog-tour-2-blog');
+    j.steps.removeAt(1);
+    expect(j.captureName(j.steps[2]), 'Blog-tour-1-blog');
+  });
+
+  test('undo takes the last action whole, and never the start', () {
+    final j = _journey();
+    final removed = j.undo();
+    expect(removed.map((s) => s.kind), ['interact', 'capture']);
+    expect(j.steps.map((s) => s.kind), ['visit', 'capture']);
+    expect(j.undo().map((s) => s.kind), ['capture']);
+    expect(j.steps.map((s) => s.kind), ['visit']);
+    expect(j.undo(), isEmpty);
+    expect(j.steps, hasLength(1));
+  });
+
+  test('a replay marks the failed step and the ones after it', () {
+    final j = _journey();
+    j.applyReplay(const [
+      WalkReplayedStep(step: {}, status: 'ok'),
+      WalkReplayedStep(step: {}, status: 'skipped'),
+      WalkReplayedStep(step: {}, status: 'failed', error: 'step 2 could not run: no #blog'),
+      WalkReplayedStep(step: {}, status: 'not-run'),
+    ]);
+    expect(j.steps.map((s) => s.status), [
+      JourneyStepStatus.ok,
+      JourneyStepStatus.ok,
+      JourneyStepStatus.failed,
+      JourneyStepStatus.notRun,
+    ]);
+    expect(j.failedAt, 2);
+    expect(j.steps[2].error, 'This step could not run: no #blog');
+    expect(j.saveProblem(), contains('no longer works'));
+    j.applyReplay(const []);
+    expect(j.failedAt, isNull);
+  });
+
+  test('a journey needs a name and a capture or a check to save', () {
+    final j = _journey();
+    expect(j.saveProblem(), isNull);
+    j.name = '  ';
+    expect(j.saveProblem(), contains('Name the journey'));
+    j.name = 'x';
+    j.steps.removeWhere((s) => s.isCapture);
+    expect(j.saveProblem(), contains('capture or a check'));
+    j.add({'kind': 'expect', 'check': 'text_visible', 'text': 'Blog'}, j.newAction());
+    expect(j.saveProblem(), isNull);
+    expect(j.toTest()['name'], 'x');
+  });
+
+  test('a walk error loses the engine\'s step number', () {
+    expect(walkStepError('step 4 could not run: Timeout 10000ms exceeded.'),
+        'This step could not run: Timeout 10000ms exceeded.');
+    expect(walkStepError("step 2 leads off the project's site, to http://x/"),
+        "This step leads off the project's site, to http://x/");
+    expect(walkStepError('step 3: #pass is a password field'), '#pass is a password field');
+    expect(walkStepError('step 1: the value carries the {fzm} placeholder'),
+        'The value carries the {fzm} placeholder');
+    expect(walkStepError('no open walk w1'), 'no open walk w1');
+  });
+
+  test('a click on a list position reads as the nth item', () {
+    const list = ListPosition(selector: 'ul > li >> nth=0', index: 1, count: 6);
+    final j = Journey(name: 'j');
+    final s = j.add({'kind': 'interact', 'selector': list.selector, 'action': 'click'}, 1,
+        target: 'Alpha', list: list, itemSelector: '.post-1 a');
+    expect(describeStep(s), 'Click the 1st item of the list');
+    s.step = {...s.step, 'selector': '.post-1 a'};
+    expect(describeStep(s), 'Click "Alpha"');
+  });
+}

@@ -17,6 +17,7 @@ class PageScreen extends ConsumerWidget {
     required this.onClose,
     required this.onNewTest,
     required this.onRunTest,
+    this.onStartJourney,
   });
 
   final String projectPath;
@@ -24,6 +25,9 @@ class PageScreen extends ConsumerWidget {
   final VoidCallback onClose;
   final VoidCallback onNewTest;
   final ValueChanged<String> onRunTest;
+
+  /// Opens the journey builder with a walk that starts on this page.
+  final VoidCallback? onStartJourney;
 
   Future<void> _openInBrowser(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -106,6 +110,14 @@ class PageScreen extends ConsumerWidget {
                         icon: const Icon(Icons.open_in_new, size: 18),
                         label: const Text('Open in browser'),
                       ),
+                      if (onStartJourney != null) ...[
+                        const SizedBox(width: 12),
+                        OutlinedButton.icon(
+                          onPressed: onStartJourney,
+                          icon: const Icon(Icons.route, size: 18),
+                          label: const Text('Start a journey here'),
+                        ),
+                      ],
                       const SizedBox(width: 12),
                       FilledButton.icon(
                         onPressed: onNewTest,

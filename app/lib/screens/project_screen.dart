@@ -5,6 +5,7 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'journey_builder_screen.dart';
 import 'page_screen.dart';
 import 'pages_section.dart';
 import 'run_screen.dart';
@@ -58,6 +59,23 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
           onClose: () => Navigator.of(context).pop(),
           onNewTest: () => _openTestBuilder(page: page),
           onRunTest: _openRun,
+          onStartJourney: () => _openJourneyBuilder(page: page),
+        ),
+      ),
+    );
+  }
+
+  /// Opens the journey builder on [page], or on the site's base URL.
+  Future<void> _openJourneyBuilder({ScannedPage? page}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => JourneyBuilderScreen(
+          project: _project,
+          startUrl: page?.url ?? _project.baseUrl,
+          onClose: () => Navigator.of(context).pop(),
+          onProjectUpdated: _contentUpdated,
+          onRunTest: (testPath) => _openRun(testPath, start: true),
+          returnLabel: page == null ? 'Back to project' : 'Back to page',
         ),
       ),
     );
@@ -186,6 +204,12 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                           _project.baseUrl,
                           style: FuzzText.mono.copyWith(color: c.textSecondary),
                         ),
+                      ),
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        onPressed: _openJourneyBuilder,
+                        icon: const Icon(Icons.route),
+                        label: const Text('New journey'),
                       ),
                       const SizedBox(width: 12),
                       FilledButton.tonalIcon(

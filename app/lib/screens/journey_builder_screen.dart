@@ -1,0 +1,1042 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/client.dart';
+import '../state/journey.dart';
+import '../state/providers.dart';
+import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_widgets.dart';
+import 'test_builder_screen.dart' show SavedTestDialog;
+
+/// Builds a journey by walking the site: the steps on the left, the page the
+/// engine's browser is on at the right, with its links, buttons, and fields
+/// outlined on the picture and listed below it. Clicking one runs it in the
+/// walk and adds the step; each new page gets a capture. The journey saves
+/// as a test.
+class JourneyBuilderScreen extends ConsumerStatefulWidget {
+  const JourneyBuilderScreen({
+    super.key,
+    required this.project,
+    required this.startUrl,
+    required this.onClose,
+    required this.onProjectUpdated,
+    this.onRunTest,
+    this.returnLabel = 'Back to project',
+  });
+
+  final FuzzmarkProject project;
+  final String startUrl;
+  final VoidCallback onClose;
+  final ValueChanged<FuzzmarkProject> onProjectUpdated;
+  final ValueChanged<String>? onRunTest;
+  final String returnLabel;
+
+  @override
+  ConsumerState<JourneyBuilderScreen> createState() => _JourneyBuilderScreenState();
+}
+
+class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
+  late final FuzzmarkApi _api = ref.read(apiProvider);
+  late final Journey _journey = Journey(name: defaultJourneyName(widget.startUrl));
+  late final TextEditingController _name = TextEditingController(text: _journey.name);
+  final TextEditingController _filter = TextEditingController();
+
+  String? _walkId;
+  WalkPage? _page;
+
+  /// What the walk is doing, while it does it.
+  String? _busy;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  @override
+  void dispose() {
+    final id = _walkId;
+    if (id != null) _api.closeWalk(id).then((_) {}, onError: (_) {});
+    _name.dispose();
+    _filter.dispose();
+    super.dispose();
+  }
+
+  bool get _canAdd => _busy == null && !_saving && _page != null && _journey.failedAt == null;
+
+  Future<void> _run(String what, Future<void> Function() work) async {
+    setState(() {
+      _busy = what;
+      _error = null;
+    });
+    try {
+      await work();
+    } on EngineApiException catch (e) {
+      _error = walkStepError(e.message);
+    } catch (e) {
+      _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _start() => _run('Opening ${widget.startUrl}', () async {
+        final state = await _api.openWalk(projectPath: widget.project.path, url: widget.startUrl);
+        _walkId = state.walkId;
+        final action = _journey.newAction();
+        _journey.add({'kind': 'visit', 'url': widget.startUrl}, action);
+        _journey.addCapture(pageSlug(state.page.url), action);
+        _page = state.page;
+      });
+
+  /// A walk is gone when it idled out or another walk took its place (404),
+  /// or lost its page (409); a fresh one replays the journey.
+  static bool _walkGone(EngineApiException e) => e.statusCode == 404 || e.statusCode == 409;
+
+  Future<String> _freshWalk() async {
+    final opened = await _api.openWalk(projectPath: widget.project.path, url: widget.startUrl);
+    return _walkId = opened.walkId!;
+  }
+
+  /// Replays the whole journey and marks a step that no longer works.
+  Future<WalkState> _rebuild() async {
+    Future<WalkState> replay(String id) => _api.rebuildWalk(id, _journey.flow());
+    WalkState state;
+    final id = _walkId;
+    try {
+      state = await replay(id ?? await _freshWalk());
+    } on EngineApiException catch (e) {
+      if (id == null || !_walkGone(e)) rethrow;
+      state = await replay(await _freshWalk());
+    }
+    _journey.applyReplay(state.replayed);
+    _page = state.page;
+    return state;
+  }
+
+  /// Runs [step] in the walk, replaying the journey first in a fresh walk when
+  /// the old one is gone. Null when the replay stopped at a step.
+  Future<WalkState?> _walkStep(Map<String, dynamic> step) async {
+    final id = _walkId;
+    if (id != null) {
+      try {
+        return await _api.walkStep(id, step);
+      } on EngineApiException catch (e) {
+        if (!_walkGone(e)) rethrow;
+      }
+    }
+    _walkId = null;
+    final replay = await _rebuild();
+    if (replay.failedAt != null) return null;
+    return _api.walkStep(_walkId!, step);
+  }
+
+  Future<void> _addWalkStep(
+    Map<String, dynamic> step, {
+    String? target,
+    ListPosition? list,
+    String? itemSelector,
+  }) async {
+    if (!_canAdd) return;
+    await _run('Running the step', () async {
+      final before = _page?.url;
+      final state = await _walkStep(step);
+      if (state == null) return;
+      final action = _journey.newAction();
+      _journey.add(state.step ?? step, action,
+          target: target, list: list, itemSelector: itemSelector);
+      _page = state.page;
+      if (isNewPage(before, state.page.url)) {
+        _journey.addCapture(pageSlug(state.page.url), action);
+      }
+    });
+  }
+
+  void _addLocal(Map<String, dynamic>? step) {
+    if (!_canAdd) return;
+    setState(() {
+      final action = _journey.newAction();
+      if (step == null) {
+        _journey.addCapture(pageSlug(_page!.url), action);
+      } else {
+        _journey.add(step, action);
+      }
+    });
+  }
+
+  Future<void> _replayAfter(List<JourneyStep> removed) async {
+    if (removed.any((s) => s.runsInWalk) || _journey.failedAt != null) {
+      await _run('Replaying the journey', _rebuild);
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _undo() => _replayAfter(_journey.undo());
+
+  Future<void> _clickCta(ExtractedCta cta) async {
+    if (!_canAdd || cta.disabled) return;
+    final list = cta.list;
+    var selector = cta.selector;
+    if (list != null) {
+      final position = await showDialog<bool>(
+        context: context,
+        builder: (_) => _ListChoiceDialog(name: _ctaName(cta), list: list),
+      );
+      if (position == null || !mounted) return;
+      if (position) selector = list.selector;
+    }
+    await _addWalkStep(
+      {'kind': 'interact', 'selector': selector, 'action': 'click'},
+      target: cta.label,
+      list: list,
+      itemSelector: list == null ? null : cta.selector,
+    );
+  }
+
+  Future<void> _useField(ExtractedField field) async {
+    if (!_canAdd) return;
+    if (field.type == 'password') {
+      _snack('Logins come from the project\'s saved login, not from a journey. '
+          'Log in from the scan screen.');
+      return;
+    }
+    if (field.kind == 'input' && field.type == 'file') {
+      _snack('A journey can\'t upload files.');
+      return;
+    }
+    final name = _fieldName(field);
+    if (field.kind == 'input' && field.type == 'radio') {
+      await _addWalkStep(
+        {'kind': 'interact', 'selector': field.selector, 'action': 'check'},
+        target: name,
+      );
+      return;
+    }
+    final step = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _FieldDialog(field: field, name: name),
+    );
+    if (step == null || !mounted) return;
+    await _addWalkStep(step, target: name);
+  }
+
+  Future<void> _addCheckText() async {
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => const _TextDialog(
+        title: 'Check text',
+        label: 'Text the page shows',
+        help: 'Each run checks this text is visible here.',
+      ),
+    );
+    if (text == null || text.isEmpty || !mounted) return;
+    _addLocal({'kind': 'expect', 'check': 'text_visible', 'text': text});
+  }
+
+  Future<void> _addWait() async {
+    final seconds = await showDialog<String>(
+      context: context,
+      builder: (_) => const _TextDialog(
+        title: 'Wait',
+        label: 'Seconds',
+        help: 'For time-based spam checks, such as Drupal Honeypot (5 s).',
+        number: true,
+      ),
+    );
+    final n = num.tryParse(seconds ?? '');
+    if (n == null || n <= 0 || !mounted) return;
+    await _addWalkStep({'kind': 'wait', 'seconds': n});
+  }
+
+  Future<void> _editStep(JourneyStep s) async {
+    if (_busy != null || _saving) return;
+    final edit = await showDialog<_StepEdit>(
+      context: context,
+      builder: (_) => _StepEditDialog(step: s, title: describeStep(s)),
+    );
+    if (edit == null || !mounted) return;
+    if (edit.remove) {
+      await _replayAfter(_journey.removeAction(s.action));
+      return;
+    }
+    s.step = edit.step!;
+    if (s.runsInWalk || _journey.failedAt != null) {
+      await _run('Replaying the journey', _rebuild);
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _removeCapture(JourneyStep capture) {
+    if (_busy != null || _saving) return;
+    setState(() => _journey.steps.remove(capture));
+  }
+
+  Future<void> _save() async {
+    _journey.name = _name.text.trim();
+    final problem = _journey.saveProblem();
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final saved = await _api.saveTest(projectPath: widget.project.path, test: _journey.toTest());
+      if (!mounted) return;
+      widget.onProjectUpdated(saved.project);
+      setState(() => _saving = false);
+      final runNow = await showDialog<bool>(
+        context: context,
+        builder: (_) => SavedTestDialog(
+          name: _journey.name,
+          testPath: saved.testPath,
+          returnLabel: widget.returnLabel,
+          canRun: widget.onRunTest != null,
+        ),
+      );
+      if (!mounted) return;
+      widget.onClose();
+      if (runNow == true) widget.onRunTest?.call(saved.testPath);
+    } on EngineApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _snack(String message) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+
+  static String _ctaName(ExtractedCta cta) =>
+      cta.label?.isNotEmpty == true ? cta.label! : cta.selector;
+
+  static String _fieldName(ExtractedField f) => f.label?.isNotEmpty == true
+      ? f.label!
+      : f.name?.isNotEmpty == true
+          ? f.name!
+          : f.selector;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Scaffold(
+      backgroundColor: c.surface0,
+      appBar: AppBar(
+        backgroundColor: c.surface2,
+        foregroundColor: c.textPrimary,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
+        leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: widget.onClose),
+        title: Text('New journey: ${_journey.name}',
+            style: FuzzText.title.copyWith(color: c.textPrimary)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: FilledButton.icon(
+              onPressed: _busy != null || _saving || _page == null ? null : _save,
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Save'),
+            ),
+          ),
+        ],
+        bottom: _busy != null || _saving
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error case final error?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: FuzzErrorBanner(
+                message: error,
+                onDismiss: () => setState(() => _error = null),
+              ),
+            ),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(width: 360, child: _stepsPanel(context)),
+                VerticalDivider(width: 1, thickness: 0.5, color: c.border),
+                Expanded(child: _pagePanel(context)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stepsPanel(BuildContext context) {
+    final c = context.fuzz;
+    final failedAt = _journey.failedAt;
+    var number = 0;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        TextField(
+          controller: _name,
+          decoration: const InputDecoration(
+            labelText: 'Journey name',
+            helperText: 'Names the test and its captures',
+          ),
+          inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
+          onChanged: (v) => setState(() => _journey.name = v.trim()),
+        ),
+        const SizedBox(height: FuzzSpace.lg),
+        Text('STEPS', style: FuzzText.label.copyWith(color: c.textMuted)),
+        const SizedBox(height: FuzzSpace.sm),
+        for (final s in _journey.steps)
+          if (s.isCapture)
+            _captureRow(context, s)
+          else
+            _stepRow(context, s, ++number, editable: number > 1),
+        if (_page != null && failedAt == null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text('${number + 1}  > you are here (${_page!.path})',
+                style: FuzzText.body.copyWith(color: c.accentText)),
+          ),
+        if (failedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'A step no longer works. Edit or remove it, or undo, to go on.',
+              style: FuzzText.caption.copyWith(color: c.dangerText),
+            ),
+          ),
+        const SizedBox(height: FuzzSpace.lg),
+        Text('ADD', style: FuzzText.label.copyWith(color: c.textMuted)),
+        const SizedBox(height: FuzzSpace.sm),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _canAdd
+                  ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'})
+                  : null,
+              icon: const Icon(Icons.vertical_align_bottom, size: 16),
+              label: const Text('Scroll'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _canAdd ? () => _addLocal(null) : null,
+              icon: const Icon(Icons.photo_camera_outlined, size: 16),
+              label: const Text('Capture'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _canAdd ? _addCheckText : null,
+              icon: const Icon(Icons.text_fields, size: 16),
+              label: const Text('Check text'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _canAdd ? _addWait : null,
+              icon: const Icon(Icons.hourglass_empty, size: 16),
+              label: const Text('Wait'),
+            ),
+          ],
+        ),
+        const SizedBox(height: FuzzSpace.lg),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _busy == null && !_saving && _journey.steps.length > 1 ? _undo : null,
+            icon: const Icon(Icons.undo, size: 16),
+            label: const Text('Undo last step'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stepRow(BuildContext context, JourneyStep s, int number, {required bool editable}) {
+    final c = context.fuzz;
+    final color = switch (s.status) {
+      JourneyStepStatus.ok => c.textPrimary,
+      JourneyStepStatus.failed => c.dangerText,
+      JourneyStepStatus.notRun => c.textMuted,
+    };
+    final login = number == 1 && widget.project.hasLogin ? '  (logged in)' : '';
+    return InkWell(
+      key: ValueKey('step-$number'),
+      onTap: editable ? () => _editStep(s) : null,
+      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  child: Text('$number', style: FuzzText.body.copyWith(color: c.textMuted)),
+                ),
+                Expanded(
+                  child: Text('${describeStep(s)}$login',
+                      style: FuzzText.body.copyWith(color: color)),
+                ),
+                if (s.status == JourneyStepStatus.failed)
+                  Icon(Icons.error_outline, size: 16, color: c.dangerText),
+                if (s.status == JourneyStepStatus.notRun)
+                  Text('not run', style: FuzzText.caption.copyWith(color: c.textMuted)),
+              ],
+            ),
+            if (s.error case final error?)
+              Padding(
+                padding: const EdgeInsets.only(left: 24, top: 2),
+                child: Text(error, style: FuzzText.caption.copyWith(color: c.dangerText)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _captureRow(BuildContext context, JourneyStep s) {
+    final c = context.fuzz;
+    final name = _journey.captureName(s);
+    return Padding(
+      padding: const EdgeInsets.only(left: 28, bottom: 2),
+      child: Row(
+        children: [
+          Icon(Icons.photo_camera_outlined, size: 14, color: c.textSecondary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('capture: $name',
+                style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 12)),
+          ),
+          IconButton(
+            tooltip: 'Remove capture $name',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.close, size: 14, color: c.textMuted),
+            onPressed: _busy == null && !_saving ? () => _removeCapture(s) : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pagePanel(BuildContext context) {
+    final c = context.fuzz;
+    final page = _page;
+    if (page == null) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: _busy != null
+              ? FuzzStateCard(
+                  kind: FuzzStateKind.loading,
+                  title: 'Opening the page…',
+                  message: widget.startUrl,
+                )
+              : FuzzStateCard(
+                  kind: FuzzStateKind.error,
+                  title: 'The page did not open',
+                  message: 'The error above says why.',
+                  actionLabel: 'Try again',
+                  actionIcon: Icons.refresh,
+                  onAction: _start,
+                ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              Text(page.path, style: FuzzText.mono.copyWith(color: c.textPrimary)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  page.title.isEmpty ? '' : '"${page.title}"',
+                  overflow: TextOverflow.ellipsis,
+                  style: FuzzText.body.copyWith(color: c.textSecondary),
+                ),
+              ),
+              if (_busy case final busy?)
+                Text(busy, style: FuzzText.caption.copyWith(color: c.textMuted)),
+            ],
+          ),
+        ),
+        Expanded(flex: 3, child: _picture(context, page)),
+        Divider(height: 1, thickness: 0.5, color: c.border),
+        Expanded(flex: 2, child: _elementLists(context, page)),
+      ],
+    );
+  }
+
+  Widget _picture(BuildContext context, WalkPage page) {
+    final c = context.fuzz;
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth - 32;
+      final scale = page.width > 0 ? width / page.width : 1.0;
+      Widget outline(String key, ElementBox box, String label, VoidCallback onTap) =>
+          Positioned(
+            left: box.x * scale,
+            top: box.y * scale,
+            width: (box.width * scale).clamp(4, double.infinity),
+            height: (box.height * scale).clamp(4, double.infinity),
+            child: _Outline(key: ValueKey(key), label: label, enabled: _canAdd, onTap: onTap),
+          );
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: SizedBox(
+          width: width,
+          height: page.height * scale,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Image.file(
+                  File(page.screenshot),
+                  fit: BoxFit.fill,
+                  errorBuilder: (_, _, _) => ColoredBox(color: c.surface1),
+                ),
+              ),
+              for (final cta in page.ctas)
+                if (cta.box case final box? when !cta.disabled)
+                  outline('outline-${cta.selector}', box, _ctaName(cta), () => _clickCta(cta)),
+              for (final field in page.fields)
+                if (field.box case final box?)
+                  outline('outline-${field.selector}', box, _fieldName(field),
+                      () => _useField(field)),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _elementLists(BuildContext context, WalkPage page) {
+    final c = context.fuzz;
+    final filter = _filter.text.trim().toLowerCase();
+    bool shown(String text) => filter.isEmpty || text.toLowerCase().contains(filter);
+    final ctas = [for (final cta in page.ctas) if (shown(_ctaName(cta))) cta];
+    final fields = [for (final f in page.fields) if (shown(_fieldName(f))) f];
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      children: [
+        Row(
+          children: [
+            Text('LINKS AND BUTTONS (${page.ctas.length})',
+                style: FuzzText.label.copyWith(color: c.textMuted)),
+            const Spacer(),
+            SizedBox(
+              width: 200,
+              child: TextField(
+                controller: _filter,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'Filter',
+                  prefixIcon: Icon(Icons.filter_list, size: 16),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+          ],
+        ),
+        for (final cta in ctas)
+          ListTile(
+            dense: true,
+            enabled: _canAdd && !cta.disabled,
+            title: Text(_ctaName(cta)),
+            subtitle: Text(switch (cta.list) {
+              final list? => 'item ${list.index} of ${list.count} in a list',
+              _ when cta.disabled => '${cta.kind}, disabled',
+              _ => cta.kind,
+            }),
+            trailing: cta.href == null
+                ? null
+                : Text(cta.href!, style: FuzzText.caption.copyWith(color: c.textMuted)),
+            onTap: () => _clickCta(cta),
+          ),
+        const SizedBox(height: FuzzSpace.md),
+        Text('FIELDS (${page.fields.length})', style: FuzzText.label.copyWith(color: c.textMuted)),
+        for (final field in fields)
+          ListTile(
+            dense: true,
+            enabled: _canAdd,
+            title: Text(_fieldName(field)),
+            subtitle: Text(field.type ?? field.kind),
+            onTap: () => _useField(field),
+          ),
+      ],
+    );
+  }
+}
+
+/// An element's outline on the page's picture; it fills in on hover.
+class _Outline extends StatefulWidget {
+  const _Outline({super.key, required this.label, required this.enabled, required this.onTap});
+
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_Outline> createState() => _OutlineState();
+}
+
+class _OutlineState extends State<_Outline> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final lit = _hover && widget.enabled;
+    return Tooltip(
+      message: widget.label,
+      waitDuration: const Duration(milliseconds: 300),
+      child: MouseRegion(
+        cursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.enabled ? widget.onTap : null,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: lit ? c.accentFill.withValues(alpha: 0.15) : null,
+              border: Border.all(
+                color: c.accentFill.withValues(alpha: lit ? 1 : 0.5),
+                width: lit ? 2 : 1,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Asks once whether a click on a list item follows this item or this
+/// position on every run; pops true for the position.
+class _ListChoiceDialog extends StatefulWidget {
+  const _ListChoiceDialog({required this.name, required this.list});
+
+  final String name;
+  final ListPosition list;
+
+  @override
+  State<_ListChoiceDialog> createState() => _ListChoiceDialogState();
+}
+
+class _ListChoiceDialogState extends State<_ListChoiceDialog> {
+  bool _position = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final list = widget.list;
+    return AlertDialog(
+      title: Text('"${widget.name}" is item ${list.index} of ${list.count} in a list.'),
+      content: SizedBox(
+        width: 460,
+        child: RadioGroup<bool>(
+          groupValue: _position,
+          onChanged: (v) => setState(() => _position = v ?? false),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioListTile<bool>(
+                value: false,
+                title: const Text('This item, every run'),
+                subtitle: const Text(
+                    'Captures stay comparable; the step fails if the item is removed.'),
+              ),
+              RadioListTile<bool>(
+                value: true,
+                title: Text('The ${ordinal(list.index)} item of the list, every run'),
+                subtitle: const Text(
+                    'Follows whatever is in that place; its captures change when the list does.'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_position),
+          child: const Text('Click'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Asks what to do with a field and pops the step: a value to fill, an
+/// option to choose, or whether to check a checkbox.
+class _FieldDialog extends StatefulWidget {
+  const _FieldDialog({required this.field, required this.name});
+
+  final ExtractedField field;
+  final String name;
+
+  @override
+  State<_FieldDialog> createState() => _FieldDialogState();
+}
+
+class _FieldDialogState extends State<_FieldDialog> {
+  final TextEditingController _value = TextEditingController();
+  late final List<FieldOption> _options =
+      widget.field.options.where((o) => o.value.isNotEmpty).toList();
+  late String? _option = _options.firstOrNull?.value;
+  bool _check = true;
+
+  bool get _isSelect => widget.field.kind == 'select';
+  bool get _isCheckbox => widget.field.kind == 'input' && widget.field.type == 'checkbox';
+
+  @override
+  void dispose() {
+    _value.dispose();
+    super.dispose();
+  }
+
+  Map<String, dynamic>? _step() {
+    final selector = widget.field.selector;
+    if (_isSelect) {
+      return _option == null
+          ? null
+          : {'kind': 'interact', 'selector': selector, 'action': 'select_option', 'value': _option};
+    }
+    if (_isCheckbox) {
+      return {'kind': 'interact', 'selector': selector, 'action': _check ? 'check' : 'uncheck'};
+    }
+    return {'kind': 'fill', 'selector': selector, 'value': _value.text};
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget body;
+    if (_isSelect) {
+      body = DropdownButtonFormField<String>(
+        initialValue: _option,
+        decoration: const InputDecoration(labelText: 'Option'),
+        items: [
+          for (final o in _options)
+            DropdownMenuItem(value: o.value, child: Text(o.label.isEmpty ? o.value : o.label)),
+        ],
+        onChanged: (v) => setState(() => _option = v),
+      );
+    } else if (_isCheckbox) {
+      body = CheckboxListTile(
+        value: _check,
+        title: const Text('Checked'),
+        onChanged: (v) => setState(() => _check = v ?? true),
+      );
+    } else {
+      body = TextField(
+        controller: _value,
+        autofocus: true,
+        maxLines: widget.field.kind == 'textarea' ? 4 : 1,
+        decoration: const InputDecoration(
+          labelText: 'Value',
+          helperText: 'A journey fills known-good values; variants fuzz a form later.',
+        ),
+      );
+    }
+    return AlertDialog(
+      title: Text(widget.name),
+      content: SizedBox(width: 420, child: body),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_step()),
+          child: Text(_isSelect ? 'Choose' : _isCheckbox ? 'Set' : 'Fill'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TextDialog extends StatefulWidget {
+  const _TextDialog({
+    required this.title,
+    required this.label,
+    required this.help,
+    this.number = false,
+  });
+
+  final String title;
+  final String label;
+  final String help;
+  final bool number;
+
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  final TextEditingController _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 400,
+        child: TextField(
+          controller: _text,
+          autofocus: true,
+          keyboardType:
+              widget.number ? const TextInputType.numberWithOptions(decimal: true) : null,
+          decoration: InputDecoration(labelText: widget.label, helperText: widget.help),
+          onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_text.text.trim()),
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// An earlier step changed or removed in the step editor.
+class _StepEdit {
+  const _StepEdit.changed(Map<String, dynamic> this.step) : remove = false;
+  const _StepEdit.removed()
+      : step = null,
+        remove = true;
+
+  final Map<String, dynamic>? step;
+  final bool remove;
+}
+
+/// Edits an earlier step: a fill's value, a choice's option, a wait's
+/// seconds, a check's text, or whether a list click follows the item or the
+/// position. Any step can be removed, with the capture it added.
+class _StepEditDialog extends StatefulWidget {
+  const _StepEditDialog({required this.step, required this.title});
+
+  final JourneyStep step;
+  final String title;
+
+  @override
+  State<_StepEditDialog> createState() => _StepEditDialogState();
+}
+
+class _StepEditDialogState extends State<_StepEditDialog> {
+  late final Map<String, dynamic> _step = Map.of(widget.step.step);
+  late final String? _key = switch (_step['kind']) {
+    'fill' => 'value',
+    'wait' => 'seconds',
+    'expect' when _step['check'] == 'text_visible' => 'text',
+    'interact' when _step['action'] == 'select_option' => 'value',
+    _ => null,
+  };
+  late final TextEditingController _text =
+      TextEditingController(text: _key == null ? '' : '${_step[_key] ?? ''}');
+  late bool _position = widget.step.followsPosition;
+  String? _problem;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    final s = widget.step;
+    if (_key == 'seconds') {
+      final n = num.tryParse(_text.text.trim());
+      if (n == null || n <= 0) {
+        setState(() => _problem = 'Enter a number above 0');
+        return;
+      }
+      _step['seconds'] = n;
+    } else if (_key != null) {
+      _step[_key] = _text.text;
+    }
+    if (s.list != null) {
+      _step['selector'] = _position ? s.list!.selector : s.itemSelector;
+    }
+    Navigator.of(context).pop(_StepEdit.changed(_step));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = widget.step.list;
+    final editable = _key != null || list != null;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_key != null)
+              TextField(
+                controller: _text,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: switch (_key) {
+                    'seconds' => 'Seconds',
+                    'text' => 'Text the page shows',
+                    _ => 'Value',
+                  },
+                  errorText: _problem,
+                ),
+              ),
+            if (list != null)
+              RadioGroup<bool>(
+                groupValue: _position,
+                onChanged: (v) => setState(() => _position = v ?? false),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const RadioListTile<bool>(value: false, title: Text('This item, every run')),
+                    RadioListTile<bool>(
+                      value: true,
+                      title: Text('The ${ordinal(list.index)} item of the list, every run'),
+                    ),
+                  ],
+                ),
+              ),
+            if (!editable)
+              const Text('This step has nothing to change. Remove it, or keep it.'),
+            const SizedBox(height: 8),
+            const Text('The steps after it are kept and run again.'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(const _StepEdit.removed()),
+          child: const Text('Remove step'),
+        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        if (editable) FilledButton(onPressed: _apply, child: const Text('Apply')),
+      ],
+    );
+  }
+}

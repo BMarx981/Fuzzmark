@@ -356,6 +356,10 @@ class Walk:
         except PlaywrightError as exc:
             if self._left_for is not None:
                 raise self._left_error(index) from exc
+            if step.selector is not None and _matches_nothing(page, step.selector):
+                raise WalkError(
+                    422, f"step {index} could not run: nothing on the page matches {step.selector}"
+                ) from exc
             raise WalkError(422, f"step {index} could not run: {_first_line(exc)}") from exc
         if self._left_for is not None:
             raise self._left_error(index)
@@ -441,6 +445,13 @@ def _png_size(path: Path) -> tuple[int, int]:
         head = fh.read(24)
     width, height = struct.unpack(">II", head[16:24])
     return width, height
+
+
+def _matches_nothing(page, selector: str) -> bool:
+    try:
+        return page.locator(selector).count() == 0
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _first_line(exc: BaseException) -> str:
