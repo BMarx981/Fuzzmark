@@ -46,6 +46,20 @@ class Field:
 
 
 @dataclass
+class ListPosition:
+    """Where a CTA sits in a list of items of the same shape.
+
+    `index` is 1-based among `count` items. `selector` is the engine's
+    selector for that position: it matches whichever item is `index`th when
+    a run reaches the page, while the CTA's own selector names this item.
+    """
+
+    selector: str
+    index: int
+    count: int
+
+
+@dataclass
 class CTA:
     """A clickable call-to-action discovered on a page.
 
@@ -54,7 +68,8 @@ class CTA:
     heuristically via `onclick` / `cursor: pointer`) or `"link"` (an
     `<a>` with an `href`). `label` is the accessible name; `href` is set
     only for links. `disabled` captures `[disabled]` or
-    `aria-disabled="true"`.
+    `aria-disabled="true"`. `list` is set when the CTA is one item of a
+    list (see `ListPosition`), and left out of `to_dict` otherwise.
     """
 
     selector: str
@@ -62,6 +77,10 @@ class CTA:
     label: Optional[str]
     href: Optional[str] = None
     disabled: bool = False
+    list: Optional[ListPosition] = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        if self.list is None:
+            del out["list"]
+        return out

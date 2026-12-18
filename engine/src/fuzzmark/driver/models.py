@@ -20,8 +20,12 @@ SUBMIT = "submit"
 CAPTURE = "capture"
 WAIT = "wait"
 EXPECT = "expect"
+SCROLL = "scroll"
 
-STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, CAPTURE, WAIT, EXPECT)
+STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, CAPTURE, WAIT, EXPECT, SCROLL)
+
+SCROLL_BOTTOM = "bottom"
+SCROLL_TARGETS = (SCROLL_BOTTOM,)
 
 CHECK_URL = "url"
 CHECK_TEXT_VISIBLE = "text_visible"
@@ -157,12 +161,13 @@ class FlowStep:
     timeout_s: Optional[float] = None
     expect: Optional[str] = None
     replaces: Optional[str] = None
+    to: Optional[str] = None
 
     def to_dict(self) -> dict:
         out: dict = {"kind": self.kind}
         if self.check is not None:
             out["check"] = self.check
-        for attr in ("url", "selector", "value", "action", "name", "seconds", "text", "expect"):
+        for attr in ("url", "selector", "value", "action", "name", "seconds", "text", "expect", "to"):
             v = getattr(self, attr)
             if v is not None:
                 out[attr] = v

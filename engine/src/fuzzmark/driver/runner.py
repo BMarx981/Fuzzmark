@@ -99,6 +99,7 @@ from .models import (
     SPAM_RATE_LIMITED,
     SPAM_REJECTED_AGAIN,
     SPAM_WAITED_AHEAD,
+    SCROLL,
     SUBMIT,
     VISIT,
     WAIT,
@@ -136,6 +137,13 @@ _ACTION_REQUEST_TYPES = {"fetch", "xhr"}
 _ACTION_REQUEST_TIMEOUT_MS = 10000
 _ACTION_QUIET_MS = 150
 _ACTION_POLL_MS = 50
+_SCROLL_MAX_ROUNDS = 10
+_SCROLL_MAX_S = 15.0
+_PAGE_HEIGHT_JS = (
+    "() => Math.max(document.documentElement.scrollHeight,"
+    " document.body ? document.body.scrollHeight : 0)"
+)
+_SCROLL_TO_END_JS = "() => window.scrollTo(0, document.documentElement.scrollHeight)"
 
 _SPAM_RETRY_MAX_S = 60
 
@@ -306,6 +314,37 @@ def _perform_action(
         tracker.close()
         raise
     _wait_for_action_requests(page, tracker, timeout_ms=timeout_ms, cancel=cancel)
+
+
+def _scroll_to_bottom(
+    page,
+    tracker: Optional[_ActionRequestTracker],
+    *,
+    timeout_ms: int,
+    cancel: Optional[threading.Event],
+) -> None:
+    """Scroll to the end of the page until it stops growing.
+
+    Each round scrolls to the bottom and waits for the requests the scroll
+    started, so a list that loads more items as it comes into view has
+    loaded them before the next round. Stops when the page height did not
+    grow, after `_SCROLL_MAX_ROUNDS` rounds, or after `_SCROLL_MAX_S`.
+    """
+    deadline = time.monotonic() + _SCROLL_MAX_S
+    height = page.evaluate(_PAGE_HEIGHT_JS)
+    for _ in range(_SCROLL_MAX_ROUNDS):
+        _check_cancel(cancel)
+        _perform_action(
+            page,
+            tracker,
+            lambda: page.evaluate(_SCROLL_TO_END_JS),
+            timeout_ms=timeout_ms,
+            cancel=cancel,
+        )
+        grown = page.evaluate(_PAGE_HEIGHT_JS)
+        if grown <= height or time.monotonic() >= deadline:
+            return
+        height = grown
 
 
 def _sleep_cancellable(
@@ -1723,6 +1762,20 @@ def _execute_step(
 
     if step.kind == WAIT:
         _sleep_cancellable(page, step.seconds or 0, cancel)
+        return
+
+    if step.kind == SCROLL:
+        if step.selector is not None:
+            locator = page.locator(step.selector)
+            _perform_action(
+                page,
+                tracker,
+                lambda: locator.scroll_into_view_if_needed(timeout=timeout_ms),
+                timeout_ms=timeout_ms,
+                cancel=cancel,
+            )
+        else:
+            _scroll_to_bottom(page, tracker, timeout_ms=timeout_ms, cancel=cancel)
         return
 
     if step.kind == EXPECT:

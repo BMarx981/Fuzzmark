@@ -63,13 +63,13 @@ playwright install chromium
 
 ## Scope guardrails — current phase: from URL to first test, and journeys
 
-- Planned, waiting for approval: the spec's §11, item 17, in 11 steps
-  (scroll and list items, walks, journey builder, journey run and report,
-  journey ideas, starter tests, start from a URL, pages as found, what to
-  do next, agent surfaces, acceptance), with sketches in
-  `docs/item-17-mockups.md`. Don't build until the user approves; then one
-  step per commit, and the user says "next" to advance. Saved tests and
-  projects from before item 17 load, run, and report exactly as before.
+- Approved, in progress: the spec's §11, item 17, in 11 steps (scroll and
+  list items, walks, journey builder, journey run and report, journey
+  ideas, starter tests, start from a URL, pages as found, what to do next,
+  agent surfaces, acceptance), with sketches in `docs/item-17-mockups.md`.
+  One step per commit, in order; the user says "next" to advance. Saved
+  tests and projects from before item 17 load, run, and report exactly as
+  before.
 - Future, not scheduled: a recorder that watches the user browse in a
   separate window and writes the same steps a walk does.
 - Done: variants for choices, the spec's §11, item 16. A variant may

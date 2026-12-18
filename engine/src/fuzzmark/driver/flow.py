@@ -33,6 +33,8 @@ from .models import (
     INTERACT,
     INTERACT_ACTIONS,
     MAX_VARIANTS,
+    SCROLL,
+    SCROLL_TARGETS,
     SELECT_OPTION,
     SKIP,
     STEP_KINDS,
@@ -69,6 +71,7 @@ _REQUIRED_BY_KIND: dict[str, frozenset[str]] = {
     CAPTURE: frozenset({"name"}),
     WAIT: frozenset({"seconds"}),
     EXPECT: frozenset({"check"}),
+    SCROLL: frozenset(),
 }
 
 
@@ -500,6 +503,8 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
 
     if kind == EXPECT:
         return _parse_expect(raw, idx)
+    if kind == SCROLL:
+        return _parse_scroll(raw, idx)
 
     return FlowStep(
         kind=kind,
@@ -555,6 +560,20 @@ def _parse_expect(raw: dict, idx: int) -> FlowStep:
         status=status,
         timeout_s=timeout_s,
     )
+
+
+def _parse_scroll(raw: dict, idx: int) -> FlowStep:
+    """A scroll names exactly one target: `to` (`"bottom"`) or a `selector`."""
+    where = f"step {idx} (scroll)"
+    to = raw.get("to")
+    selector = raw.get("selector")
+    if (to is None) == (selector is None):
+        raise ValueError(f"{where}: give exactly one of 'to' or 'selector'")
+    if to is not None and to not in SCROLL_TARGETS:
+        raise ValueError(f"{where}: 'to' must be one of {list(SCROLL_TARGETS)}")
+    if selector is not None and (not isinstance(selector, str) or not selector.strip()):
+        raise ValueError(f"{where}: 'selector' must be a non-empty string")
+    return FlowStep(kind=SCROLL, to=to, selector=selector)
 
 
 def _parse_status(raw: object, where: str) -> str:

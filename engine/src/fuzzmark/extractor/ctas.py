@@ -17,11 +17,22 @@ already-recorded ancestor exists within the same root.
 `label` is the accessible name (aria-labelledby → aria-label →
 textContent → input value → title). `disabled` is true when the element
 carries `[disabled]` or `aria-disabled="true"`.
+
+A CTA that is one item of a list gets `list`: its 1-based position, the
+item count, and a selector for that position. An item is the CTA or an
+ancestor up to 5 levels above it whose parent holds at least 3 children of
+the same shape (tag plus the classes without digits, since CMSes number
+per-item classes) and no text of its own between them, since links in a
+sentence are not a list; the position selector is the parent, the item shape, and
+the tag chain down to the CTA, then Playwright's `nth=`. It is kept only
+when it matches exactly one CTA of the same kind in each item. Links and
+buttons inside `nav`, `header`, `footer`, or a navigation or banner role
+are menus, not lists, and get none.
 """
 
 from __future__ import annotations
 
-from .models import CTA
+from .models import CTA, ListPosition
 from .selectors import splice
 
 
@@ -112,6 +123,59 @@ _EXTRACT_CTAS_JS = splice(r"""
     return null;
   };
 
+  const LIST_MIN = 3;
+  const LIST_DEPTH = 5;
+  const MENU_SCOPE =
+    'nav, header, footer, [role="navigation"], [role="banner"], [role="contentinfo"]';
+
+  const shapeOf = (n) =>
+    n.tagName.toLowerCase() + Array.from(n.classList)
+      .filter((c) => !/\d/.test(c))
+      .sort()
+      .map((c) => '.' + cssEscape(c))
+      .join('');
+
+  const hasOwnText = (n) =>
+    Array.from(n.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim());
+
+  const listSelectorFor = (parent, root) => {
+    const shape = shapeOf(parent);
+    if (shape.includes('.') && matchesOnly(root, shape, parent)) return shape;
+    return localSelectorFor(parent, root);
+  };
+
+  const listOf = (el, kind, root, pathPrefix) => {
+    if (el.closest && el.closest(MENU_SCOPE)) return null;
+    let item = el;
+    for (let depth = 0; depth <= LIST_DEPTH && item && item !== root; depth++) {
+      const parent = item.parentElement;
+      if (!parent) return null;
+      const shape = shapeOf(item);
+      const items = Array.from(parent.children).filter((c) => shapeOf(c) === shape);
+      if (items.length >= LIST_MIN && !hasOwnText(parent)) {
+        const chain = [];
+        for (let n = el; n !== item; n = n.parentElement) chain.unshift(n.tagName.toLowerCase());
+        const css = listSelectorFor(parent, root) + ' > ' + [shape, ...chain].join(' > ');
+        let found = [];
+        try { found = Array.from(root.querySelectorAll(css)); } catch (_) { found = []; }
+        const index = found.indexOf(el);
+        if (
+          index >= 0
+          && found.length === items.length
+          && found.every((f) => classify(f) === kind)
+        ) {
+          return {
+            selector: pathPrefix + css + ' >> nth=' + index,
+            index: index + 1,
+            count: found.length,
+          };
+        }
+      }
+      item = parent;
+    }
+    return null;
+  };
+
   const out = [];
 
   const walk = (root, pathPrefix) => {
@@ -137,6 +201,7 @@ _EXTRACT_CTAS_JS = splice(r"""
           label: accessibleName(el, root),
           href: kind === 'link' ? strAttr(el, 'href') : null,
           disabled: isDisabled(el),
+          list: listOf(el, kind, root, pathPrefix),
         };
         out.push(rec);
         recorded.add(el);
@@ -159,12 +224,22 @@ _EXTRACT_CTAS_JS = splice(r"""
 
 
 def _to_cta(raw: dict) -> CTA:
+    position = raw.get("list")
     return CTA(
         selector=raw["selector"],
         kind=raw["kind"],
         label=raw.get("label"),
         href=raw.get("href"),
         disabled=bool(raw.get("disabled", False)),
+        list=(
+            ListPosition(
+                selector=position["selector"],
+                index=int(position["index"]),
+                count=int(position["count"]),
+            )
+            if position
+            else None
+        ),
     )
 
 

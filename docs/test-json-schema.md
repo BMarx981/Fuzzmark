@@ -160,6 +160,23 @@ text entry; `interact` is for non-text controls.
 { "kind": "interact", "selector": "#topic", "action": "select_option", "value": "praise" }
 ```
 
+A click on a link waits for the next page's `load` event before the next
+step, so a flow can cross pages: a journey is a flow that visits one page and
+clicks its way to others.
+
+To click an item of a list, use a selector from `extract_ctas`. A link or
+button that is one of at least 3 items of the same shape carries `list`:
+`index` (from 1), `count`, and `selector`, the selector for that position.
+The CTA's own `selector` clicks this item on every run, so its captures stay
+comparable; `list.selector` clicks whichever item is at that position, so it
+follows a list whose items change, such as newest posts first. Position
+selectors end in Playwright's `>> nth=N`. Links and buttons in `nav`,
+`header`, `footer`, or a navigation or banner role get no `list`.
+
+```json
+{ "kind": "interact", "selector": "ul.post-list > li.post-teaser > h2 > a >> nth=0", "action": "click" }
+```
+
 ### `submit`
 
 Submit the form that contains the named element. Equivalent to clicking the
@@ -203,6 +220,25 @@ the run's `skipped_runs` with its viewport and reason (`spam-limit` or
 
 ```json
 { "kind": "wait", "seconds": 5 }
+```
+
+### `scroll`
+
+Scroll the page, so content that loads as it comes into view is there before
+the next step. `"to": "bottom"` scrolls to the end, waits for the requests
+the scroll started, and repeats while the page keeps growing, at most 10
+times or 15 seconds, so a list that loads more items as you scroll is
+complete. `selector` brings one element into view and waits for the requests
+that started. Give exactly one of the two.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `kind` | `"scroll"` | yes | |
+| `to` | `"bottom"` | one of `to` and `selector` | Scroll to the end until the page stops growing. |
+| `selector` | string | one of `to` and `selector` | Bring this element into view. |
+
+```json
+{ "kind": "scroll", "to": "bottom" }
 ```
 
 ### `capture`

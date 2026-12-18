@@ -1,0 +1,182 @@
+"""Pages for the journey browser tests, served under `/journey/`.
+
+A small site to walk from start to finish: a home page with a menu, a list
+of posts that loads more as it scrolls into view, a page per post, and a
+comment form on each post.
+
+- `/journey/` is the home page. Its `<nav>` menu links Home and Posts, and
+  a sentence links three posts, which is not a list.
+- `/journey/posts` lists the first 6 of 18 posts. Each post is
+  `li.post-teaser.post-<n>` (the numbered class is the kind CMSes add per
+  item) holding a title link. Scrolling the end of the list into view
+  fetches the next 6 from `/journey/items` and appends them, until all 18
+  are shown. `?order=reversed` lists the posts newest first, and
+  `?slow_ms=N` passes `slow_ms` on to the first 6 posts' links.
+- `/journey/posts/<slug>` shows one post: its title, a slow image that
+  holds back the page's `load` event by `slow_ms` (default 0), text the
+  page adds on `load`, a related section far down the page that loads its
+  text when scrolled into view, and a comment form.
+- `POST /journey/posts/<slug>/comment` answers "Your comment was received."
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import json
+import time
+from urllib.parse import parse_qs
+
+SLUGS = (
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot",
+    "golf", "hotel", "india", "juliet", "kilo", "lima",
+    "mike", "november", "oscar", "papa", "quebec", "romeo",
+)
+PAGE_SIZE = 6
+
+_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+_STYLE = """
+<style>
+  body { font-family: sans-serif; margin: 0; }
+  nav { display: flex; gap: 16px; padding: 12px; background: #eee; }
+  main { padding: 16px; }
+  .post-teaser { height: 200px; border-bottom: 1px solid #ccc; }
+  .spacer { height: 1500px; }
+  #more { height: 40px; }
+</style>
+"""
+
+_MENU = (
+    '<nav aria-label="Main"><a href="/journey/">Home</a>'
+    '<a href="/journey/posts">Posts</a></nav>'
+)
+
+
+def _page(title: str, body: str, script: str = "") -> bytes:
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>{html.escape(title)}</title>{_STYLE}</head>"
+        f"<body>{_MENU}<main>{body}</main>{script}</body></html>"
+    ).encode()
+
+
+def _ordered(order: str) -> list[str]:
+    return list(reversed(SLUGS)) if order == "reversed" else list(SLUGS)
+
+
+def _teaser(slug: str, suffix: str = "") -> str:
+    n = SLUGS.index(slug) + 1
+    title = slug.capitalize()
+    return (
+        f'<li class="post-teaser post-{n}"><h2><a href="/journey/posts/{slug}{suffix}">{title}</a></h2>'
+        f"<p>Teaser for {title}.</p></li>"
+    )
+
+
+_LIST_SCRIPT = """
+<script>
+  const list = document.querySelector('.post-list');
+  const more = document.getElementById('more');
+  const order = new URLSearchParams(location.search).get('order') || '';
+  let loading = false;
+  let done = false;
+  const observer = new IntersectionObserver(async (entries) => {
+    if (!entries.some((e) => e.isIntersecting) || loading || done) return;
+    loading = true;
+    const offset = list.children.length;
+    const res = await fetch('/journey/items?offset=' + offset + '&order=' + order);
+    const items = await res.json();
+    if (!items.length) { done = true; observer.disconnect(); }
+    list.insertAdjacentHTML('beforeend', items.join(''));
+    loading = false;
+  });
+  observer.observe(more);
+</script>
+"""
+
+
+def _list_page(order: str, slow_ms: str) -> bytes:
+    suffix = f"?slow_ms={int(slow_ms)}" if slow_ms else ""
+    first = "".join(_teaser(s, suffix) for s in _ordered(order)[:PAGE_SIZE])
+    body = f'<h1>Posts</h1><ul class="post-list">{first}</ul><div id="more"></div>'
+    return _page("Posts", body, _LIST_SCRIPT)
+
+
+_POST_SCRIPT = """
+<script>
+  window.addEventListener('load', () => {
+    const ready = document.createElement('p');
+    ready.textContent = 'All images loaded';
+    document.querySelector('main').appendChild(ready);
+  });
+  const related = document.getElementById('related');
+  const observer = new IntersectionObserver(async (entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    observer.disconnect();
+    const res = await fetch('/journey/related');
+    related.querySelector('p').textContent = (await res.json()).text;
+  });
+  observer.observe(related);
+</script>
+"""
+
+
+def _post_page(slug: str, slow_ms: int) -> bytes:
+    title = slug.capitalize()
+    body = (
+        f"<h1>{title}</h1><p>The full text of {title}.</p>"
+        f'<img src="/journey/slow.png?ms={slow_ms}" alt="" width="1" height="1">'
+        '<div class="spacer"></div>'
+        '<section id="related"><h2>Related posts</h2><p>Loading</p></section>'
+        f'<form method="post" action="/journey/posts/{slug}/comment">'
+        '<label for="comment-name">Name</label><input id="comment-name" name="name" required>'
+        '<label for="comment-text">Comment</label><textarea id="comment-text" name="comment" required></textarea>'
+        '<button type="submit" id="comment-submit">Post comment</button>'
+        "</form>"
+    )
+    return _page(title, body, _POST_SCRIPT)
+
+
+def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
+    params = parse_qs(query)
+    if path in ("/journey", "/journey/"):
+        body = (
+            '<h1>Journey home</h1><p><a href="/journey/posts" id="read-posts">Read the posts</a></p>'
+            '<p class="picks">Start with <a href="/journey/posts/alpha">Alpha</a>, '
+            '<a href="/journey/posts/bravo">Bravo</a>, or <a href="/journey/posts/charlie">Charlie</a>.</p>'
+        )
+        return 200, "text/html; charset=utf-8", _page("Journey home", body), {}
+    if path == "/journey/posts":
+        order = params.get("order", [""])[0]
+        slow_ms = params.get("slow_ms", [""])[0]
+        return 200, "text/html; charset=utf-8", _list_page(order, slow_ms), {}
+    if path == "/journey/items":
+        offset = int(params.get("offset", ["0"])[0])
+        order = params.get("order", [""])[0]
+        items = [_teaser(s) for s in _ordered(order)[offset:offset + PAGE_SIZE]]
+        return 200, "application/json", json.dumps(items).encode(), {}
+    if path == "/journey/related":
+        return 200, "application/json", b'{"text": "Related posts loaded"}', {}
+    if path == "/journey/slow.png":
+        time.sleep(int(params.get("ms", ["0"])[0]) / 1000)
+        return 200, "image/png", _PNG, {}
+    if path.startswith("/journey/posts/"):
+        slug = path.removeprefix("/journey/posts/")
+        if slug not in SLUGS:
+            return None
+        slow_ms = int(params.get("slow_ms", ["0"])[0])
+        return 200, "text/html; charset=utf-8", _post_page(slug, slow_ms), {}
+    return None
+
+
+def handle_post(path: str, query: str, body: bytes) -> tuple[int, str, bytes, dict] | None:
+    if path.startswith("/journey/posts/") and path.endswith("/comment"):
+        slug = path.removeprefix("/journey/posts/").removesuffix("/comment")
+        if slug not in SLUGS:
+            return None
+        page = _page(slug.capitalize(), "<p>Your comment was received.</p>")
+        return 200, "text/html; charset=utf-8", page, {}
+    return None
