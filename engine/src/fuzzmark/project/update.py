@@ -75,11 +75,11 @@ def set_base_url(project_file: str | Path, base_url: str) -> Project:
     return project
 
 
-SETTINGS = ("environment", "success_selector", "success_text", "vendor_sandboxes")
+SETTINGS = ("name", "environment", "success_selector", "success_text", "vendor_sandboxes")
 
 
 def set_settings(project_file: str | Path, changes: dict) -> Project:
-    """Set or clear the project's guard and outcome settings and rewrite the file.
+    """Set the project's name, or its guard and outcome settings, and rewrite the file.
 
     `changes` maps keys of `SETTINGS` to a string, or to None to remove the
     key: no `environment` means the host table decides, and no success

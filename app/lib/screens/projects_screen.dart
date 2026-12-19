@@ -7,20 +7,74 @@ import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 
+/// Where "Start" makes projects; empty means the engine's `~/Fuzzmark`.
+/// Integration tests point it at a scratch folder.
+const projectsRootOverride = String.fromEnvironment('FUZZMARK_PROJECTS_ROOT');
+
+/// The folder "Start" names after the host in [typed], as the engine
+/// does, or null while nothing usable is typed. The engine adds `-2` and
+/// so on when the folder is taken.
+String? startFolderFor(String typed) {
+  var t = typed.trim();
+  if (t.isEmpty) return null;
+  t = t.replaceFirst(RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://'), '');
+  var host = t.split(RegExp(r'[/?#]')).first.toLowerCase();
+  final at = host.lastIndexOf('@');
+  if (at >= 0) host = host.substring(at + 1);
+  host = host.replaceFirst(RegExp(r':(80|443)$'), '');
+  final name = host
+      .replaceAll(':', '-')
+      .replaceAll(RegExp(r'[^a-z0-9.-]+'), '-')
+      .replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
+  return name.isEmpty ? null : name;
+}
+
 class ProjectsScreen extends ConsumerStatefulWidget {
   const ProjectsScreen({
     super.key,
     required this.onOpen,
+    this.onStart,
   });
 
   final void Function(FuzzmarkProject) onOpen;
+
+  /// A project reached through "Start"; `created` is true when it is new
+  /// and needs its first scan. Falls back to [onOpen].
+  final void Function(FuzzmarkProject project, bool created)? onStart;
 
   @override
   ConsumerState<ProjectsScreen> createState() => _ProjectsScreenState();
 }
 
 class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
+  final _url = TextEditingController();
   bool _busy = false;
+  Map<String, ProjectSummary> _summaries = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _url.addListener(() => setState(() {}));
+    _loadSummaries();
+  }
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSummaries() async {
+    final paths = ref.read(recentsProvider).paths;
+    if (paths.isEmpty) return;
+    try {
+      final rows = await ref.read(apiProvider).projectSummaries(paths);
+      if (!mounted) return;
+      setState(() => _summaries = {for (final r in rows) r.path: r});
+    } catch (_) {
+      // The list still shows each project's path.
+    }
+  }
 
   Future<void> _withBusy(Future<void> Function() body) async {
     setState(() => _busy = true);
@@ -29,6 +83,37 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _start() async {
+    final typed = _url.text.trim();
+    if (typed.isEmpty || _busy) return;
+    await _withBusy(() async {
+      try {
+        final (project, created) = await ref.read(apiProvider).startProject(
+              url: typed,
+              recent: ref.read(recentsProvider).paths,
+              root: projectsRootOverride,
+            );
+        await ref.read(recentsProvider).add(project.path);
+        if (!mounted) return;
+        if (!created) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(
+                  'Opened "${project.name}", which already tests this site.')));
+        }
+        final onStart = widget.onStart;
+        if (onStart != null) {
+          onStart(project, created);
+        } else {
+          widget.onOpen(project);
+        }
+      } on EngineApiException catch (e) {
+        _showError(_sentence(e.message));
+      } catch (e) {
+        _showError(e.toString());
+      }
+    });
   }
 
   Future<void> _openExisting() => _withBusy(() async {
@@ -87,6 +172,18 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  String _startCaption() {
+    final root = projectsRootOverride.isEmpty ? '~/Fuzzmark' : projectsRootOverride;
+    final folder = startFolderFor(_url.text);
+    if (folder == null) {
+      return 'Type the address of a site you can test, such as '
+          'http://localhost:8000. Fuzzmark makes a project for it in '
+          '$root and scans it.';
+    }
+    return 'Creates $root/$folder and scans it, or opens your project for '
+        'this site if there is one. Name and folder can be changed later.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
@@ -120,38 +217,75 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Projects',
+                Text('Test a site',
                     style: FuzzText.title
                         .copyWith(color: c.textPrimary, fontSize: 20)),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _createNew,
-                      icon: const Icon(Icons.add),
-                      label: const Text('New project'),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('start-url'),
+                        controller: _url,
+                        autofocus: true,
+                        enabled: !_busy,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          hintText: 'http://localhost:8000',
+                          isDense: true,
+                        ),
+                        onSubmitted: (_) => _start(),
+                      ),
                     ),
                     const SizedBox(width: 12),
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : _openExisting,
-                      icon: const Icon(Icons.folder_open),
-                      label: const Text('Open project file'),
+                    FilledButton(
+                      key: const Key('start-go'),
+                      onPressed: _busy || _url.text.trim().isEmpty ? null : _start,
+                      child: const Text('Start'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _startCaption(),
+                        key: const Key('start-caption'),
+                        style: FuzzText.caption.copyWith(color: c.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    TextButton(
+                      key: const Key('more-options'),
+                      onPressed: _busy ? null : _createNew,
+                      child: const Text('More options'),
                     ),
                   ],
                 ),
                 const SizedBox(height: 32),
-                Text('Recent',
-                    style: FuzzText.title.copyWith(color: c.textPrimary)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Recent projects',
+                          style: FuzzText.title.copyWith(color: c.textPrimary)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _openExisting,
+                      icon: const Icon(Icons.folder_open, size: 16),
+                      label: const Text('Open project file'),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: FuzzSpace.sm),
                 if (paths.isEmpty)
-                  FuzzStateCard(
+                  const FuzzStateCard(
                     kind: FuzzStateKind.empty,
                     title: 'No recent projects',
                     message:
-                        'Create a new project or open an existing project.json.',
-                    actionLabel: _busy ? null : 'New project',
-                    actionIcon: _busy ? null : Icons.add,
-                    onAction: _busy ? null : _createNew,
+                        'Type a site\'s address above to start, or open an '
+                        'existing project.json.',
                   )
                 else
                   Expanded(
@@ -169,34 +303,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                           itemCount: paths.length,
                           separatorBuilder: (_, _) =>
                               Divider(height: 1, color: c.border),
-                          itemBuilder: (_, i) {
-                            final path = paths[i];
-                            return Material(
-                              type: MaterialType.transparency,
-                              child: ListTile(
-                                leading: Icon(Icons.description_outlined,
-                                    color: c.textSecondary),
-                                title: Text(
-                                  _basename(path),
-                                  style: FuzzText.body
-                                      .copyWith(color: c.textPrimary),
-                                ),
-                                subtitle: Text(
-                                  path,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: FuzzText.mono
-                                      .copyWith(color: c.textMuted),
-                                ),
-                                trailing: IconButton(
-                                  icon: Icon(Icons.close, color: c.textMuted),
-                                  tooltip: 'Forget',
-                                  onPressed: _busy ? null : () => _forget(path),
-                                ),
-                                onTap: _busy ? null : () => _load(path),
-                              ),
-                            );
-                          },
+                          itemBuilder: (_, i) => _recentRow(paths[i]),
                         ),
                       ),
                     ),
@@ -208,12 +315,63 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
       ),
     );
   }
+
+  Widget _recentRow(String path) {
+    final c = context.fuzz;
+    final s = _summaries[path];
+    final facts = <String>[
+      if (s?.environment != null) s!.environment!,
+      if (s != null && s.name != null) '${s.tests} ${s.tests == 1 ? 'test' : 'tests'}',
+    ];
+    final subtitle = s == null || s.name != null
+        ? path
+        : s.missing
+            ? 'Not found: $path'
+            : 'Could not read: $path';
+    return Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        key: ValueKey('recent-$path'),
+        leading: Icon(Icons.description_outlined, color: c.textSecondary),
+        title: Text(
+          s?.name ?? _folderOf(path),
+          style: FuzzText.body.copyWith(color: c.textPrimary),
+        ),
+        subtitle: Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: FuzzText.mono.copyWith(color: c.textMuted),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (facts.isNotEmpty)
+              Text(facts.join('   '),
+                  style: FuzzText.caption.copyWith(color: c.textSecondary)),
+            IconButton(
+              icon: Icon(Icons.close, color: c.textMuted),
+              tooltip: 'Forget',
+              onPressed: _busy ? null : () => _forget(path),
+            ),
+          ],
+        ),
+        onTap: _busy ? null : () => _load(path),
+      ),
+    );
+  }
 }
 
-String _basename(String path) {
-  final i = path.lastIndexOf(RegExp(r'[\\/]'));
-  return i < 0 ? path : path.substring(i + 1);
+String _sentence(String message) =>
+    message.isEmpty ? message : message[0].toUpperCase() + message.substring(1);
+
+/// The project's folder name, for a row whose file could not be read.
+String _folderOf(String path) {
+  final parts = path.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty).toList();
+  if (parts.length >= 2 && parts.last == 'project.json') return parts[parts.length - 2];
+  return parts.isEmpty ? path : parts.last;
 }
+
 
 class _NewProjectDraft {
   _NewProjectDraft({required this.path, required this.name, required this.baseUrl});

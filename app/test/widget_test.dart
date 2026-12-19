@@ -23,8 +23,9 @@ void main() {
       ),
     );
 
-    expect(find.text('Projects'), findsOneWidget);
-    expect(find.text('New project'), findsAtLeastNWidgets(1));
+    expect(find.text('Test a site'), findsOneWidget);
+    expect(find.text('Start'), findsOneWidget);
+    expect(find.text('More options'), findsOneWidget);
     expect(find.text('Open project file'), findsOneWidget);
     expect(find.textContaining('No recent projects'), findsOneWidget);
   });

@@ -64,6 +64,7 @@ from ..project import (
     set_settings,
 )
 from ..project.journeys import journey_ideas
+from ..project.start import start_project, summarize_project
 from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
 from ..report import Report, render_report
@@ -155,8 +156,48 @@ def _projects_init(payload: dict) -> dict:
     return _project_payload(path, project)
 
 
+def _projects_start(payload: dict) -> dict:
+    """Open or make the project for a typed URL (item 17, step 7).
+
+    `recent` lists the project files the app opened lately, searched first
+    for one testing the same site; `root` is where a new project's folder
+    goes, `~/Fuzzmark` when left out. The reply is the project, with
+    `created` saying whether it is new.
+    """
+    url = payload.get("url")
+    if not isinstance(url, str):
+        raise RouteError(400, "'url' is required")
+    recent = payload.get("recent") or []
+    if not isinstance(recent, list) or not all(isinstance(p, str) for p in recent):
+        raise RouteError(400, "'recent' must be a list of project file paths")
+    root = payload.get("root")
+    if root is not None and (not isinstance(root, str) or not root.strip()):
+        raise RouteError(400, "'root' must be a folder path when present")
+    try:
+        result = start_project(
+            url,
+            root=Path(root).expanduser() if root else None,
+            recent=recent,
+        )
+    except ProjectError as exc:
+        raise RouteError(400, str(exc)) from exc
+    except OSError as exc:
+        raise RouteError(400, f"could not make the project folder: {exc}") from exc
+    out = _project_payload(str(result.path), result.project)
+    out["created"] = result.created
+    return out
+
+
+def _projects_summaries(payload: dict) -> dict:
+    """Name, base URL, environment, and test count of each listed project file."""
+    paths = payload.get("paths")
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise RouteError(400, "'paths' must be a list of project file paths")
+    return {"projects": [summarize_project(p) for p in paths]}
+
+
 def _projects_settings(payload: dict) -> dict:
-    """Set or clear `environment`, the success selector and text, and `vendor_sandboxes`.
+    """Set the `name`, or set or clear `environment`, the success selector and text, and `vendor_sandboxes`.
 
     Only keys present in the payload change; null removes one. The MCP
     tools never call this route: whether a host counts as production, and
@@ -1360,6 +1401,8 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/api/health"): _health,
     ("POST", "/api/projects/load"): _projects_load,
     ("POST", "/api/projects/init"): _projects_init,
+    ("POST", "/api/projects/start"): _projects_start,
+    ("POST", "/api/projects/summaries"): _projects_summaries,
     ("POST", "/api/projects/base_url"): _projects_set_base_url,
     ("POST", "/api/projects/settings"): _projects_settings,
     ("POST", "/api/projects/login/clear"): _projects_login_clear,

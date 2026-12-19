@@ -32,6 +32,7 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   FuzzmarkProject? _open;
+  bool _scanOnOpen = false;
 
   /// Open a live run screen on a run Claude started.
   Future<void> _watchAgentJob(JobSnapshot job) async {
@@ -59,8 +60,11 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
     );
   }
 
-  void _openProject(FuzzmarkProject project) {
-    setState(() => _open = project);
+  void _openProject(FuzzmarkProject project, {bool startScan = false}) {
+    setState(() {
+      _open = project;
+      _scanOnOpen = startScan;
+    });
   }
 
   /// Open a project just created from another one's scan screen, closing the
@@ -68,7 +72,10 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
   Future<void> _switchProject(FuzzmarkProject project) async {
     await ref.read(recentsProvider).add(project.path);
     if (!mounted) return;
-    setState(() => _open = project);
+    setState(() {
+      _open = project;
+      _scanOnOpen = false;
+    });
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     _messengerKey.currentState?.showSnackBar(
       SnackBar(
@@ -110,10 +117,15 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
           onRetry: () => ref.invalidate(engineBootProvider),
         ),
         data: (_) => _open == null
-            ? ProjectsScreen(onOpen: _openProject)
+            ? ProjectsScreen(
+                onOpen: _openProject,
+                onStart: (project, created) =>
+                    _openProject(project, startScan: created),
+              )
             : ProjectScreen(
                 key: ObjectKey(_open),
                 project: _open!,
+                startScan: _scanOnOpen,
                 onClose: _closeProject,
                 onSwitchProject: _switchProject,
               ),

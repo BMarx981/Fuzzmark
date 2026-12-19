@@ -16,12 +16,16 @@ class ScanScreen extends ConsumerStatefulWidget {
     required this.onClose,
     required this.onProjectUpdated,
     required this.onSwitchProject,
+    this.autoStart = false,
   });
 
   final FuzzmarkProject project;
   final VoidCallback onClose;
   final ValueChanged<FuzzmarkProject> onProjectUpdated;
   final Future<void> Function(FuzzmarkProject) onSwitchProject;
+
+  /// Starts a scan with the default bounds as soon as the screen opens.
+  final bool autoStart;
 
   @override
   ConsumerState<ScanScreen> createState() => _ScanScreenState();
@@ -47,6 +51,16 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   ScanController get _controller =>
       ref.read(scanControllerProvider(_projectPath).notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _runScan();
+      });
+    }
+  }
 
   @override
   void dispose() {

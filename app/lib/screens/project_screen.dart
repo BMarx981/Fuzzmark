@@ -18,11 +18,16 @@ class ProjectScreen extends ConsumerStatefulWidget {
     required this.project,
     required this.onClose,
     required this.onSwitchProject,
+    this.startScan = false,
   });
 
   final FuzzmarkProject project;
   final VoidCallback onClose;
   final Future<void> Function(FuzzmarkProject) onSwitchProject;
+
+  /// Opens the scan with the first scan already running, for a project
+  /// just made from a URL.
+  final bool startScan;
 
   @override
   ConsumerState<ProjectScreen> createState() => _ProjectScreenState();
@@ -31,6 +36,16 @@ class ProjectScreen extends ConsumerStatefulWidget {
 class _ProjectScreenState extends ConsumerState<ProjectScreen> {
   late FuzzmarkProject _project = widget.project;
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startScan) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openScan(autoStart: true);
+      });
+    }
+  }
+
   /// A scan or a test was saved, so the pages need reading again.
   void _contentUpdated(FuzzmarkProject project) {
     setState(() => _project = project);
@@ -38,11 +53,12 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     ref.invalidate(journeyIdeasProvider(project.path));
   }
 
-  Future<void> _openScan() async {
+  Future<void> _openScan({bool autoStart = false}) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ScanScreen(
           project: _project,
+          autoStart: autoStart,
           onClose: () => Navigator.of(context).pop(),
           onProjectUpdated: _contentUpdated,
           onSwitchProject: widget.onSwitchProject,
@@ -435,6 +451,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   static const _environments = ['local', 'staging', 'production'];
 
   late String _environment = widget.project.environment ?? _auto;
+  late final TextEditingController _name =
+      TextEditingController(text: widget.project.name);
   late final TextEditingController _selector =
       TextEditingController(text: widget.project.successSelector ?? '');
   late final TextEditingController _text =
@@ -442,6 +460,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
 
   @override
   void dispose() {
+    _name.dispose();
     _selector.dispose();
     _text.dispose();
     super.dispose();
@@ -450,10 +469,12 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   Map<String, String?> _changes() {
     String? blankToNull(String v) => v.trim().isEmpty ? null : v.trim();
     final p = widget.project;
+    final name = blankToNull(_name.text);
     final environment = _environment == _auto ? null : _environment;
     final selector = blankToNull(_selector.text);
     final text = blankToNull(_text.text);
     return {
+      if (name != null && name != p.name) 'name': name,
       if (environment != p.environment) 'environment': environment,
       if (selector != p.successSelector) 'success_selector': selector,
       if (text != p.successText) 'success_text': text,
@@ -475,6 +496,19 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            TextField(
+              key: const Key('settings-name'),
+              controller: _name,
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'The project is in ${_folderOf(widget.project.path)}. To move '
+              'it, move that folder and open its project.json from the new '
+              'place: the files in it are found from there.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+            const SizedBox(height: 16),
             DropdownButtonFormField<String>(
               initialValue: _environment,
               decoration: const InputDecoration(labelText: 'Environment'),
@@ -633,4 +667,9 @@ class _SandboxesDialogState extends State<SandboxesDialog> {
       ],
     );
   }
+}
+
+String _folderOf(String projectPath) {
+  final i = projectPath.lastIndexOf(RegExp(r'[\\/]'));
+  return i <= 0 ? projectPath : projectPath.substring(0, i);
 }

@@ -104,6 +104,37 @@ class ResolvedEnvironment {
       );
 }
 
+/// A recent project as `/api/projects/summaries` describes it.
+class ProjectSummary {
+  ProjectSummary({
+    required this.path,
+    this.name,
+    this.baseUrl,
+    this.environment,
+    this.tests = 0,
+    this.missing = false,
+    this.error,
+  });
+
+  factory ProjectSummary.fromJson(Map<String, dynamic> json) => ProjectSummary(
+        path: json['path'] as String? ?? '',
+        name: json['name'] as String?,
+        baseUrl: json['base_url'] as String?,
+        environment: json['environment'] as String?,
+        tests: (json['tests'] as num?)?.toInt() ?? 0,
+        missing: json['missing'] == true,
+        error: json['error'] as String?,
+      );
+
+  final String path;
+  final String? name;
+  final String? baseUrl;
+  final String? environment;
+  final int tests;
+  final bool missing;
+  final String? error;
+}
+
 class CrawlBoundsRequest {
   const CrawlBoundsRequest({
     this.maxDepth = 3,
@@ -2565,6 +2596,35 @@ class FuzzmarkApi {
       if (force) 'force': true,
     });
     return FuzzmarkProject.fromJson(res);
+  }
+
+  /// Opens the project that already tests the site at [url], searching
+  /// [recent] project files first, or makes one named after the host in
+  /// `~/Fuzzmark/<host>` ([root] when given). The bool says whether the
+  /// project is new.
+  Future<(FuzzmarkProject, bool)> startProject({
+    required String url,
+    List<String> recent = const [],
+    String? root,
+  }) async {
+    final res = await _post('/api/projects/start', {
+      'url': url,
+      'recent': recent,
+      if (root != null && root.isNotEmpty) 'root': root,
+    });
+    return (FuzzmarkProject.fromJson(res), res['created'] == true);
+  }
+
+  /// A row for each project file in [paths]: name, base URL, environment,
+  /// and test count, or that the file is missing or does not load.
+  Future<List<ProjectSummary>> projectSummaries(List<String> paths) async {
+    final res = await _post('/api/projects/summaries', {'paths': paths});
+    final list = res['projects'];
+    if (list is! List) return const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ProjectSummary.fromJson)
+        .toList(growable: false);
   }
 
   /// Set or clear `environment`, `success_selector`, `success_text`, and
