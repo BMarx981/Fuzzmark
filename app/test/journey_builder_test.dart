@@ -79,6 +79,7 @@ final _pages = <String, Map<String, dynamic>>{
 };
 
 const _links = {
+  '#comment-submit': '/posts/alpha',
   '#read-posts': '/posts',
   '.post-1 a': '/posts/alpha',
   'ul.post-list > li.post-teaser > h2 > a >> nth=0': '/posts/alpha',
@@ -102,6 +103,34 @@ class _Engine {
 
   /// A refusal for the next step: (status, message).
   (int, String)? refuseNext;
+
+  /// Whether the starter test fills the password field too.
+  var starterFillsPassword = false;
+
+  Map<String, dynamic> _starter() => {
+        'form': '#comment-form',
+        'name': 'alpha-form',
+        'capture': 'alpha-form-after-submit',
+        'test': {
+          'name': 'alpha-form',
+          'flow': [
+            {'kind': 'visit', 'url': '$_site$path'},
+            {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace'},
+            if (starterFillsPassword) {'kind': 'fill', 'selector': '#comment-pass', 'value': 'Fuzzmark-Test-2026!'},
+            {'kind': 'interact', 'selector': '#topic', 'action': 'select_option', 'value': 'praise'},
+            {'kind': 'interact', 'selector': '#comment-submit', 'action': 'click'},
+            {'kind': 'capture', 'name': 'alpha-form-after-submit'},
+          ],
+          'variants': [
+            {'id': 'name-blank', 'fill': {'#comment-name': {'value': '', 'expect': 'rejected'}}},
+            {'id': 'topic-option-bug', 'interact': {'#topic': {'value': 'bug', 'expect': 'accepted'}}},
+          ],
+        },
+        'submit': {'selector': '#comment-submit', 'label': 'Post comment'},
+        'submits': 3,
+        'fields': [],
+        'left_out': {'needs_novalidate': 1},
+      };
 
   List<String> paths(String route) => [
         for (final (p, _) in requests)
@@ -152,6 +181,12 @@ class _Engine {
               ],
               'page': _page(),
             });
+          }
+          if (route == '/api/starter-test') {
+            if (gone.contains(body['walk_id'])) {
+              return reply({'error': 'no open walk ${body['walk_id']}; it was closed'}, 404);
+            }
+            return reply(_starter());
           }
           if (id != null && gone.contains(id)) {
             return reply({'error': 'no open walk $id; it was closed'}, 404);
@@ -287,6 +322,70 @@ JourneyIdea _idea({String kind = 'list'}) => JourneyIdea.fromJson({
     });
 
 void main() {
+  testWidgets('Test this form fills and submits the form in the walk and keeps its variants', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha');
+    await _tapAndSettle(tester, find.text('Test this form'));
+    expect(engine.paths('/api/starter-test'), ['/api/starter-test']);
+    expect(engine.requests.last.$2, {'path': _projectPath, 'walk_id': 'w1'});
+    expect(find.textContaining('submits it with "Post comment" once now'), findsOneWidget);
+    expect(find.textContaining('submits the form 3 times'), findsOneWidget);
+    expect(engine.stepsSent(), isEmpty, reason: 'nothing runs before the user says so');
+
+    await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
+    expect(engine.stepsSent(), [
+      {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace'},
+      {'kind': 'interact', 'selector': '#topic', 'action': 'select_option', 'value': 'praise'},
+      {'kind': 'interact', 'selector': '#comment-submit', 'action': 'click'},
+    ]);
+    expect(find.text('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
+    expect(find.text('Click "Post comment"'), findsOneWidget);
+    expect(find.text('capture: alpha-journey-2-alpha'), findsOneWidget);
+    expect(find.byKey(const Key('journey-variants')), findsOneWidget);
+    expect(find.textContaining('a run submits it 3 times'), findsOneWidget);
+
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(engine.saved!['variants'], [
+      {'id': 'name-blank', 'fill': {'#comment-name': {'value': '', 'expect': 'rejected'}}},
+      {'id': 'topic-option-bug', 'interact': {'#topic': {'value': 'bug', 'expect': 'accepted'}}},
+    ]);
+    expect((engine.saved!['flow'] as List).length, 6);
+  });
+
+  testWidgets('undoing the form takes its variants with it', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha');
+    await _tapAndSettle(tester, find.text('Test this form'));
+    await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(find.byKey(const Key('journey-variants')), findsNothing);
+    expect(find.text('Click "Post comment"'), findsNothing);
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(engine.saved!.containsKey('variants'), isFalse);
+    expect(engine.saved!['flow'], hasLength(2));
+  });
+
+  testWidgets('a form with a password field is never filled in a journey', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha')..starterFillsPassword = true;
+    await _tapAndSettle(tester, find.text('Test this form'));
+    expect(find.textContaining('a journey never fills one'), findsOneWidget);
+    expect(engine.stepsSent(), isEmpty);
+  });
+
+  testWidgets('a step of the form the walk refuses adds none of it', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha');
+    await _tapAndSettle(tester, find.text('Test this form'));
+    engine.refuseNext = (403, 'production: this step submits a form');
+    await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
+    expect(find.text('production: this step submits a form'), findsOneWidget);
+    expect(find.text('Click "Post comment"'), findsNothing);
+    expect(find.byKey(const Key('journey-variants')), findsNothing);
+    expect(engine.paths('/rebuild'), isNotEmpty, reason: 'the walk is put back as the journey has it');
+  });
+
+  testWidgets('an idea that ends at a form points to Test this form', (tester) async {
+    await _open(tester, idea: _idea(kind: 'form'));
+    expect(find.textContaining('use Test this form'), findsOneWidget);
+  });
+
   testWidgets('an idea opens with its steps, replayed in a walk before anything is saved', (tester) async {
     final engine = await _open(tester, idea: _idea());
     expect(engine.paths('/api/walks'), ['/api/walks']);

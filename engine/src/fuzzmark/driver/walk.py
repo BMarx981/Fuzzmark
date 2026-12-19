@@ -43,6 +43,7 @@ from typing import Any, Callable, Optional
 
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
 from ..extractor.fields import _EXTRACT_JS as _EXTRACT_FIELDS_JS, _to_field
+from ..extractor.models import CTA, Field
 from ..project.environment import same_host
 from ..project.vendors import vendor_url_pattern
 from .flow import _parse_step
@@ -162,6 +163,10 @@ class Walk:
                 raise WalkError(400, f"step {i}: a walk can't replay a {step.kind} step after the start")
         return self._call(lambda: self._rebuild(steps))
 
+    def controls(self) -> tuple[str, list[Field], list[CTA]]:
+        """The URL, fields, and links and buttons of the page the walk is on, as extracted."""
+        return self._call(self._controls)
+
     def close(self) -> None:
         if self.closed:
             return
@@ -263,6 +268,15 @@ class Walk:
         self._run(step, index)
         self.steps.append(step.to_dict())
         return {"index": index, "step": step.to_dict(), "page": self._page_state()}
+
+    def _controls(self) -> tuple[str, list[Field], list[CTA]]:
+        page = self._page
+        if page is None:
+            raise WalkError(409, f"walk {self.id} has no page; rebuild it from its steps")
+        _settle(page, timeout_ms=STEP_TIMEOUT_MS)
+        fields = [_to_field(raw) for raw in page.evaluate(_EXTRACT_FIELDS_JS)]
+        ctas = [_to_cta(raw) for raw in page.evaluate(_EXTRACT_CTAS_JS)]
+        return page.url, fields, ctas
 
     def _rebuild(self, steps: list[FlowStep]) -> dict:
         self._new_context()

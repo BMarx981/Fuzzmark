@@ -64,6 +64,7 @@ from ..project import (
     set_settings,
 )
 from ..project.journeys import journey_ideas
+from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
 from ..report import Report, render_report
 from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl, normalize_url
@@ -532,17 +533,56 @@ def _jobs_suggest_start(payload: dict) -> dict:
         raise RouteError(400, "'fields' must be a list")
     project = _load_project(path)
     fields = [_field_from_dict(item, idx) for idx, item in enumerate(raw_fields)]
-    tables_path = project.tables_resolved
-    if tables_path is not None:
-        try:
-            tables = merge_tables(load_custom_tables(tables_path))
-        except (CustomTablesError, OSError) as exc:
-            raise RouteError(400, f"custom tables load failed: {exc}") from exc
-    else:
-        tables = None
+    tables = _project_tables(project)
     job = _create_job("suggest", payload, path, label=None)
     spawn(job, _suggest_worker, fields=fields, tables=tables)
     return _job_handle(job)
+
+
+def _project_tables(project: Project) -> object:
+    """The project's custom suggestion tables merged over the built-in ones, or None."""
+    tables_path = project.tables_resolved
+    if tables_path is None:
+        return None
+    try:
+        return merge_tables(load_custom_tables(tables_path))
+    except (CustomTablesError, OSError) as exc:
+        raise RouteError(400, f"custom tables load failed: {exc}") from exc
+
+
+def _starter_test(payload: dict) -> dict:
+    """A starter test for a form: a draft, never saved or run.
+
+    Reads the page at `url`, with the project's login, or the page the walk
+    `walk_id` is on. A page with more than one form answers with `forms` to
+    choose from; pass `form` (a form's selector, or null for the fields in
+    no form) to choose. See `suggestions/starter.py` for the draft.
+    """
+    path = _require_str(payload, "path")
+    project = _load_project(path)
+    tables = _project_tables(project)
+    choose: dict = {}
+    if "form" in payload:
+        if payload["form"] is not None and not isinstance(payload["form"], str):
+            raise RouteError(400, "'form' must be a form's selector or null")
+        choose["form"] = payload["form"]
+    walk_id = payload.get("walk_id")
+    if walk_id is not None:
+        if not isinstance(walk_id, str) or not walk_id:
+            raise RouteError(400, "'walk_id' must be a walk's id")
+        url, fields, ctas = _walk_call(lambda: get_walk(walk_id).controls())
+    else:
+        url = _require_str(payload, "url")
+        session = _session_arg(project)
+        try:
+            fields = _extract_fields(url, session=session)
+            ctas = _extract_ctas(url, session=session)
+        except Exception as exc:  # noqa: BLE001
+            raise RouteError(502, f"could not read {url}: {exc}") from exc
+    try:
+        return starter_test(url, fields, ctas, tables=tables, **choose)
+    except StarterError as exc:
+        raise RouteError(422, str(exc)) from exc
 
 
 def _suggest_worker(
@@ -1008,6 +1048,7 @@ def _field_from_dict(raw: object, idx: int) -> Field:
             label=_opt_str(raw.get("label")),
             validation=validation,
             options=options,
+            form=_opt_str(raw.get("form")),
         )
     except (TypeError, ValueError) as exc:
         raise RouteError(400, f"fields[{idx}]: {exc}") from exc
@@ -1339,6 +1380,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/jobs/extract"): _jobs_extract_start,
     ("POST", "/api/jobs/ctas"): _jobs_ctas_start,
     ("POST", "/api/jobs/suggest"): _jobs_suggest_start,
+    ("POST", "/api/starter-test"): _starter_test,
     ("POST", "/api/walks"): _walks_open,
 }
 

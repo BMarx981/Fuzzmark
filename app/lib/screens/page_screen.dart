@@ -18,9 +18,14 @@ class PageScreen extends ConsumerWidget {
     required this.onNewTest,
     required this.onRunTest,
     this.onStartJourney,
+    this.onTestForm,
   });
 
   final String projectPath;
+
+  /// Opens the test builder on a starter test for this page's form. Offered
+  /// when the scan counted form fields on the page.
+  final VoidCallback? onTestForm;
   final ScannedPage page;
   final VoidCallback onClose;
   final VoidCallback onNewTest;
@@ -96,29 +101,32 @@ class PageScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
+                  SelectableText(
+                    page.url,
+                    style: FuzzText.mono.copyWith(color: c.textSecondary),
+                  ),
+                  const SizedBox(height: FuzzSpace.sm),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
                     children: [
-                      Expanded(
-                        child: SelectableText(
-                          page.url,
-                          style: FuzzText.mono.copyWith(color: c.textSecondary),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
                       OutlinedButton.icon(
                         onPressed: () => _openInBrowser(context, ref),
                         icon: const Icon(Icons.open_in_new, size: 18),
                         label: const Text('Open in browser'),
                       ),
-                      if (onStartJourney != null) ...[
-                        const SizedBox(width: 12),
+                      if (onStartJourney != null)
                         OutlinedButton.icon(
                           onPressed: onStartJourney,
                           icon: const Icon(Icons.route, size: 18),
                           label: const Text('Start a journey here'),
                         ),
-                      ],
-                      const SizedBox(width: 12),
+                      if (onTestForm != null && (page.fieldCount ?? 0) > 0)
+                        FilledButton.tonalIcon(
+                          onPressed: onTestForm,
+                          icon: const Icon(Icons.edit_note, size: 18),
+                          label: const Text('Test this form'),
+                        ),
                       FilledButton.icon(
                         onPressed: onNewTest,
                         icon: const Icon(Icons.add),

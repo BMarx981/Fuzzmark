@@ -18,6 +18,14 @@ comment form on each post.
   text when scrolled into view, and a comment form.
 - `POST /journey/posts/<slug>/comment` answers "Your comment was received."
 - `/journey/login` has a username and a password field.
+- `/journey/contact`, linked from no page, has three forms: a search form,
+  a contact form (name, email, topic select, a required radio group, a
+  required and an optional checkbox, a Preview button that submits nothing,
+  and Send message), with its message textarea placed after the form and
+  joined to it by `form="contact"`, and a newsletter field in no form with
+  a `role="button"` Join. `POST /journey/contact` answers "Your message was
+  sent." when the required fields are set; when one is missing or only
+  whitespace, it shows the page again with a `role="alert"` message naming it.
 - Every page's footer links to another host, which a walk must not follow.
 """
 
@@ -171,6 +179,8 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
             '<button type="submit" id="login-submit">Log in</button></form>'
         )
         return 200, "text/html; charset=utf-8", _page("Log in", body), {}
+    if path == "/journey/contact":
+        return 200, "text/html; charset=utf-8", _page("Contact", _CONTACT_BODY), {}
     if path == "/journey/related":
         return 200, "application/json", b'{"text": "Related posts loaded"}', {}
     if path == "/journey/slow.png":
@@ -185,7 +195,41 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
     return None
 
 
+_CONTACT_BODY = (
+    '<form id="search" role="search" action="/journey/search">'
+    '<label for="q">Search</label><input id="q" name="q" type="search">'
+    '<button type="submit" id="search-go">Search</button></form>'
+    '<h1>Contact</h1>'
+    '<form id="contact" method="post" action="/journey/contact">'
+    '<label for="c-name">Your name</label><input id="c-name" name="name" required>'
+    '<label for="c-email">Your email</label><input id="c-email" name="email" type="email" required>'
+    '<label for="c-topic">Topic</label><select id="c-topic" name="topic" required>'
+    '<option value="">Choose</option><option value="praise">Praise</option><option value="bug">Bug</option>'
+    '</select>'
+    '<fieldset><legend>Reply by</legend>'
+    '<label><input type="radio" name="reply" value="email" id="reply-email" required> Email</label>'
+    '<label><input type="radio" name="reply" value="phone" id="reply-phone"> Phone</label></fieldset>'
+    '<label><input type="checkbox" id="c-agree" name="agree" required> I agree</label>'
+    '<label><input type="checkbox" id="c-news" name="news"> Send me news</label>'
+    '<button type="button" id="c-preview">Preview</button>'
+    '<button id="c-send">Send message</button></form>'
+    '<label for="c-message">Message</label>'
+    '<textarea id="c-message" name="message" form="contact" required></textarea>'
+    '<div id="newsletter"><label for="nl-email">Newsletter email</label>'
+    '<input id="nl-email" name="nl" type="email"><div role="button" id="nl-join">Join</div></div>'
+)
+
+_CONTACT_REQUIRED = ("name", "email", "topic", "reply", "agree", "message")
+
+
 def handle_post(path: str, query: str, body: bytes) -> tuple[int, str, bytes, dict] | None:
+    if path == "/journey/contact":
+        form = parse_qs(body.decode("utf-8"))
+        missing = [k for k in _CONTACT_REQUIRED if not form.get(k, [""])[0].strip()]
+        if missing:
+            alert = f'<div role="alert">Please fill in {missing[0]}.</div>'
+            return 200, "text/html; charset=utf-8", _page("Contact", alert + _CONTACT_BODY), {}
+        return 200, "text/html; charset=utf-8", _page("Contact", "<p>Your message was sent.</p>"), {}
     if path.startswith("/journey/posts/") and path.endswith("/comment"):
         slug = path.removeprefix("/journey/posts/").removesuffix("/comment")
         if slug not in SLUGS:

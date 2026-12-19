@@ -195,6 +195,11 @@ selectors end in Playwright's `>> nth=N`. Links and buttons in `nav`,
 { "kind": "interact", "selector": "ul.post-list > li.post-teaser > h2 > a >> nth=0", "action": "click" }
 ```
 
+`extract_fields` gives a field in a form `form`, that form's selector, and
+`extract_ctas` gives the same `form` to a button that submits it, so the
+fields and the button that sends them can be matched. Both leave `form` out
+otherwise. It is never a step's selector.
+
 ### `submit`
 
 Submit the form that contains the named element. Equivalent to clicking the

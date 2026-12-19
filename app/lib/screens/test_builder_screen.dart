@@ -5,6 +5,7 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'form_choice_dialog.dart';
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
   const TestBuilderScreen({
@@ -15,9 +16,15 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
     this.initialPageUrl,
     this.onRunTest,
     this.returnLabel = 'Back to project',
+    this.startFromForm = false,
   });
 
   final FuzzmarkProject project;
+
+  /// Starts from the engine's starter test for the form on
+  /// [initialPageUrl]: a draft of values, the submit, and variants, which
+  /// nothing runs or saves until the user says so.
+  final bool startFromForm;
 
   /// The page to start on, as if the user had picked it from the list.
   final String? initialPageUrl;
@@ -75,6 +82,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   /// expectations live on the variants.
   final List<_VariantDraft> _variants = [];
   static const _maxVariants = 100;
+
+  /// The starter test the builder started from, if it did.
+  StarterTest? _starter;
 
   @override
   void initState() {
@@ -366,6 +376,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     setState(() {
       _selectedPage = page;
       _extracting = true;
+      _starter = null;
       _fields = const [];
       _suggestions = const {};
       _ctas = const [];
@@ -409,6 +420,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           _values[f.selector] = TextEditingController();
         }
       });
+      if (widget.startFromForm && page.url == widget.initialPageUrl && fields.isNotEmpty) {
+        await _loadStarter(page);
+      }
     } on EngineApiException catch (e) {
       _setError(e.message);
     } catch (e) {
@@ -418,7 +432,86 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     }
   }
 
-  Future<void> _saveTest() async {
+  /// Fills the builder from the engine's starter test for the form on
+  /// [page], asking which form when the page has several.
+  Future<void> _loadStarter(ScannedPage page) async {
+    final api = ref.read(apiProvider);
+    var answer = await api.starterTest(projectPath: widget.project.path, url: page.url);
+    if (answer.draft == null) {
+      if (!mounted || answer.forms.isEmpty) return;
+      final pick = await chooseForm(context, answer.forms);
+      if (pick == null || !mounted) return;
+      answer = await api.starterTest(
+        projectPath: widget.project.path,
+        url: page.url,
+        pickForm: true,
+        form: pick.form,
+      );
+    }
+    final draft = answer.draft;
+    if (draft == null || !mounted || _selectedPage != page) return;
+    setState(() => _applyStarter(draft));
+  }
+
+  /// Sets the control values, the submit, and the variants of [draft]. A
+  /// step or variant for a field this page's fields don't have is left out.
+  void _applyStarter(StarterTest draft) {
+    _starter = draft;
+    final bySelector = {for (final f in _fields) f.selector: f};
+    for (final step in draft.flow) {
+      final selector = step['selector'] as String?;
+      if (selector == null) continue;
+      if (step['kind'] == 'fill' && bySelector.containsKey(selector)) {
+        _values[selector]?.text = '${step['value'] ?? ''}';
+      } else if (step['kind'] == 'interact') {
+        switch (step['action']) {
+          case 'select_option' when bySelector.containsKey(selector):
+            _selects[selector] = '${step['value']}';
+          case 'check' when bySelector.containsKey(selector):
+            _toggles[selector] = 'check';
+          case 'click':
+            if (!_ctas.any((c) => c.selector == selector)) {
+              _ctas = [
+                ..._ctas,
+                ExtractedCta(
+                  selector: selector,
+                  kind: 'button',
+                  label: draft.submitLabel,
+                  href: null,
+                  disabled: false,
+                ),
+              ];
+            }
+            _selectedCtas.add(selector);
+        }
+      }
+    }
+    for (final v in draft.variants) {
+      final id = v['id'] as String;
+      for (final (key, kind) in [('fill', _fill), ('interact', null)]) {
+        final overrides = (v[key] as Map?)?.cast<String, dynamic>() ?? const {};
+        for (final MapEntry(key: selector, value: raw) in overrides.entries) {
+          final field = bySelector[selector];
+          final override = (raw as Map).cast<String, dynamic>();
+          final variantKind = kind ?? (field == null ? null : _choiceKind(field));
+          if (field == null || variantKind == null) continue;
+          _variants.add(_VariantDraft(
+            id: id,
+            selector: selector,
+            value: '${override[_overrideKey[variantKind] ?? 'value'] ?? ''}',
+            expect: override['expect'] as String?,
+            kind: variantKind,
+            group: variantKind == _radio ? _groupKey(field) : null,
+          ));
+        }
+      }
+    }
+  }
+
+  /// How many submits a run of the test as it stands makes.
+  int get _submits => 1 + _variants.length;
+
+  Future<void> _saveTest({bool runAfter = false}) async {
     final page = _selectedPage;
     if (page == null) return;
     final filled = _filledFields();
@@ -453,7 +546,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     }
     final draft = await showDialog<_SaveTestDraft>(
       context: context,
-      builder: (_) => _SaveTestDialog(initialName: _defaultName(page)),
+      builder: (_) => _SaveTestDialog(
+        initialName: _starter?.name ?? _defaultName(page),
+        captureSuffix: _starter == null ? '' : '-after-submit',
+      ),
     );
     if (draft == null) return;
     final captureName =
@@ -502,6 +598,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       if (!mounted) return;
       widget.onProjectUpdated(saved.project);
       setState(() => _saving = false);
+      if (runAfter) {
+        widget.onClose();
+        widget.onRunTest?.call(saved.testPath);
+        return;
+      }
       final runNow = await showDialog<bool>(
         context: context,
         builder: (_) => SavedTestDialog(
@@ -570,7 +671,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           icon: const Icon(Icons.arrow_back),
           onPressed: busy ? null : widget.onClose,
         ),
-        title: Text('New test — ${widget.project.name}',
+        title: Text(
+            _starter != null ? 'New test: ${_starter!.name}' : 'New test — ${widget.project.name}',
             style: FuzzText.title.copyWith(color: c.textPrimary)),
         actions: [
           if (busy)
@@ -730,6 +832,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       );
     }
     final children = <Widget>[];
+    if (_starter case final starter?) {
+      children
+        ..add(_starterNote(context, starter))
+        ..add(const SizedBox(height: 16));
+    }
     if (_fields.isNotEmpty) {
       children.add(_sectionHeader(context, 'Fields'));
       for (final f in _fields) {
@@ -1331,6 +1438,38 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     );
   }
 
+  Widget _starterNote(BuildContext context, StarterTest starter) {
+    final c = context.fuzz;
+    final page = _selectedPage;
+    final path = page == null ? '' : (Uri.tryParse(page.url)?.path ?? '');
+    final lines = [
+      'Started from the form on ${path.isEmpty ? '/' : path}. Check the values before '
+          'the first run: every run really submits the form.',
+      ?starter.note,
+      if (starter.leftOutNeedsNovalidate > 0)
+        '${starter.leftOutNeedsNovalidate} more need "Bypass browser validation": '
+            'turn it on, then add them from the chips.',
+      if (starter.leftOutOverCap > 0)
+        '${starter.leftOutOverCap} more were left off: a test holds at most $_maxVariants variants.',
+    ];
+    return Container(
+      key: const Key('starter-note'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.surface1,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in lines)
+            Text(line, style: FuzzText.body.copyWith(color: c.textSecondary)),
+        ],
+      ),
+    );
+  }
+
   Widget _footer(BuildContext context) {
     final c = context.fuzz;
     final filledCount = _filledFields().length + _toggles.length + _selects.length;
@@ -1376,6 +1515,15 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             ),
           ),
           const SizedBox(width: 16),
+          if (widget.onRunTest != null && _selectedCtas.isNotEmpty) ...[
+            OutlinedButton.icon(
+              key: const Key('save-and-run'),
+              onPressed: _saving || !canSave ? null : () => _saveTest(runAfter: true),
+              icon: const Icon(Icons.play_arrow),
+              label: Text('Run: $_submits ${_submits == 1 ? 'submit' : 'submits'}'),
+            ),
+            const SizedBox(width: 8),
+          ],
           FilledButton.icon(
             onPressed: _saving || !canSave ? null : _saveTest,
             icon: const Icon(Icons.save),
@@ -1601,9 +1749,12 @@ class SavedTestDialog extends StatelessWidget {
 }
 
 class _SaveTestDialog extends StatefulWidget {
-  const _SaveTestDialog({required this.initialName});
+  const _SaveTestDialog({required this.initialName, this.captureSuffix = ''});
 
   final String initialName;
+
+  /// Follows the test name in the default capture name.
+  final String captureSuffix;
 
   @override
   State<_SaveTestDialog> createState() => _SaveTestDialogState();
@@ -1613,7 +1764,9 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
   late final TextEditingController _name =
       TextEditingController(text: widget.initialName);
   late final TextEditingController _capture =
-      TextEditingController(text: captureNameFor(widget.initialName));
+      TextEditingController(text: _captureFor(widget.initialName));
+
+  String _captureFor(String name) => '${captureNameFor(name)}${widget.captureSuffix}';
   bool _captureEdited = false;
   final TextEditingController _filename = TextEditingController();
   final TextEditingController _wait = TextEditingController();
@@ -1653,7 +1806,7 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
                 validator: (v) =>
                     (v == null || v.trim().isEmpty) ? 'Required' : null,
                 onChanged: (v) {
-                  if (!_captureEdited) _capture.text = captureNameFor(v.trim());
+                  if (!_captureEdited) _capture.text = _captureFor(v.trim());
                 },
               ),
               const SizedBox(height: 12),

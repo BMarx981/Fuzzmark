@@ -246,6 +246,14 @@ _EXTRACT_JS = splice(r"""
 
   const out = [];
 
+  // The form a control belongs to: its own `form` (which follows a `form`
+  // attribute), else the nearest enclosing <form> in its root.
+  const formSelector = (el, root, pathPrefix) => {
+    const form = (el.form && el.form.tagName === 'FORM') ? el.form : el.closest('form');
+    if (!form || form.getRootNode() !== el.getRootNode()) return null;
+    return pathPrefix + localSelectorFor(form, root);
+  };
+
   const walk = (root, pathPrefix) => {
     if (!root) return;
     const all = root.querySelectorAll('*');
@@ -265,6 +273,7 @@ _EXTRACT_JS = splice(r"""
             label: label,
             validation: info.validation,
             options: info.options,
+            form: formSelector(el, root, pathPrefix),
           });
         }
       }
@@ -376,6 +385,7 @@ def _to_field(raw: dict) -> Field:
         label=raw.get("label"),
         validation=Validation(**raw.get("validation", {})),
         options=[Option(**o) for o in raw.get("options", [])],
+        form=raw.get("form"),
     )
 
 

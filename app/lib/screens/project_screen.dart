@@ -61,6 +61,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
           onNewTest: () => _openTestBuilder(page: page),
           onRunTest: _openRun,
           onStartJourney: () => _openJourneyBuilder(page: page),
+          onTestForm: () => _openTestBuilder(page: page, fromForm: true),
         ),
       ),
     );
@@ -84,13 +85,15 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     );
   }
 
-  /// Opens the test builder, on [page] when there is one.
-  Future<void> _openTestBuilder({ScannedPage? page}) async {
+  /// Opens the test builder, on [page] when there is one; with [fromForm],
+  /// on a starter test for the page's form.
+  Future<void> _openTestBuilder({ScannedPage? page, bool fromForm = false}) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => TestBuilderScreen(
           project: _project,
           initialPageUrl: page?.url,
+          startFromForm: fromForm,
           onClose: () => Navigator.of(context).pop(),
           onProjectUpdated: _contentUpdated,
           onRunTest: (testPath) => _openRun(testPath, start: true),

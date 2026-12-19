@@ -9,6 +9,7 @@ import '../state/journey.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'form_choice_dialog.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
 
 /// Builds a journey by walking the site: the steps on the left, the page the
@@ -241,6 +242,89 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     await _addWalkStep(step, target: name);
   }
 
+  /// Asks the engine for a starter test of the form on the walk's page, then
+  /// runs its steps in the walk, captures the page the submit leads to, and
+  /// keeps its variants with the journey.
+  Future<void> _testForm() async {
+    if (!_canAdd) return;
+    StarterAnswer? answer;
+    Future<StarterAnswer> ask({bool pick = false, String? form}) async {
+      Future<StarterAnswer> call() => _api.starterTest(
+            projectPath: widget.project.path,
+            walkId: _walkId,
+            pickForm: pick,
+            form: form,
+          );
+      try {
+        return await call();
+      } on EngineApiException catch (e) {
+        if (!_walkGone(e)) rethrow;
+      }
+      _walkId = null;
+      final replay = await _rebuild();
+      if (replay.failedAt != null) throw EngineApiException(409, 'A step no longer works.');
+      return call();
+    }
+
+    await _run('Reading the form', () async => answer = await ask());
+    if (answer == null || !mounted) return;
+    var draft = answer!.draft;
+    if (draft == null) {
+      final pick = await chooseForm(context, answer!.forms);
+      if (pick == null || !mounted) return;
+      await _run('Reading the form', () async => draft = (await ask(pick: true, form: pick.form)).draft);
+      if (draft == null || !mounted) return;
+    }
+    final starter = draft!;
+    final fields = {for (final f in _page?.fields ?? const <ExtractedField>[]) f.selector: f};
+    final steps = [
+      for (final s in starter.flow)
+        if (s['kind'] != 'visit' && s['kind'] != 'capture') s,
+    ];
+    if (steps.any((s) => fields[s['selector']]?.type == 'password')) {
+      _snack('This form has a password field, and a journey never fills one. '
+          'Test it from its page instead.');
+      return;
+    }
+    if (starter.submitSelector == null) {
+      _snack(starter.note ?? 'No button on the page submits this form.');
+      return;
+    }
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (_) => _TestFormDialog(starter: starter, journeyVariants: _journey.variantCount),
+    );
+    if (go != true || !mounted) return;
+
+    await _run('Filling the form', () async {
+      final action = _journey.newAction();
+      try {
+        for (final step in steps) {
+          final state = await _api.walkStep(_walkId!, step);
+          final selector = step['selector'] as String?;
+          final target = selector == starter.submitSelector
+              ? starter.submitLabel
+              : (fields[selector] == null ? null : _fieldName(fields[selector]!));
+          _journey.add(state.step ?? step, action, target: target);
+          _page = state.page;
+        }
+      } on EngineApiException {
+        _journey.removeAction(action);
+        try {
+          await _rebuild();
+        } on EngineApiException {
+          _walkId = null;
+        }
+        rethrow;
+      }
+      _journey.addCapture(pageSlug(_page!.url), action);
+      final left = _journey.addVariants(action, starter.variants);
+      if (left > 0) {
+        _snack('$left variants were left off: a test holds at most ${Journey.maxVariants}.');
+      }
+    });
+  }
+
   Future<void> _addCheckText() async {
     final text = await showDialog<String>(
       context: context,
@@ -438,13 +522,26 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
               style: FuzzText.caption.copyWith(color: c.dangerText),
             ),
           ),
-        if (widget.idea?.testsForm == true && _page != null && failedAt == null)
+        if (_journey.variantCount > 0)
+          Padding(
+            key: const Key('journey-variants'),
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '${_journey.variantCount} variants try other values in the form, '
+              'each in a run of its own: a run submits it ${_journey.variantCount + 1} times.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+          ),
+        if (widget.idea?.testsForm == true &&
+            _page != null &&
+            failedAt == null &&
+            _journey.variantCount == 0)
           Padding(
             key: const Key('idea-form-note'),
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              'This journey ends at a form. Fill its fields from the list on '
-              'the right, submit it, and capture what the site answers.',
+              'This journey ends at a form: use Test this form to add its '
+              'values, its submit, and a variant for each value to try.',
               style: FuzzText.caption.copyWith(color: c.textMuted),
             ),
           ),
@@ -476,6 +573,11 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
               onPressed: _canAdd ? _addWait : null,
               icon: const Icon(Icons.hourglass_empty, size: 16),
               label: const Text('Wait'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _canAdd && _page!.fields.isNotEmpty ? _testForm : null,
+              icon: const Icon(Icons.edit_note, size: 16),
+              label: const Text('Test this form'),
             ),
           ],
         ),
@@ -890,6 +992,77 @@ class _FieldDialogState extends State<_FieldDialog> {
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_step()),
           child: Text(_isSelect ? 'Choose' : _isCheckbox ? 'Set' : 'Fill'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Says what testing the form does before it does it: one submit now, in
+/// the walk, and how many on every run.
+class _TestFormDialog extends StatelessWidget {
+  const _TestFormDialog({required this.starter, required this.journeyVariants});
+
+  final StarterTest starter;
+
+  /// Variants the journey already has, from another form.
+  final int journeyVariants;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final variants = starter.variants.length;
+    final total = journeyVariants + variants;
+    final room = Journey.maxVariants - journeyVariants;
+    return AlertDialog(
+      title: const Text('Test this form'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'This fills the form with values it should accept and submits it '
+              'with "${starter.submitLabel}" once now, in the walk.',
+              style: FuzzText.body.copyWith(color: c.textPrimary),
+            ),
+            const SizedBox(height: FuzzSpace.sm),
+            Text(
+              variants == 0
+                  ? 'Each run of the journey submits it once.'
+                  : 'It adds $variants variants, each trying one other value. '
+                      'Each run of the journey submits the form '
+                      '${(total > Journey.maxVariants ? Journey.maxVariants : total) + 1} times.',
+              style: FuzzText.body.copyWith(color: c.textSecondary),
+            ),
+            if (variants > room)
+              Padding(
+                padding: const EdgeInsets.only(top: FuzzSpace.sm),
+                child: Text(
+                  'A test holds at most ${Journey.maxVariants} variants, so '
+                  '${variants - (room < 0 ? 0 : room)} will be left off.',
+                  style: FuzzText.caption.copyWith(color: c.warningText),
+                ),
+              ),
+            if (starter.leftOutNeedsNovalidate > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: FuzzSpace.sm),
+                child: Text(
+                  '${starter.leftOutNeedsNovalidate} more would need "Bypass browser '
+                  'validation", which a journey does not set, so they are left off.',
+                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+        FilledButton(
+          key: const Key('test-form-go'),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Fill and submit'),
         ),
       ],
     );

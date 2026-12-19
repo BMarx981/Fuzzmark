@@ -48,6 +48,9 @@ class _Engine {
   final runs = <String>[];
   bool browserOpens = true;
 
+  /// The pages a starter test was asked for.
+  final starterUrls = <String>[];
+
   /// What `/api/projects/journey-ideas` answers; null answers 404, as an
   /// engine from before journey ideas does.
   List<Map<String, dynamic>>? ideas;
@@ -84,6 +87,9 @@ class _Engine {
               return reply({'base_url': _base, 'pages': pages});
             case '/api/projects/journey-ideas' when ideas != null:
               return reply({'ideas': ideas});
+            case '/api/starter-test':
+              starterUrls.add(body['url'] as String);
+              return send('{"error": "no form here"}', 422);
             case '/api/jobs/extract':
               extracted.add(body['url'] as String);
               return reply({'job_id': 'extract', 'kind': 'extract'});
@@ -200,6 +206,32 @@ void main() {
       tester.getTopLeft(find.text('Journey ideas')).dy,
       lessThan(tester.getTopLeft(find.text('Pages')).dy),
     );
+  });
+
+  testWidgets('a page with form fields offers Test this form, which opens a starter test',
+      (tester) async {
+    final engine = _Engine([
+      _page('', title: 'Home', fields: 0),
+      _page('contact', title: 'Contact', fields: 4),
+    ]);
+    await _openPage(tester, engine, 'Home');
+    expect(find.text('Test this form'), findsNothing, reason: 'Home has no fields');
+    await _back(tester);
+    await tester.scrollUntilVisible(find.text('Contact'), 400,
+        scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Contact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Test this form'));
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final builder = tester.widget<TestBuilderScreen>(find.byType(TestBuilderScreen));
+    expect(builder.startFromForm, isTrue);
+    expect(builder.initialPageUrl, '${_base}contact');
+    expect(engine.starterUrls, isEmpty,
+        reason: 'the builder asks for a starter only once it has found fields on the page');
   });
 
   testWidgets('no ideas, or an engine without them, shows no ideas section',

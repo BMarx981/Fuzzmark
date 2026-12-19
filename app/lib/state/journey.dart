@@ -59,6 +59,36 @@ class Journey {
   final List<JourneyStep> steps = [];
   int _actions = 0;
 
+  /// Variants a form's test added, by the action that added its steps, so
+  /// removing those steps removes them too.
+  final Map<int, List<Map<String, dynamic>>> variants = {};
+
+  static const maxVariants = 100;
+
+  int get variantCount => variants.values.fold(0, (n, v) => n + v.length);
+
+  /// Adds [added] under [action], renaming an id another variant already
+  /// has, up to [maxVariants] in all. Answers how many were left off.
+  int addVariants(int action, List<Map<String, dynamic>> added) {
+    final taken = {
+      'default',
+      for (final v in variants.values.expand((v) => v)) (v['id'] as String).toLowerCase(),
+    };
+    final room = maxVariants - variantCount;
+    final kept = <Map<String, dynamic>>[];
+    for (final v in added.take(room < 0 ? 0 : room)) {
+      final base = v['id'] as String;
+      var id = base;
+      for (var n = 2; taken.contains(id.toLowerCase()); n++) {
+        id = '$base-$n';
+      }
+      taken.add(id.toLowerCase());
+      kept.add({...v, 'id': id});
+    }
+    if (kept.isNotEmpty) variants.putIfAbsent(action, () => []).addAll(kept);
+    return added.length - kept.length;
+  }
+
   /// A number for the next user action's steps.
   int newAction() => ++_actions;
 
@@ -123,6 +153,7 @@ class Journey {
         if (s.action == action) s,
     ];
     steps.removeWhere(removed.contains);
+    if (removed.isNotEmpty) variants.remove(action);
     return removed;
   }
 
@@ -153,7 +184,11 @@ class Journey {
     return null;
   }
 
-  Map<String, dynamic> toTest() => {'name': name.trim(), 'flow': flow()};
+  Map<String, dynamic> toTest() => {
+        'name': name.trim(),
+        'flow': flow(),
+        if (variantCount > 0) 'variants': [for (final v in variants.values) ...v],
+      };
 
   /// A journey with [idea]'s steps, each followed by a capture of the page
   /// it leads to. The walk has not run them yet: rebuild it to see them.

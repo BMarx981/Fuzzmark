@@ -533,6 +533,107 @@ class WalkState {
       );
 }
 
+/// One form on a page, offered when a page has more than one.
+class StarterFormChoice {
+  const StarterFormChoice({
+    required this.form,
+    required this.fields,
+    required this.submit,
+  });
+
+  /// The form's selector; null for the fields in no form.
+  final String? form;
+
+  /// The names of the fields a starter test sets.
+  final List<String> fields;
+
+  /// The label of the button that submits it, if one does.
+  final String? submit;
+
+  factory StarterFormChoice.fromJson(Map<String, dynamic> json) => StarterFormChoice(
+        form: json['form'] as String?,
+        fields: (json['fields'] as List? ?? const []).map((e) => '$e').toList(growable: false),
+        submit: json['submit'] as String?,
+      );
+}
+
+/// A starter test for a form: a draft the engine made, never saved or run.
+class StarterTest {
+  const StarterTest({
+    required this.form,
+    required this.name,
+    required this.capture,
+    required this.test,
+    required this.submitSelector,
+    required this.submitLabel,
+    required this.submits,
+    this.leftOutNeedsNovalidate = 0,
+    this.leftOutOverCap = 0,
+    this.note,
+  });
+
+  final String? form;
+  final String name;
+  final String capture;
+
+  /// The test as the engine would save it: `name`, `flow`, and `variants`.
+  final Map<String, dynamic> test;
+  final String? submitSelector;
+  final String? submitLabel;
+
+  /// How many submits a run makes: the control and each variant.
+  final int submits;
+
+  /// Variants left off: those that need "Bypass browser validation", and
+  /// those past the 100-variant cap.
+  final int leftOutNeedsNovalidate;
+  final int leftOutOverCap;
+
+  /// Set when no button on the page submits the form.
+  final String? note;
+
+  List<Map<String, dynamic>> get flow =>
+      (test['flow'] as List).whereType<Map<String, dynamic>>().toList(growable: false);
+
+  List<Map<String, dynamic>> get variants =>
+      (test['variants'] as List? ?? const []).whereType<Map<String, dynamic>>().toList(growable: false);
+
+  factory StarterTest.fromJson(Map<String, dynamic> json) {
+    final submit = json['submit'] as Map<String, dynamic>?;
+    final leftOut = json['left_out'] as Map<String, dynamic>? ?? const {};
+    return StarterTest(
+      form: json['form'] as String?,
+      name: json['name'] as String,
+      capture: json['capture'] as String,
+      test: (json['test'] as Map).cast<String, dynamic>(),
+      submitSelector: submit?['selector'] as String?,
+      submitLabel: submit?['label'] as String?,
+      submits: (json['submits'] as num).toInt(),
+      leftOutNeedsNovalidate: (leftOut['needs_novalidate'] as num?)?.toInt() ?? 0,
+      leftOutOverCap: (leftOut['over_cap'] as num?)?.toInt() ?? 0,
+      note: json['note'] as String?,
+    );
+  }
+}
+
+/// The engine's answer to a starter test request: a draft, or the page's
+/// forms to choose from.
+class StarterAnswer {
+  const StarterAnswer({this.draft, this.forms = const []});
+
+  final StarterTest? draft;
+  final List<StarterFormChoice> forms;
+
+  factory StarterAnswer.fromJson(Map<String, dynamic> json) => json['forms'] is List
+      ? StarterAnswer(
+          forms: (json['forms'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(StarterFormChoice.fromJson)
+              .toList(growable: false),
+        )
+      : StarterAnswer(draft: StarterTest.fromJson(json));
+}
+
 /// One step of a journey idea, with what the builder shows for it.
 class JourneyIdeaStep {
   const JourneyIdeaStep({
@@ -2396,6 +2497,26 @@ class FuzzmarkApi {
       if (dryRun) 'dry_run': true,
     });
     return ApprovalResult.fromJson(res);
+  }
+
+  /// A starter test for a form on the page at [url], or on the page the
+  /// walk [walkId] is on. With [pickForm], [form] chooses the form (null
+  /// for the fields in no form); without it, a page with several forms
+  /// answers with them to choose from.
+  Future<StarterAnswer> starterTest({
+    required String projectPath,
+    String? url,
+    String? walkId,
+    bool pickForm = false,
+    String? form,
+  }) async {
+    final res = await _post('/api/starter-test', {
+      'path': projectPath,
+      'url': ?url,
+      'walk_id': ?walkId,
+      if (pickForm) 'form': form,
+    });
+    return StarterAnswer.fromJson(res);
   }
 
   /// Up to 5 journeys the project's saved scan suggests.

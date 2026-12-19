@@ -30,7 +30,12 @@ class Option:
 
 @dataclass
 class Field:
-    """An interactive form control discovered on a page."""
+    """An interactive form control discovered on a page.
+
+    `form` is the selector of the form the control belongs to, the same
+    string a button that submits that form carries; it is left out of
+    `to_dict` for a control in no form.
+    """
 
     selector: str
     kind: str
@@ -40,9 +45,13 @@ class Field:
     label: Optional[str]
     validation: Validation
     options: list[Option] = field(default_factory=list)
+    form: Optional[str] = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        if self.form is None:
+            del out["form"]
+        return out
 
 
 @dataclass
@@ -69,7 +78,9 @@ class CTA:
     `<a>` with an `href`). `label` is the accessible name; `href` is set
     only for links. `disabled` captures `[disabled]` or
     `aria-disabled="true"`. `list` is set when the CTA is one item of a
-    list (see `ListPosition`), and left out of `to_dict` otherwise.
+    list (see `ListPosition`), and left out of `to_dict` otherwise. `form`
+    is set on a button that submits a form: that form's selector, as its
+    fields give it. Left out of `to_dict` otherwise.
     """
 
     selector: str
@@ -78,9 +89,12 @@ class CTA:
     href: Optional[str] = None
     disabled: bool = False
     list: Optional[ListPosition] = None
+    form: Optional[str] = None
 
     def to_dict(self) -> dict:
         out = asdict(self)
         if self.list is None:
             del out["list"]
+        if self.form is None:
+            del out["form"]
         return out

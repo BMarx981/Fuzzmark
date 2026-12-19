@@ -56,12 +56,40 @@ final _jobResults = <String, Map<String, dynamic>>{
   },
 };
 
+final _starterDraft = {
+  'form': '#contact',
+  'name': 'contact-form',
+  'capture': 'contact-form-after-submit',
+  'test': {
+    'name': 'contact-form',
+    'flow': [
+      {'kind': 'visit', 'url': _pageUrl},
+      {'kind': 'fill', 'selector': '#email', 'value': 'ada@example.com'},
+      {'kind': 'fill', 'selector': '#name', 'value': 'Ada Lovelace'},
+      {'kind': 'interact', 'selector': '#plan', 'action': 'check'},
+      {'kind': 'interact', 'selector': '#send', 'action': 'click'},
+      {'kind': 'capture', 'name': 'contact-form-after-submit'},
+    ],
+    'variants': [
+      {'id': 'email-no-at-sign', 'fill': {'#email': {'value': 'not-an-email', 'expect': 'rejected'}}},
+      {'id': 'name-blank', 'fill': {'#name': {'value': '', 'expect': 'rejected'}}},
+    ],
+  },
+  'submit': {'selector': '#send', 'label': 'Send'},
+  'submits': 3,
+  'fields': [],
+  'left_out': {'needs_novalidate': 1},
+};
+
 /// Answers the builder's calls and keeps the saved test.
 class _Engine {
   Map<String, dynamic>? saved;
   String? saveRefusal;
   final ran = <String>[];
   var closed = false;
+
+  /// The bodies of each starter test request.
+  final starterRequests = <Map<String, dynamic>>[];
 
   FuzzmarkApi api() => FuzzmarkApi(
         baseUri: Uri.parse('http://engine'),
@@ -77,7 +105,17 @@ class _Engine {
                 headers: {'content-type': 'text/event-stream'});
           }
           final Object reply;
-          if (path == '/api/projects/pages') {
+          if (path == '/api/starter-test') {
+            starterRequests.add(payload);
+            reply = payload.containsKey('form')
+                ? _starterDraft
+                : {
+                    'forms': [
+                      {'form': '#search', 'fields': ['Search'], 'field_count': 1, 'submit': 'Search'},
+                      {'form': '#contact', 'fields': ['email', 'name', 'plan'], 'field_count': 3, 'submit': 'Send'},
+                    ],
+                  };
+          } else if (path == '/api/projects/pages') {
             reply = {
               'pages': [
                 {
@@ -107,7 +145,7 @@ class _Engine {
       );
 }
 
-Future<_Engine> _open(WidgetTester tester, {bool canRun = true}) async {
+Future<_Engine> _open(WidgetTester tester, {bool canRun = true, bool fromForm = false}) async {
   tester.view.physicalSize = const Size(1600, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -123,6 +161,8 @@ Future<_Engine> _open(WidgetTester tester, {bool canRun = true}) async {
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => TestBuilderScreen(
                   project: FuzzmarkProject.fromJson(_projectJson),
+                  initialPageUrl: fromForm ? _pageUrl : null,
+                  startFromForm: fromForm,
                   onClose: () {
                     engine.closed = true;
                     Navigator.of(context).pop();
@@ -139,13 +179,27 @@ Future<_Engine> _open(WidgetTester tester, {bool canRun = true}) async {
     ),
   ));
   await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('Contact'));
-  for (var i = 0; i < 20 && find.text('Send').evaluate().isEmpty; i++) {
+  if (fromForm) {
+    await _pumpFor(tester);
+  } else {
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Contact'));
+  }
+  for (var i = 0;
+      i < 20 && find.text('Send').evaluate().isEmpty && find.text('Which form?').evaluate().isEmpty;
+      i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump();
   }
   return engine;
+}
+
+/// Lets the fake engine answer while a spinner keeps the screen from settling.
+Future<void> _pumpFor(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 Future<void> _save(WidgetTester tester,
@@ -426,6 +480,79 @@ void main() {
     await _save(tester);
     expect(engine.saved, isNull);
     expect(find.textContaining('would share baselines'), findsOneWidget);
+  });
+
+  testWidgets('Test this form asks which form, then opens its starter test as a draft',
+      (tester) async {
+    final engine = await _open(tester, fromForm: true);
+    await _pumpFor(tester);
+    expect(find.text('Which form?'), findsOneWidget);
+    expect(engine.starterRequests, [
+      {'path': _projectPath, 'url': _pageUrl},
+    ]);
+    await tester.tap(find.text('The form sent with "Send"'));
+    await _pumpFor(tester);
+    await tester.pumpAndSettle();
+    expect(engine.starterRequests.last, {'path': _projectPath, 'url': _pageUrl, 'form': '#contact'});
+    expect(find.text('New test: contact-form'), findsOneWidget);
+    expect(find.byKey(const Key('starter-note')), findsOneWidget);
+    expect(find.textContaining('every run really submits the form'), findsOneWidget);
+    expect(find.textContaining('1 more need "Bypass browser validation"'), findsOneWidget);
+    expect(_text(tester, '#name'), 'Ada Lovelace');
+    expect(_text(tester, '#email'), 'ada@example.com');
+    expect(find.text('VARIANTS (2)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('variant-email-no-at-sign')), findsOneWidget);
+    expect(find.text('Run: 3 submits'), findsOneWidget);
+    expect(engine.saved, isNull, reason: 'a draft saves nothing on its own');
+
+    await tester.tap(find.byKey(const Key('save-and-run')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, 'contact-form'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'contact-form-after-submit'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(engine.saved, {
+      'name': 'contact-form',
+      'flow': [
+        {'kind': 'visit', 'url': _pageUrl},
+        {'kind': 'fill', 'selector': '#email', 'value': 'ada@example.com'},
+        {'kind': 'fill', 'selector': '#name', 'value': 'Ada Lovelace'},
+        {'kind': 'interact', 'selector': '#plan', 'action': 'check'},
+        {'kind': 'interact', 'selector': '#send', 'action': 'click'},
+        {'kind': 'capture', 'name': 'contact-form-after-submit'},
+      ],
+      'variants': [
+        {'id': 'email-no-at-sign', 'fill': {'#email': {'value': 'not-an-email', 'expect': 'rejected'}}},
+        {'id': 'name-blank', 'fill': {'#name': {'value': '', 'expect': 'rejected'}}},
+      ],
+    });
+    expect(engine.closed, isTrue);
+    expect(engine.ran, ['tests/contact-form.json']);
+  });
+
+  testWidgets('cancelling the form choice leaves an empty builder', (tester) async {
+    final engine = await _open(tester, fromForm: true);
+    await _pumpFor(tester);
+    await tester.tap(find.text('Cancel'));
+    await _pumpFor(tester);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('starter-note')), findsNothing);
+    expect(_text(tester, '#name'), '');
+    expect(engine.starterRequests, hasLength(1));
+  });
+
+  testWidgets('the run button counts a submit for the control and each variant', (tester) async {
+    await _open(tester);
+    expect(find.byKey(const Key('save-and-run')), findsNothing, reason: 'nothing submits yet');
+    await _type(tester, '#name', 'Ada');
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    expect(find.text('Run: 1 submit'), findsOneWidget);
+    await tester.tap(find.text('no at sign'));
+    await tester.pump();
+    expect(find.text('Run: 2 submits'), findsOneWidget);
   });
 
   testWidgets('after saving, Run now closes the builder and runs the saved test',

@@ -28,6 +28,9 @@ the tag chain down to the CTA, then Playwright's `nth=`. It is kept only
 when it matches exactly one CTA of the same kind in each item. Links and
 buttons inside `nav`, `header`, `footer`, or a navigation or banner role
 are menus, not lists, and get none.
+
+A button that submits a form gets `form`, the selector of that form, which
+is the selector its fields' `form` gives. Left out otherwise.
 """
 
 from __future__ import annotations
@@ -178,6 +181,18 @@ _EXTRACT_CTAS_JS = splice(r"""
 
   const out = [];
 
+  // The form a button sends: a <button> whose type is submit (the default)
+  // or an <input type=submit|image>, by its own `form`, which follows a
+  // `form` attribute. Other buttons send nothing.
+  const submitsForm = (el, root, pathPrefix) => {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const sends = (el.tagName === 'BUTTON' && (type === '' || type === 'submit'))
+      || (el.tagName === 'INPUT' && (type === 'submit' || type === 'image'));
+    const form = sends ? el.form : null;
+    if (!form || form.getRootNode() !== el.getRootNode()) return null;
+    return pathPrefix + localSelectorFor(form, root);
+  };
+
   const walk = (root, pathPrefix) => {
     if (!root) return;
     const recorded = new WeakSet();
@@ -202,6 +217,7 @@ _EXTRACT_CTAS_JS = splice(r"""
           href: kind === 'link' ? strAttr(el, 'href') : null,
           disabled: isDisabled(el),
           list: listOf(el, kind, root, pathPrefix),
+          form: kind === 'button' ? submitsForm(el, root, pathPrefix) : null,
         };
         out.push(rec);
         recorded.add(el);
@@ -231,6 +247,7 @@ def _to_cta(raw: dict) -> CTA:
         label=raw.get("label"),
         href=raw.get("href"),
         disabled=bool(raw.get("disabled", False)),
+        form=raw.get("form"),
         list=(
             ListPosition(
                 selector=position["selector"],

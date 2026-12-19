@@ -60,6 +60,37 @@ void main() {
     }, 'then': 'test-form'}).testsForm, isTrue);
   });
 
+  test('a form\'s variants go with the action that added them', () {
+    final j = _journey();
+    final form = j.newAction();
+    j.add({'kind': 'fill', 'selector': '#name', 'value': 'Ada'}, form);
+    j.addCapture('blog', form);
+    expect(
+      j.addVariants(form, [
+        {'id': 'name-blank', 'fill': {'#name': {'value': '', 'expect': 'rejected'}}},
+        {'id': 'Name-Blank', 'fill': {'#name': {'value': ' ', 'expect': 'rejected'}}},
+        {'id': 'default', 'fill': {'#name': {'value': 'x', 'expect': 'accepted'}}},
+      ]),
+      0,
+    );
+    expect([for (final v in j.toTest()['variants'] as List) v['id']], ['name-blank', 'Name-Blank-2', 'default-2']);
+    expect(j.variantCount, 3);
+    j.undo();
+    expect(j.variantCount, 0);
+    expect(j.toTest().containsKey('variants'), isFalse);
+  });
+
+  test('a journey holds at most 100 variants', () {
+    final j = _journey();
+    final a = j.newAction();
+    final many = [
+      for (var i = 0; i < 70; i++) {'id': 'v$i', 'fill': {'#x': {'value': '$i'}}},
+    ];
+    expect(j.addVariants(a, many), 0);
+    expect(j.addVariants(j.newAction(), many), 40);
+    expect(j.variantCount, Journey.maxVariants);
+  });
+
   test('a page slug is the last part of the path, or home', () {
     expect(pageSlug('http://site.test/'), 'home');
     expect(pageSlug('http://site.test'), 'home');
