@@ -125,11 +125,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         _selected.clear();
         final ids = report.variants.map((r) => r.id).toSet();
         _selectedVariants.retainWhere(ids.contains);
-        if (report.baselinesDir != null) {
-          _selected.addAll(report.entries
-              .where((e) => e.verdict != 'pass')
-              .map(entryKey));
-        }
+        _selected.addAll(report.entries
+            .where((e) => e.verdict != 'pass')
+            .map(entryKey));
       });
       _pushReviewState();
     } on EngineApiException catch (e) {
@@ -149,6 +147,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     try {
       var written = 0;
       var skipped = 0;
+      String? folderSet;
       if (report.variants.isEmpty) {
         final res = await _api.approveBaselines(
           projectPath: widget.project.path,
@@ -157,6 +156,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         );
         written = res.written.length;
         skipped = res.skipped.length;
+        folderSet = res.baselinesDirSet;
       } else {
         final byVariant = <String, Set<String>>{};
         for (final k in picked) {
@@ -170,6 +170,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             variants: [e.key],
           );
           written += res.written.length;
+          folderSet ??= res.baselinesDirSet;
           skipped += res.skipped.where((s) => s.reason != 'not-selected').length;
         }
       }
@@ -178,7 +179,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         SnackBar(
           content: Text(
             'Approved $written captures'
-            '${skipped > 0 ? " · $skipped skipped" : ""}',
+            '${skipped > 0 ? " · $skipped skipped" : ""}'
+            '${folderSet != null ? " · saved in $folderSet/ beside the project" : ""}',
           ),
         ),
       );
@@ -277,7 +279,6 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         .where((e) => _verdictFilter.isEmpty || _verdictFilter.contains(e.verdict))
         .where((e) => _inRows(e.variant))
         .toList();
-    final canApprove = report.baselinesDir != null;
     final outcomes = report.outcomes.where((o) => _inRows(o.variant)).toList();
     final spamChecks = report.spamChecks.where((s) => _inRows(s.variant)).toList();
     final skippedRuns = report.skippedRuns.where((s) => _inRows(s.variant)).toList();
@@ -296,7 +297,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             Expanded(
               child: Text(
                 report.baselinesDir == null
-                    ? 'No baselines path configured — approvals disabled.'
+                    ? 'No baselines yet: approving saves them in baselines/ beside the project.'
                     : 'Baselines: ${report.baselinesDir}',
                 style: FuzzText.mono.copyWith(color: c.textMuted),
                 overflow: TextOverflow.ellipsis,
@@ -304,7 +305,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             ),
             const SizedBox(width: 12),
             FilledButton.icon(
-              onPressed: !canApprove || _approving || approveCount == 0
+              onPressed: _approving || approveCount == 0
                   ? null
                   : _approveSelected,
               icon: const Icon(Icons.check),
@@ -365,7 +366,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                             ? null
                             : (e.variant ?? 'control'),
                         selected: _selected.contains(entryKey(e)),
-                        approveEnabled: canApprove && !_approving,
+                        approveEnabled: !_approving,
                         onSelected: (v) {
                           _changeReview(() {
                             if (v) {

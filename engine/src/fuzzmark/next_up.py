@@ -8,9 +8,11 @@ about, so the page tree can show them.
 
 A test's latest run is `runs/<test-stem>/result.json`, where the run job
 saves it. A capture needs review when its verdict against the project's
-baselines is anything but `pass`, a missing baseline included; verdicts come
-from the project's verdict cache, and the captures it has not seen are
-compared within a time budget, beyond which they count as `unchecked`.
+baselines is anything but `pass`, a missing baseline included; a project
+with no `baselines` path is read against `baselines/` beside it, where
+approving puts them. Verdicts come from the project's verdict cache, and
+the captures it has not seen are compared within a time budget, beyond
+which they count as `unchecked`.
 
 A form is the form selector a scanned submit button names, taken with the
 button's label, so one form on every page (a search box) is one item and
@@ -34,7 +36,7 @@ from urllib.parse import urlsplit
 from .driver import INTERACT, SUBMIT, VISIT, Test, load_test
 from .driver.models import CLICK
 from .naming import safe_name
-from .project import Project
+from .project import DEFAULT_BASELINES_DIR, Project
 from .report.models import FINDING_VERDICTS
 from .scanner import LOGIN_REQUIRED, is_login_url, normalize_url
 from .verdicts import PASS, UNCHECKED, VerdictCache
@@ -278,34 +280,33 @@ def next_up(
             )
             mark(info.urls(), MARK_FINDING)
 
-    baselines = project.baselines_resolved
-    if baselines is not None:
-        for info in tests:
-            if info.run is None:
-                continue
-            review, unchecked = _review_counts(info.run, baselines, cache, deadline)
-            if not review and not unchecked:
-                continue
-            if review and unchecked:
-                title = (
-                    f"{_plural(review, 'capture')} to review in {info.name}, "
-                    f"{unchecked} not compared yet"
-                )
-            elif review:
-                title = f"{_plural(review, 'capture')} to review in {info.name}"
-            else:
-                title = f"{_plural(unchecked, 'capture')} in {info.name} not compared yet"
-            items.append(
-                {
-                    "kind": REVIEW,
-                    "title": title,
-                    "test": info.rel,
-                    "count": review,
-                    "unchecked": unchecked,
-                    "action": OPEN_REPORT,
-                }
+    baselines = project.baselines_resolved or (project.source_dir / DEFAULT_BASELINES_DIR)
+    for info in tests:
+        if info.run is None:
+            continue
+        review, unchecked = _review_counts(info.run, baselines, cache, deadline)
+        if not review and not unchecked:
+            continue
+        if review and unchecked:
+            title = (
+                f"{_plural(review, 'capture')} to review in {info.name}, "
+                f"{unchecked} not compared yet"
             )
-            mark(info.urls(), MARK_REVIEW)
+        elif review:
+            title = f"{_plural(review, 'capture')} to review in {info.name}"
+        else:
+            title = f"{_plural(unchecked, 'capture')} in {info.name} not compared yet"
+        items.append(
+            {
+                "kind": REVIEW,
+                "title": title,
+                "test": info.rel,
+                "count": review,
+                "unchecked": unchecked,
+                "action": OPEN_REPORT,
+            }
+        )
+        mark(info.urls(), MARK_REVIEW)
     cache.save()
 
     submitted = set().union(*(t.submit_selectors() for t in tests)) if tests else set()

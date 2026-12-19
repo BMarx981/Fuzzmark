@@ -257,13 +257,15 @@ class TestFindingsAndReview:
         assert proj.next(compare_budget_s=0.0)["items"][0]["title"] == (
             "2 captures in blog not compared yet")
 
-    def test_without_a_baselines_folder_nothing_is_listed_for_review(self, tmp_path: Path) -> None:
-        proj = _Project(tmp_path, baselines=None)
+    def test_without_a_baselines_path_the_folder_approving_makes_is_read(self, tmp_path: Path) -> None:
+        proj = _Project(tmp_path)
         proj.extra.pop("baselines")
         proj.write()
         proj.test("blog")
-        proj.run("blog", [proj.capture("blog", "a")])
-        assert proj.next()["items"] == []
+        caps = [proj.capture("blog", "a"), proj.capture("blog", "b")]
+        shutil.copyfile(caps[0]["screenshot_path"], tmp_path / "baselines" / "a.png")
+        proj.run("blog", caps)
+        assert proj.next()["items"][0]["title"] == "1 capture to review in blog"
 
     def test_a_run_whose_captures_are_gone_lists_nothing(self, proj: _Project) -> None:
         proj.test("blog")
@@ -408,6 +410,66 @@ class TestOrderAndLimit:
         assert out["more"] == 1
         assert out["items"][-1]["test"] == "tests/n1.json"
         assert len(proj.next(limit=10)["items"]) == 6
+
+
+class TestDefaultBaselines:
+    """Projects made in the app get `baselines`, and approving sets it when missing."""
+
+    def _bare(self, tmp_path: Path) -> tuple[str, dict]:
+        path = tmp_path / "project.json"
+        path.write_text(json.dumps({"name": "site", "base_url": BASE}), encoding="utf-8")
+        shot = _png(tmp_path / "runs" / "t" / "home.png")
+        return str(path), {"test_name": "t", "captures": [
+            {"name": "home", "step_index": 1, "screenshot_path": str(shot)}]}
+
+    def test_a_project_from_the_dialog_gets_baselines(self, tmp_path: Path) -> None:
+        path = str(tmp_path / "project.json")
+        body = dispatch("POST", "/api/projects/init", {"path": path, "name": "demo", "base_url": BASE})
+        assert body["baselines"] == "baselines"
+        assert body["resolved"]["baselines"] == str((tmp_path / "baselines").resolve())
+        assert json.loads(Path(path).read_text())["baselines"] == "baselines"
+
+    def test_approving_without_a_path_sets_one_then_writes(self, tmp_path: Path) -> None:
+        path, run = self._bare(tmp_path)
+        body = dispatch("POST", "/api/projects/baselines/approve", {"path": path, "result": run})
+        assert body["baselines_dir_set"] == "baselines"
+        assert body["written_count"] == 1
+        assert (tmp_path / "baselines" / "home.png").is_file()
+        assert json.loads(Path(path).read_text()) == {
+            "name": "site", "base_url": BASE, "baselines": "baselines"}
+
+    def test_a_dry_run_without_a_path_changes_nothing(self, tmp_path: Path) -> None:
+        path, run = self._bare(tmp_path)
+        before = Path(path).read_text()
+        body = dispatch("POST", "/api/projects/baselines/approve",
+                        {"path": path, "result": run, "dry_run": True})
+        assert body["written_count"] == 1
+        assert "baselines_dir_set" not in body
+        assert Path(path).read_text() == before
+        assert not (tmp_path / "baselines").exists()
+
+    def test_a_project_with_a_path_keeps_it(self, tmp_path: Path) -> None:
+        path, run = self._bare(tmp_path)
+        Path(path).write_text(json.dumps({"name": "site", "base_url": BASE, "baselines": "shots"}))
+        body = dispatch("POST", "/api/projects/baselines/approve", {"path": path, "result": run})
+        assert "baselines_dir_set" not in body
+        assert (tmp_path / "shots" / "home.png").is_file()
+        assert json.loads(Path(path).read_text())["baselines"] == "shots"
+
+    def test_a_refused_approval_sets_no_path(self, tmp_path: Path) -> None:
+        path, run = self._bare(tmp_path)
+        for name in ("first", "second"):
+            (tmp_path / "tests").mkdir(exist_ok=True)
+            (tmp_path / "tests" / f"{name}.json").write_text(json.dumps({"name": name, "flow": [
+                {"kind": "visit", "url": BASE}, {"kind": "capture", "name": "home"}]}))
+        Path(path).write_text(json.dumps({"name": "site", "base_url": BASE,
+                                          "tests": ["tests/first.json", "tests/second.json"]}))
+        run["test_name"] = "second"
+        with pytest.raises(RouteError) as exc:
+            dispatch("POST", "/api/projects/baselines/approve",
+                     {"path": path, "result": run, "test": "tests/second.json"})
+        assert exc.value.status == 409
+        assert "baselines" not in json.loads(Path(path).read_text())
 
 
 class TestRoutes:

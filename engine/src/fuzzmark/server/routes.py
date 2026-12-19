@@ -51,6 +51,7 @@ from ..extractor import (
 from ..jobs import ORIGINS, TERMINAL_STATES, Job, JobCancelled, create_job, get_job, list_jobs, spawn
 from ..naming import safe_name
 from ..project import (
+    DEFAULT_BASELINES_DIR,
     Project,
     ProjectError,
     ProjectViewport,
@@ -141,6 +142,11 @@ def _projects_load(payload: dict) -> dict:
 
 
 def _projects_init(payload: dict) -> dict:
+    """Write a new project from the app's dialog, with its baselines in `baselines/`.
+
+    The CLI's `fuzzmark init` writes no baselines path; the app's projects get
+    one so their captures can be approved.
+    """
     path = _require_str(payload, "path")
     name = _require_str(payload, "name")
     base_url = _require_str(payload, "base_url")
@@ -154,6 +160,7 @@ def _projects_init(payload: dict) -> dict:
             viewports=viewports,
             overwrite=overwrite,
         )
+        project = set_baselines_path(path, DEFAULT_BASELINES_DIR)
     except ProjectError as exc:
         raise RouteError(400, str(exc)) from exc
     return _project_payload(path, project)
@@ -1064,6 +1071,11 @@ def _projects_baselines_approve(payload: dict) -> dict:
     Captures that would overwrite another test's baseline answer 409. The
     run's own test is `test` when given, else the project's test of the
     run's name.
+
+    A project with no `baselines` path gets `baselines` (a folder beside the
+    project file) before the captures are written, as the agent's approval
+    does, and the answer says so in `baselines_dir_set`. A dry run plans
+    against that folder and writes nothing.
     """
     path = _require_str(payload, "path")
     origin = payload.get("origin", "app")
@@ -1076,16 +1088,14 @@ def _projects_baselines_approve(payload: dict) -> dict:
     if not isinstance(run_result, dict):
         raise RouteError(400, "'result' must be a JSON object (a RunResult dict), or pass 'test'")
 
-    baselines = project.baselines_resolved
-    if baselines is None:
-        raise RouteError(
-            400,
-            "project has no 'baselines' path; set one before approving captures",
-        )
-
     capture_names = _opt_names(payload, "captures")
     variants = _opt_names(payload, "variants")
     dry_run = bool(payload.get("dry_run", False))
+
+    baselines = project.baselines_resolved
+    set_default = baselines is None
+    if set_default:
+        baselines = (project.source_dir / DEFAULT_BASELINES_DIR).resolve()
 
     plan = plan_approval(run_result, baselines, capture_names=capture_names, variants=variants)
     test_rel = payload.get("test")
@@ -1100,6 +1110,11 @@ def _projects_baselines_approve(payload: dict) -> dict:
         ),
         exclude_name=str(run_result.get("test_name") or ""),
     )
+    if set_default and not dry_run:
+        try:
+            set_baselines_path(Path(path), DEFAULT_BASELINES_DIR)
+        except ProjectError as exc:
+            raise RouteError(400, str(exc)) from exc
     result = apply_approval(plan, dry_run=dry_run)
     if not dry_run:
         review_state.record_approval(
@@ -1109,7 +1124,10 @@ def _projects_baselines_approve(payload: dict) -> dict:
             variants=[w.variant or DEFAULT_VARIANT for w in result.written],
             origin=origin,
         )
-    return result.to_dict()
+    out = result.to_dict()
+    if set_default and not dry_run:
+        out["baselines_dir_set"] = DEFAULT_BASELINES_DIR
+    return out
 
 
 def _refuse_shared_baselines(

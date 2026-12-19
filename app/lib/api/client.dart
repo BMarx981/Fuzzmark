@@ -2024,6 +2024,7 @@ class ApprovalResult {
     required this.dryRun,
     required this.written,
     required this.skipped,
+    this.baselinesDirSet,
   });
 
   final String testName;
@@ -2031,6 +2032,10 @@ class ApprovalResult {
   final bool dryRun;
   final List<ApprovalItem> written;
   final List<ApprovalSkipped> skipped;
+
+  /// The folder the approval gave a project that named none, as written in
+  /// the project file; null when the project already had one.
+  final String? baselinesDirSet;
 
   factory ApprovalResult.fromJson(Map<String, dynamic> json) => ApprovalResult(
         testName: json['test_name'] as String? ?? '',
@@ -2042,6 +2047,7 @@ class ApprovalResult {
         skipped: (json['skipped'] as List? ?? [])
             .map((s) => ApprovalSkipped.fromJson(s as Map<String, dynamic>))
             .toList(),
+        baselinesDirSet: json['baselines_dir_set'] as String?,
       );
 }
 

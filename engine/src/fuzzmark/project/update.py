@@ -13,6 +13,9 @@ from pathlib import Path
 from .load import ProjectError, parse_project
 from .models import Project
 
+DEFAULT_BASELINES_DIR = "baselines"
+"""Where approved captures go when a project names no folder: beside the project file."""
+
 
 def set_scan_path(project_file: str | Path, scan: str | None) -> Project:
     """Set (or clear) the project's `scan` field and rewrite the file.

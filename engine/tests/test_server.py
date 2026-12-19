@@ -1090,7 +1090,7 @@ class TestApproveRoute:
             dispatch("POST", "/api/projects/baselines/approve",
                      {"path": path, "result": self._result(cap), "variants": bad})
 
-    def test_requires_project_baselines(self, tmp_path: Path) -> None:
+    def test_a_new_project_approves_into_its_baselines_folder(self, tmp_path: Path) -> None:
         import cv2
         import numpy as np
 
@@ -1102,14 +1102,14 @@ class TestApproveRoute:
             "/api/projects/init",
             {"path": path, "name": "demo", "base_url": "http://x/"},
         )
-        with pytest.raises(RouteError) as excinfo:
-            dispatch(
-                "POST",
-                "/api/projects/baselines/approve",
-                {"path": path, "result": self._result(cap)},
-            )
-        assert excinfo.value.status == 400
-        assert "baselines" in excinfo.value.message
+        body = dispatch(
+            "POST",
+            "/api/projects/baselines/approve",
+            {"path": path, "result": self._result(cap)},
+        )
+        assert body["written_count"] == 1
+        assert "baselines_dir_set" not in body
+        assert (tmp_path / "baselines" / "home.png").is_file()
 
 
 class TestHttpServer:

@@ -22,10 +22,9 @@ from .environment import LOCAL, classify_url
 from .init import init_project
 from .load import ProjectError, load_project
 from .models import Project
-from .update import set_baselines_path
+from .update import DEFAULT_BASELINES_DIR, set_baselines_path
 
 PROJECT_FILE = "project.json"
-BASELINES_DIR = "baselines"
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -191,7 +190,7 @@ def start_project(
     folder = free_project_dir(root, name)
     path = folder / PROJECT_FILE
     init_project(path, name=project_name(url), base_url=url)
-    project = set_baselines_path(path, BASELINES_DIR)
+    project = set_baselines_path(path, DEFAULT_BASELINES_DIR)
     return StartResult(path.resolve(), project, created=True)
 
 
