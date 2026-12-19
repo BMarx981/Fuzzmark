@@ -35,6 +35,8 @@ MAX_WAIT_S = 240
 CANCEL_SETTLE_S = 10.0
 IMAGE_KINDS = ("capture", "baseline", "diff")
 DEFAULT_BASELINES_DIR = "baselines"
+WALK_LIST_LIMIT = 80
+LOCAL_WALK_KINDS = ("capture", "expect")
 
 
 class ToolError(Exception):
@@ -114,6 +116,7 @@ class Toolset:
         self._job_logs: dict[str, _JobLog] = {}
         self._entries: dict[tuple[str, str], list[dict]] = {}
         self._values: dict[str, str] = {}
+        self._walks: dict[str, dict] = {}
 
     def definitions(self) -> list[dict]:
         return [t.definition() for t in self._tools.values()]
@@ -461,6 +464,103 @@ class Toolset:
                 open_world=True,
                 read_only=False,
                 idempotent=False,
+            ),
+            Tool(
+                "journey_ideas",
+                "Journey ideas",
+                "Up to 5 journeys the project's saved scan suggests, read with no browser: to "
+                "each list page and its first item, and to each form page, ending in testing "
+                "the form (then: test-form). Each step carries the page it leads to (url) and "
+                "the link text (target). To build one, start_walk on its first step's url and "
+                "run each later step with walk_step, so every page is seen before saving.",
+                _schema({"project": _PROJECT_ARG}),
+                self._journey_ideas,
+            ),
+            Tool(
+                "starter_test",
+                "Starter test",
+                "Draft a test for one form, never saved or run: each field's known-good "
+                "control value, the form's submit button, a capture, and a variant (at most "
+                "100) for every suggestion with an expected outcome. Reads the page at url "
+                "with the project's login, or the page walk_id is on. A page with several "
+                "forms answers with `forms`; call again with form set to one's selector "
+                "(null for fields in no form). Before running it, show the user the control "
+                "values and `submits` (every variant submits the form once more). To save "
+                "it, pass `test` to save_test, renamed if you like. In a walk, run its fill, "
+                "interact, and click steps with walk_step instead of its visit, then save the "
+                "journey with the draft's variants.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "A page of the project's site."},
+                        "walk_id": {"type": "string", "description": "A walk from start_walk."},
+                        "form": {
+                            "type": ["string", "null"],
+                            "description": "The form's selector from `forms`; null for fields in no form.",
+                        },
+                        "project": _PROJECT_ARG,
+                    },
+                    "additionalProperties": False,
+                },
+                self._starter_test,
+                open_world=True,
+            ),
+            Tool(
+                "start_walk",
+                "Start walk",
+                "Open a live browser on a page of the project's site, with its saved login, to "
+                "build a journey one step at a time. Returns walk_id, the page (url, title, a "
+                "screenshot path you can pass to view_capture as `path`), and its links, "
+                "buttons, and fields with the selectors walk_step accepts; a list item also "
+                "has `position_selector`, which follows whichever item holds that position. "
+                "Walks follow the environment guard: on production, links only, no submits "
+                "or security values. Close it with close_walk when done.",
+                _schema(
+                    {
+                        "url": {
+                            "type": "string",
+                            "description": "Where to start; defaults to the project's base URL.",
+                        },
+                        "project": _PROJECT_ARG,
+                    }
+                ),
+                self._start_walk,
+                open_world=True,
+                read_only=False,
+                idempotent=False,
+            ),
+            Tool(
+                "walk_step",
+                "Walk step",
+                "Run one step in a walk and see the page it leads to. Browser steps: "
+                "{\"kind\": \"interact\", \"selector\", \"action\": click|check|uncheck|"
+                "select_option, \"value\"?}, {\"kind\": \"fill\", \"selector\", \"value\" or "
+                "\"value_ref\"}, {\"kind\": \"submit\", \"selector\"}, {\"kind\": \"scroll\", "
+                "\"to\": \"bottom\"} or {\"kind\": \"scroll\", \"selector\"}, {\"kind\": \"wait\", "
+                "\"seconds\"}. A selector must be one the walk's current page listed. Capture "
+                "and expect steps are added to the journey without touching the browser: "
+                "capture each new page, named after the journey (blog-to-post-2-post). A "
+                "submit really sends the form. Returns the journey so far.",
+                _schema(
+                    {
+                        "walk_id": {"type": "string"},
+                        "step": {"type": "object", "description": "The step, as a test saves it."},
+                    },
+                    ("walk_id", "step"),
+                ),
+                self._walk_step,
+                open_world=True,
+                read_only=False,
+                idempotent=False,
+            ),
+            Tool(
+                "close_walk",
+                "Close walk",
+                "Close a walk's browser and return its journey: the steps to save as a test's "
+                "flow with save_test, under a name of your choosing.",
+                _schema({"walk_id": {"type": "string"}}, ("walk_id",)),
+                self._close_walk,
+                read_only=False,
             ),
             Tool(
                 "approve_baseline",
@@ -838,6 +938,179 @@ class Toolset:
         job_id = client.start_job("scan", body)
         self._job_logs[job_id] = _JobLog(save_scan=bool(save), not_saved_reason=not_saved_reason)
         return self._job_status(job_id, _wait_seconds(args))
+
+    def _journey_ideas(self, args: dict) -> dict:
+        body = self.locator.client().post("/api/projects/journey-ideas", {"path": self._project(args)})
+        ideas = []
+        for idea in body.get("ideas") or []:
+            steps = []
+            for s in idea.get("steps") or []:
+                entry: dict = {"step": s.get("step"), "url": s.get("url"), "target": s.get("target")}
+                if isinstance(s.get("list"), dict):
+                    entry["list"] = s["list"]
+                steps.append(_prune(entry))
+            ideas.append(
+                _prune(
+                    {
+                        "title": idea.get("title"),
+                        "name": idea.get("name"),
+                        "kind": idea.get("kind"),
+                        "page": idea.get("page"),
+                        "then": idea.get("then"),
+                        "steps": steps,
+                    }
+                )
+            )
+        return {"idea_count": len(ideas), "ideas": ideas}
+
+    def _starter_test(self, args: dict) -> dict:
+        project = self._project(args)
+        body: dict = {"path": project}
+        walk_id, url = args.get("walk_id"), args.get("url")
+        if isinstance(walk_id, str) and walk_id.strip():
+            body["walk_id"] = walk_id.strip()
+        elif isinstance(url, str) and url.strip():
+            body["url"] = url.strip()
+        else:
+            raise ToolError("pass `url` or `walk_id`")
+        if "form" in args:
+            body["form"] = args["form"]
+        draft = self.locator.client().post("/api/starter-test", body)
+        if "forms" in draft:
+            return {
+                "forms": draft["forms"],
+                "next": "call starter_test again with form set to the selector of the form to test",
+            }
+        out = {k: v for k, v in draft.items() if k != "test"}
+        out["test"] = self._shorten_test(draft.get("test") or {})
+        out["next"] = (
+            "show the user the control values and the submit count, then save the test "
+            "with save_test and run it with run_test"
+        )
+        return _prune(out)
+
+    def _shorten_test(self, test: dict) -> dict:
+        """A test with each long value swapped for a `value_ref`, as save_test expands it."""
+
+        def short(item: Any) -> Any:
+            if not isinstance(item, dict) or not is_long(item.get("value")):
+                return item
+            ref = ref_for(item["value"])
+            self._values[ref] = item["value"]
+            return {("value_ref" if k == "value" else k): (ref if k == "value" else v) for k, v in item.items()}
+
+        out = dict(test)
+        out["flow"] = [short(s) for s in test.get("flow") or []]
+        if test.get("variants"):
+            out["variants"] = [
+                {
+                    **v,
+                    **{
+                        key: {sel: short(o) for sel, o in v[key].items()}
+                        for key in ("fill", "interact")
+                        if isinstance(v.get(key), dict)
+                    },
+                }
+                for v in test["variants"]
+            ]
+        return out
+
+    def _start_walk(self, args: dict) -> dict:
+        project = self._project(args)
+        client = self.locator.client()
+        url = args.get("url")
+        if not isinstance(url, str) or not url.strip():
+            url = client.post("/api/projects/load", {"path": project})["base_url"]
+        opened = client.post("/api/walks", {"path": project, "url": url.strip()})
+        walk_id = opened["walk_id"]
+        journey = list(opened.get("steps") or [])
+        self._walks[walk_id] = {"journey": journey, "selectors": set()}
+        return {"walk_id": walk_id, "journey": journey, "page": self._walk_page(walk_id, opened["page"])}
+
+    def _walk_step(self, args: dict) -> dict:
+        walk_id = _require_str(args, "walk_id")
+        walk = self._walks.get(walk_id)
+        if walk is None:
+            raise ToolError(f"walk {walk_id} was not started here; open one with start_walk")
+        step = args.get("step")
+        if not isinstance(step, dict) or not isinstance(step.get("kind"), str):
+            raise ToolError("`step` must be a step object with a `kind`")
+        if step["kind"] in LOCAL_WALK_KINDS:
+            walk["journey"].append(step)
+            return {"added": step, "journey": walk["journey"]}
+        selector = step.get("selector")
+        if selector is not None and selector not in walk["selectors"]:
+            raise ToolError(
+                f"{selector!r} is not on the walk's current page; use a selector the last "
+                "start_walk or walk_step listed"
+            )
+        step = self._expand_value(step, "step")
+        done = self.locator.client().post(f"/api/walks/{walk_id}/steps", {"step": step})
+        walk["journey"].append(done["step"])
+        return {
+            "step": done["step"],
+            "journey": walk["journey"],
+            "page": self._walk_page(walk_id, done["page"]),
+        }
+
+    def _close_walk(self, args: dict) -> dict:
+        walk_id = _require_str(args, "walk_id")
+        walk = self._walks.pop(walk_id, None)
+        closed = self.locator.client().post(f"/api/walks/{walk_id}/close", {}).get("closed", False)
+        out: dict = {"closed": bool(closed)}
+        if walk is not None:
+            out["journey"] = walk["journey"]
+            out["next"] = (
+                "save the journey as a test: save_test with {\"name\": ..., \"flow\": journey}; "
+                "it needs at least one capture"
+            )
+        return out
+
+    def _walk_page(self, walk_id: str, page: dict) -> dict:
+        """The page a walk is on, as the agent sees it, and the selectors it may use next."""
+        selectors: set[str] = set()
+        links, buttons, fields = [], [], []
+        for cta in page.get("ctas") or []:
+            selectors.add(cta["selector"])
+            item: dict = {
+                "selector": cta["selector"],
+                "label": cta.get("label"),
+                "href": cta.get("href"),
+                "form": cta.get("form"),
+                "disabled": cta.get("disabled") or None,
+                "hidden": True if cta.get("box") is None else None,
+            }
+            position = cta.get("list")
+            if isinstance(position, dict):
+                selectors.add(position["selector"])
+                item["list"] = f"item {position['index']} of {position['count']}"
+                item["position_selector"] = position["selector"]
+            (links if cta.get("kind") == "link" else buttons).append(_prune(item))
+        for f in page.get("fields") or []:
+            selectors.add(f["selector"])
+            options = [o.get("value") for o in f.get("options") or []]
+            fields.append(
+                _prune(
+                    {
+                        "selector": f["selector"],
+                        "kind": f.get("kind"),
+                        "type": f.get("type"),
+                        "name": f.get("name"),
+                        "label": f.get("label"),
+                        "required": (f.get("validation") or {}).get("required") or None,
+                        "form": f.get("form"),
+                        "options": options[:WALK_LIST_LIMIT] or None,
+                        "hidden": True if f.get("box") is None else None,
+                    }
+                )
+            )
+        self._walks[walk_id]["selectors"] = selectors
+        out: dict = {"url": page.get("url"), "title": page.get("title"), "screenshot": page.get("screenshot")}
+        for key, items in (("links", links), ("buttons", buttons), ("fields", fields)):
+            out[key] = items[:WALK_LIST_LIMIT]
+            if len(items) > WALK_LIST_LIMIT:
+                out[f"{key}_total"] = len(items)
+        return out
 
     def _approve_baseline(self, args: dict) -> dict:
         project = self._project(args)

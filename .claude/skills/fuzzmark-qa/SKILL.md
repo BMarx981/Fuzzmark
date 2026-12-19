@@ -1,6 +1,6 @@
 ---
 name: fuzzmark-qa
-description: Load first for any Fuzzmark task, before calling a tool. Use when the user asks to run, write, fuzz, or check a Fuzzmark test, scan a site for pages and form fields, review visual changes against baselines, or approve baselines. Covers the mcp__fuzzmark__* tool order, how to read verdicts, and the safety rules.
+description: Load first for any Fuzzmark task, before calling a tool. Use when the user asks to run, write, fuzz, or check a Fuzzmark test, build a journey through a site, scan a site for pages and form fields, review visual changes against baselines, or approve baselines. Covers the mcp__fuzzmark__* tool order, how to read verdicts, and the safety rules.
 ---
 
 # Fuzzmark QA workflow
@@ -23,6 +23,10 @@ them in and the rules that go with them.
      not `after-submit`): every test in a project shares one baselines folder,
      so a capture name another test already uses is refused. Rename your own
      capture; never edit the other test.
+   - New test for one form: `starter_test` on the page drafts it (see
+     Starter tests below).
+   - A path through the site (log in, choose a link, scroll, open an item):
+     a journey (see Journeys below).
 3. `run_test`. If it comes back still running, call `wait_job` with its
    `job_id` until it finishes.
 4. Read the report. For every capture in `needs_review`, call `view_capture`
@@ -118,6 +122,56 @@ form, so say how many submissions there will be before starting a long one.
   captures unless you pass `variants`. Name a variant there only after the
   user has seen that variant's captures and said yes.
 
+## Starter tests
+
+`starter_test` drafts a test for one form: a known-good value for each
+field, the form's submit button, a capture, and a variant per suggestion
+with an expected outcome. Nothing is saved or run. A page with several
+forms answers with `forms`: ask the user which one, or pick the one they
+named, and call again with `form`.
+
+Before saving or running a draft, show the user each field's control value
+and `submits`, the number of times a run submits the form (the control plus
+one per variant), and say that every submit is real. Fix a control value
+the user says won't pass. Then `save_test` with the draft's `test` and
+`run_test`. A value shown as a `value_ref` stays a `value_ref`.
+
+## Journeys
+
+A journey is a test whose flow crosses pages; it is saved, run, and reported
+like any test. Build one by walking the site, never by writing a flow from
+memory:
+
+1. `journey_ideas` lists up to 5 paths the scan suggests. Use one when it
+   fits what the user asked for; otherwise start from the page they named.
+2. `start_walk` opens a live browser on a page of the site (the base URL
+   by default), with the project's saved login. It returns the page's
+   links, buttons, and fields with their selectors and a screenshot path;
+   pass that path to `view_capture` when you need to see the page.
+3. Add a capture for the page with `walk_step` (`{"kind": "capture",
+   "name": "<journey>-<n>-<page>"}`, like `blog-tour-2-posts`), then run the
+   next step: click a link, fill, choose, or scroll (`{"kind": "scroll",
+   "to": "bottom"}` loads a lazy list). Every step's selector must come from
+   the page the last `start_walk` or `walk_step` returned. For a list item,
+   its `selector` follows that item on every run and its captures stay
+   comparable; its `position_selector` follows whichever item holds that
+   place, such as the newest post. Use the item unless the user wants the
+   position.
+4. Capture every new page the same way.
+5. To test a form at the end, call `starter_test` with the `walk_id`, show
+   the user its values and submit count as above, then run its fill,
+   interact, and click steps with `walk_step` (not its visit or capture)
+   and capture the page after the submit.
+6. `close_walk` returns the journey. Save it with `save_test` as
+   `{"name", "flow": journey}`, plus the starter draft's `variants` if you
+   tested a form, then `run_test`.
+
+A walk follows the environment guard like a run: on production it follows
+links but refuses submits and security values. A submit in a walk really
+sends the form, so the non-local host rule below applies to walks too. A
+walk closes itself after 15 idle minutes; start a new one if a step says
+it is closed.
+
 ## Security findings
 
 Security values (the `security` category) carry a `{fzm}` placeholder. The
@@ -155,7 +209,8 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   addresses (`127.0.0.1`, `::1`), `*.ddev.site`, `*.test`, and `*.local`.
   For any other host, confirm with the user before running a test that
   fills fuzz values or submits a form, and before running any security
-  payload. The payloads are really submitted to that site.
+  payload. The payloads are really submitted to that site. The same goes
+  for a walk step that submits a form.
 - **Environment guard.** `open_project` and each report show the target's
   `environment` (`local`, `staging`, `production`). Unknown hosts count as
   production, and on production the engine refuses tests that submit forms
@@ -184,8 +239,9 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   and `variants` for any variant's.
 - **Watching.** If the user wants to watch, pass `headed=true` to `run_test`
   or `scan_site`.
-- **Selectors.** Use only selectors returned by `extract_fields` and
-  `extract_ctas`. Never write CSS selectors yourself.
+- **Selectors.** Use only selectors returned by `extract_fields`,
+  `extract_ctas`, `starter_test`, `journey_ideas`, or the walk's current
+  page. Never write CSS selectors yourself.
 
 ## Final answer
 

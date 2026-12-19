@@ -35,7 +35,9 @@ INSTRUCTIONS = (
     "screenshots against approved baselines. Start with open_project, then "
     "list_tests. run_test returns a verdict per capture; use view_capture to look "
     "at the capture, baseline, or diff before describing a change. Use "
-    "extract_fields and extract_ctas for selectors rather than guessing them. Jobs "
+    "extract_fields and extract_ctas for selectors rather than guessing them. To "
+    "test a path through the site, walk it with start_walk and walk_step, capturing "
+    "each page, and save the journey close_walk returns. Jobs "
     "you start run on the same engine as the Fuzzmark desktop app when it is open, "
     "so the user can watch them there."
 )

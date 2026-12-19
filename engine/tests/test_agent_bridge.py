@@ -299,6 +299,11 @@ class TestMcpProtocol:
             "view_capture",
             "save_test",
             "scan_site",
+            "journey_ideas",
+            "starter_test",
+            "start_walk",
+            "walk_step",
+            "close_walk",
             "approve_baseline",
             "get_review_state",
             "list_jobs",
@@ -310,11 +315,24 @@ class TestMcpProtocol:
             "render_report",
             "save_test",
             "scan_site",
+            "start_walk",
+            "walk_step",
+            "close_walk",
             "approve_baseline",
         }
         for tool in tools:
             assert tool["inputSchema"]["type"] == "object"
             assert tool["description"]
+
+    def test_the_allowlist_names_exactly_the_read_only_tools(self, toolset: Toolset) -> None:
+        settings = json.loads(
+            (Path(__file__).resolve().parents[2] / ".claude" / "settings.json").read_text()
+        )
+        prefix = "mcp__fuzzmark__"
+        allowed = {n[len(prefix):] for n in settings["permissions"]["allow"] if n.startswith(prefix)}
+        tools = _rpc(McpServer(toolset), "tools/list")["result"]["tools"]
+        assert allowed == {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}
+        assert f"{prefix}approve_baseline" in settings["permissions"]["ask"]
 
     def test_tools_call_success_and_tool_errors(self, toolset: Toolset, project: Path) -> None:
         server = McpServer(toolset)
@@ -381,7 +399,7 @@ class TestStdioProcess:
         replies = [json.loads(line) for line in stdout.splitlines()]
         assert [r["id"] for r in replies] == [1, 2, 3, 4]
         assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
-        assert len(replies[1]["result"]["tools"]) == 17
+        assert len(replies[1]["result"]["tools"]) == 22
         assert replies[2]["result"]["isError"] is False
         listed = json.loads(replies[3]["result"]["content"][0]["text"])
         assert listed["tests"][0]["path"] == "tests/signup.json"
