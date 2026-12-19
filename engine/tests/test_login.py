@@ -277,7 +277,7 @@ class TestUsingTheLogin:
         _log_in(project, monkeypatch)
         seen: dict = {}
 
-        def fake(base_url, bounds, *, headless, session, landing_url, on_event, cancel):
+        def fake(base_url, bounds, *, headless, session, landing_url, on_event, cancel, skip_urls, on_progress):
             seen.update(session=session, landing_url=landing_url)
             return _crawl({BASE: FetchResult()})
 

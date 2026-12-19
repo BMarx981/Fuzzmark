@@ -174,7 +174,7 @@ own section. `spam_checks` means a honeypot made the run wait and resubmit.
   listed in `sandbox_requests`; only the user edits that list, in the app's
   project screen or the project file, so never add an entry yourself.
 - **Logins.** When a scan's `login_note` says pages need a login or the saved
-  login has expired, tell the user to log in on the app's scan screen, then
+  login has expired, tell the user to log in on the app's project screen, then
   scan again. Never ask for a password, fill in a login form to get past it,
   or read the session file. With a saved login, scans and tests act as that
   account: say so before submitting forms.

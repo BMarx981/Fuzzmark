@@ -25,6 +25,7 @@ from .update import (
     set_baselines_path,
     set_login,
     set_scan_path,
+    set_removed_pages,
     set_settings,
 )
 
@@ -47,6 +48,7 @@ __all__ = [
     "load_project",
     "parse_project",
     "set_base_url",
+    "set_removed_pages",
     "set_settings",
     "set_baselines_path",
     "set_login",

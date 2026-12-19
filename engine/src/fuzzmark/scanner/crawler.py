@@ -14,7 +14,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Collection, Optional
 from urllib.robotparser import RobotFileParser
 
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
@@ -71,6 +71,8 @@ def bfs_crawl(
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
     landing_url: str | None = None,
+    skip_urls: Collection[str] = (),
+    on_progress: Optional[Callable[[SiteMap], None]] = None,
 ) -> SiteMap:
     """Walk `start_url` in BFS order subject to `bounds`.
 
@@ -85,8 +87,15 @@ def bfs_crawl(
     at depth 0, since a public home page often has no link to the account
     area, and the probe for an expired login. It is ignored on another origin
     when the crawl is bound to one.
+
+    `skip_urls` are pages the user removed: each is skipped with reason
+    `removed` and its links are not followed. A start page is still
+    visited, since every other page is found from it. `on_progress` (optional)
+    receives the site map after each page is added, so a caller can save
+    what the crawl has found so far.
     """
     start_norm = normalize_url(start_url)
+    removed = {_normalized_or_none(u) for u in skip_urls} - {None}
     site = SiteMap(base_url=start_norm, bounds=bounds)
 
     frontier: deque[tuple[str, int, str | None]] = deque([(start_norm, 0, None)])
@@ -119,6 +128,11 @@ def bfs_crawl(
         if bounds.respect_robots and not is_allowed(robots, url, bounds.user_agent):
             site.skipped.append(SkippedUrl(url=url, reason="robots", parent_url=parent))
             _emit(on_event, {"event": "page_skipped", "url": url, "reason": "robots"})
+            continue
+
+        if url in removed and depth > 0:
+            site.skipped.append(SkippedUrl(url=url, reason="removed", parent_url=parent))
+            _emit(on_event, {"event": "page_skipped", "url": url, "reason": "removed"})
             continue
 
         excluded_by = is_excluded(url, exclude_rules)
@@ -176,10 +190,22 @@ def bfs_crawl(
                 "error": result.error,
                 "cta_count": len(result.ctas),
                 "access": result.access,
+                "parent_url": parent,
+                "field_count": page.field_count,
+                "link_count": len(page.links),
             },
         )
+        if on_progress is not None:
+            on_progress(site)
 
     return site
+
+
+def _normalized_or_none(url: str) -> str | None:
+    try:
+        return normalize_url(url)
+    except ValueError:
+        return None
 
 
 def _prepare_child(
@@ -297,6 +323,8 @@ def crawl(
     landing_url: str | None = None,
     on_event: Optional[EventCallback] = None,
     cancel: Optional[threading.Event] = None,
+    skip_urls: Collection[str] = (),
+    on_progress: Optional[Callable[[SiteMap], None]] = None,
 ) -> SiteMap:
     """Crawl `base_url` under `bounds` with a real Chromium browser.
 
@@ -304,7 +332,8 @@ def crawl(
     robots.txt is fetched and parsed before the crawl begins. When `session`
     is a path to a Playwright storage_state file, the crawl runs authenticated
     and also starts from `landing_url`, the page that login led to.
-    `on_event` / `cancel` are forwarded to `bfs_crawl`.
+    `on_event`, `cancel`, `skip_urls`, and `on_progress` are forwarded to
+    `bfs_crawl`. `on_progress` sees `logged_in` already set.
     """
     bounds = bounds or CrawlBounds()
     if robots is None and bounds.respect_robots:
@@ -313,6 +342,13 @@ def crawl(
     fetcher = _browser_fetcher(
         timeout_ms=timeout_ms, headless=headless, session=session
     )
+    logged_in = session is not None
+
+    def progress(site: SiteMap) -> None:
+        site.logged_in = logged_in
+        if on_progress is not None:
+            on_progress(site)
+
     try:
         site = bfs_crawl(
             base_url,
@@ -322,8 +358,10 @@ def crawl(
             on_event=on_event,
             cancel=cancel,
             landing_url=landing_url if session is not None else None,
+            skip_urls=skip_urls,
+            on_progress=progress,
         )
-        site.logged_in = session is not None
+        site.logged_in = logged_in
         return site
     finally:
         fetcher.close()

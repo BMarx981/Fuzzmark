@@ -73,7 +73,6 @@ Future<void> _pump(
           'tests': tests,
         }),
         onClose: () {},
-        onSwitchProject: (_) async {},
       ),
     ),
   ));

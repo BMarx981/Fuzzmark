@@ -831,7 +831,7 @@ class Toolset:
                 not_saved_reason = (
                     "the project already has a saved scan; run again with save=true to replace it"
                 )
-        body: dict = {"path": project, "headed": bool(args.get("headed", False))}
+        body: dict = {"path": project, "headed": bool(args.get("headed", False)), "save": bool(save)}
         for key in ("max_depth", "max_pages", "rate_limit", "ignore_robots", "allow_cross_origin"):
             if args.get(key) is not None:
                 body[key] = args[key]
@@ -988,10 +988,8 @@ class Toolset:
         site_map = (snap.get("result") or {}).get("site_map") or {}
         out: dict = {"scan": scan_summary(site_map)}
         if log.save_scan and log.saved_to is None:
-            saved = self.locator.client().post(
-                "/api/projects/scan/save", {"path": snap.get("project"), "site_map": site_map}
-            )
-            log.saved_to = saved.get("scan_path")
+            loaded = self.locator.client().post("/api/projects/load", {"path": snap.get("project")})
+            log.saved_to = (loaded.get("resolved") or {}).get("scan")
         if log.saved_to:
             out["saved_to"] = log.saved_to
         elif log.not_saved_reason:

@@ -52,15 +52,21 @@ folder, the project still works.
 | `success_selector` | string | no | CSS selector of an element that appears only after a successful submit. Decides expected outcomes as `accepted`. |
 | `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |
 | `vendor_sandboxes` | string[] | no | Vendor sandbox portals whose requests are sent instead of blocked: URL patterns written `host/path?query` without the scheme. See the environment guard below. |
+| `removed_pages` | string[] | no | Page URLs the user took out of the scan's tree. The saved scan hides them, and later scans skip them and the links on them; a start page is still visited. Set through `POST /api/projects/pages/remove` and `/restore`. |
 
-The app's project screen sets `environment`, `success_selector`, `success_text`, and `vendor_sandboxes` through `POST /api/projects/settings`; the MCP tools have no way to change them.
+The app's project screen sets `name`, `environment`, `success_selector`, `success_text`, and `vendor_sandboxes` through `POST /api/projects/settings`; the MCP tools have no way to change them.
+
+A scan started from the app or the agent writes the `scan` file as pages
+arrive, adding `"incomplete": true` until it finishes, so a stopped scan keeps
+what it found. Until then, pages of the previous scan it has not reached yet
+stay in the file; a finished scan replaces them.
 
 All path fields may be relative (resolved against the project file's
 directory) or absolute. Unknown top-level fields are ignored.
 
 ## Logging in
 
-Log in from the app's scan screen, or with
+Log in from the app's project screen, or with
 `fuzzmark session [<login url>] --project project.json`. Both open a browser
 window, wait while the user logs in by hand, replay the login once in a fresh
 browser to prove it works, and only then save it. A login that doesn't replay

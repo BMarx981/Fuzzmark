@@ -219,7 +219,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     if (!_canAdd) return;
     if (field.type == 'password') {
       _snack('Logins come from the project\'s saved login, not from a journey. '
-          'Log in from the scan screen.');
+          'Log in on the project screen.');
       return;
     }
     if (field.kind == 'input' && field.type == 'file') {

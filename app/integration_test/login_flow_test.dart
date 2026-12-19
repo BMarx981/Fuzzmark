@@ -1,5 +1,5 @@
 // Drives the real app, a real engine, and a real browser window through a
-// login and a scan of what is behind it. The site is served by this test and
+// login and a scan of what is behind it, from the project screen. The site is served by this test and
 // its login form submits itself, so nobody has to type. Run from app/:
 //
 //   flutter test integration_test/login_flow_test.dart -d macos \
@@ -18,7 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
-import 'package:fuzzmark_app/screens/scan_screen.dart';
+import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
@@ -106,6 +106,15 @@ Future<(Process, FuzzmarkApi)> _startEngine() async {
   throw StateError('fuzzmark serve did not answer on port $port');
 }
 
+/// Opens the scan settings on the project screen and starts the scan.
+Future<void> _scan(WidgetTester tester) async {
+  await _waitFor(tester, find.byKey(const Key('scan-open')));
+  await tester.tap(find.byKey(const Key('scan-open')));
+  await _waitFor(tester, find.byKey(const Key('scan-go')));
+  await tester.tap(find.byKey(const Key('scan-go')));
+  await tester.pump();
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -136,19 +145,15 @@ void main() {
         overrides: [apiProvider.overrideWithValue(api)],
         child: MaterialApp(
           theme: buildLightTheme(),
-          home: ScanScreen(
-            project: project,
-            onClose: () {},
-            onProjectUpdated: (_) {},
-            onSwitchProject: (_) async {},
-          ),
+          home: ProjectScreen(project: project, onClose: () {}),
         ),
       ),
     ));
     await tester.pump();
 
-    await tester.tap(find.text('Start scan').first);
+    await _scan(tester);
     await _waitFor(tester, find.textContaining('1 page asked for a login'));
+    await _waitFor(tester, find.byKey(const Key('scan-open')));
     await _shot(tester, '1-anonymous');
 
     await tester.tap(find.text('Log in…'));
@@ -167,9 +172,10 @@ void main() {
     expect(saved['login_landing'], '${base}account');
     expect(File('${dir.path}/${saved['session']}').existsSync(), isTrue);
 
-    await tester.tap(find.text('Re-scan'));
+    await _scan(tester);
     await _waitFor(tester, find.text('Orders'));
-    await _waitFor(tester, find.text('4 of 4 pages selected · 1 skipped'));
+    await _waitFor(tester, find.byKey(const Key('scan-open')));
+    await _waitFor(tester, find.textContaining('4 pages'));
     expect(find.textContaining('asked for a login'), findsNothing);
     await _shot(tester, '4-logged-in');
   });

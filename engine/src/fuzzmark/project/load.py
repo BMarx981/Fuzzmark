@@ -70,6 +70,7 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
     viewports = _parse_viewports(raw.get("viewports"))
     environment = parse_environment(raw.get("environment"))
     vendor_sandboxes = parse_vendor_sandboxes(raw.get("vendor_sandboxes"))
+    removed_pages = parse_removed_pages(raw.get("removed_pages"))
 
     return Project(
         name=name.strip(),
@@ -79,8 +80,19 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
         tests=tests,
         environment=environment,
         vendor_sandboxes=vendor_sandboxes,
+        removed_pages=removed_pages,
         **optional,
     )
+
+
+def parse_removed_pages(raw: object) -> tuple[str, ...]:
+    """Validate an optional `removed_pages` list: page URLs the user took out
+    of the scan's tree, which later scans skip."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(u, str) and u.strip() for u in raw):
+        raise ProjectError("'removed_pages' must be a list of page URLs when present")
+    return tuple(dict.fromkeys(u.strip() for u in raw))
 
 
 def parse_vendor_sandboxes(raw: object) -> tuple[str, ...]:

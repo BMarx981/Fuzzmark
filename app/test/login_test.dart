@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
-import 'package:fuzzmark_app/screens/scan_screen.dart';
+import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
@@ -52,6 +52,8 @@ class _Engine {
           final reply = switch (path) {
             '/api/jobs/login' => {'job_id': 'login1', 'kind': 'login'},
             '/api/jobs/scan' => {'job_id': 'scan1', 'kind': 'scan'},
+            '/api/projects/pages' => siteMap,
+            '/api/projects/journey-ideas' => {'ideas': <Object>[]},
             _ => _anonymous,
           };
           return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(reply))), 200);
@@ -63,7 +65,6 @@ Future<void> _pumpScan(
   WidgetTester tester,
   _Engine engine, {
   Map<String, dynamic> project = _anonymous,
-  ValueChanged<FuzzmarkProject>? onUpdated,
 }) async {
   tester.view.physicalSize = const Size(1200, 1000);
   tester.view.devicePixelRatio = 1.0;
@@ -72,11 +73,9 @@ Future<void> _pumpScan(
     overrides: [apiProvider.overrideWithValue(engine.api())],
     child: MaterialApp(
       theme: buildLightTheme(),
-      home: ScanScreen(
+      home: ProjectScreen(
         project: FuzzmarkProject.fromJson(project),
         onClose: () {},
-        onProjectUpdated: onUpdated ?? (_) {},
-        onSwitchProject: (_) async {},
       ),
     ),
   ));
@@ -103,8 +102,7 @@ FilledButton _confirmButton(WidgetTester tester) =>
 void main() {
   testWidgets('logging in waits for the user and updates the project', (tester) async {
     final engine = _Engine();
-    FuzzmarkProject? updated;
-    await _pumpScan(tester, engine, onUpdated: (p) => updated = p);
+    await _pumpScan(tester, engine);
     expect(find.text('Not logged in'), findsOneWidget);
 
     await _openBrowser(tester, engine);
@@ -119,7 +117,6 @@ void main() {
 
     engine.push({'event': 'finished', 'result': {'project': _loggedIn}});
     await _settle(tester);
-    expect(updated?.hasLogin, isTrue);
     expect(find.text('Login saved'), findsOneWidget);
     expect(engine.paths, isNot(contains('/api/jobs/login1/cancel')));
   });
@@ -154,19 +151,16 @@ void main() {
     expect(find.text('Not logged in'), findsOneWidget);
   });
 
-  testWidgets('pages behind a login are marked and left unselected', (tester) async {
+  testWidgets('pages behind a login are marked, and the project screen says so', (tester) async {
     final engine = _Engine()
       ..siteMap = {
         'base_url': _base,
-        'pages': [_page('about'), _page('account', access: 'login-required')],
-        'skipped': [],
+        'pages': [_page(''), _page('account', access: 'login-required')],
       };
-    await _pumpScan(tester, engine);
-    await tester.tap(find.text('Start scan').first);
+    await _pumpScan(tester, engine, project: {..._anonymous, 'scan': 'scan.json'});
     await _settle(tester);
-    expect(find.text('1 of 2 pages selected'), findsOneWidget);
-    expect(find.text('needs a login: ${_base}account'), findsOneWidget);
-    expect(find.textContaining('1 page asked for a login.'), findsOneWidget);
+    expect(find.text('needs a login'), findsOneWidget);
+    expect(find.textContaining('1 page asked for a login. Log in above'), findsOneWidget);
   });
 
   testWidgets('an expired login is called out', (tester) async {
@@ -174,12 +168,10 @@ void main() {
       ..siteMap = {
         'base_url': _base,
         'pages': [_page('account', access: 'login-required')],
-        'skipped': [],
         'logged_in': true,
         'login_expired': true,
       };
-    await _pumpScan(tester, engine, project: _loggedIn);
-    await tester.tap(find.text('Start scan').first);
+    await _pumpScan(tester, engine, project: {..._loggedIn, 'scan': 'scan.json'});
     await _settle(tester);
     expect(find.textContaining('The saved login no longer works'), findsOneWidget);
   });

@@ -46,6 +46,13 @@ class FuzzmarkProject {
     return v.whereType<String>().toList(growable: false);
   }
 
+  /// Page URLs the user took out of the tree.
+  List<String> get removedPages {
+    final v = raw['removed_pages'];
+    if (v is! List) return const [];
+    return v.whereType<String>().toList(growable: false);
+  }
+
   /// The environment the user set, or null when the host table decides.
   String? get environment => raw['environment'] as String?;
 
@@ -172,6 +179,7 @@ class ScannedPage {
     this.access,
     this.parentUrl,
     this.fieldCount,
+    this.linkCount,
     this.tests = const [],
   });
 
@@ -190,6 +198,10 @@ class ScannedPage {
 
   /// How many form fields the page has, or null when the scan didn't count.
   final int? fieldCount;
+
+  /// How many links the scan followed from this page, or null when the
+  /// scan did not say.
+  final int? linkCount;
 
   /// Project-relative paths of the tests that visit this page. Only set on
   /// pages read from a saved scan.
@@ -217,6 +229,7 @@ class ScannedPage {
         access: json['access'] as String?,
         parentUrl: json['parent_url'] as String?,
         fieldCount: (json['field_count'] as num?)?.toInt(),
+        linkCount: (json['link_count'] as num?)?.toInt(),
         tests: (json['tests'] as List? ?? const [])
             .whereType<String>()
             .toList(growable: false),
@@ -225,6 +238,43 @@ class ScannedPage {
             .map(ExtractedCta.fromJson)
             .toList(growable: false),
       );
+}
+
+/// What `/api/projects/pages` answers.
+class SavedScan {
+  SavedScan({
+    required this.pages,
+    this.loggedIn = false,
+    this.loginExpired = false,
+    this.incomplete = false,
+    this.removedPages = const [],
+  });
+
+  factory SavedScan.fromJson(Map<String, dynamic> json) => SavedScan(
+        pages: (json['pages'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ScannedPage.fromJson)
+            .toList(growable: false),
+        loggedIn: json['logged_in'] == true,
+        loginExpired: json['login_expired'] == true,
+        incomplete: json['incomplete'] == true,
+        removedPages: (json['removed_pages'] as List? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
+      );
+
+  final List<ScannedPage> pages;
+  final bool loggedIn;
+
+  /// The saved login no longer worked, so the scan saw only public pages.
+  final bool loginExpired;
+
+  /// The scan stopped, failed, or is still running.
+  final bool incomplete;
+  final List<String> removedPages;
+
+  int get loginRequiredCount =>
+      pages.where((p) => p.access == 'login-required').length;
 }
 
 class ScannedSkip {
@@ -2432,11 +2482,26 @@ class FuzzmarkApi {
     return FuzzmarkProject.fromJson(res);
   }
 
-  Future<List<ScannedPage>> listScannedPages(String projectPath) async {
+  Future<List<ScannedPage>> listScannedPages(String projectPath) async =>
+      (await savedScan(projectPath)).pages;
+
+  /// The project's saved scan: its pages without the removed ones, whether
+  /// it ran logged in, and whether it finished.
+  Future<SavedScan> savedScan(String projectPath) async {
     final res = await _post('/api/projects/pages', {'path': projectPath});
-    return (res['pages'] as List? ?? [])
-        .map((p) => ScannedPage.fromJson(p as Map<String, dynamic>))
-        .toList();
+    return SavedScan.fromJson(res);
+  }
+
+  /// Takes [urls] out of the tree; later scans skip them.
+  Future<FuzzmarkProject> removePages(String projectPath, List<String> urls) async {
+    final res = await _post('/api/projects/pages/remove', {'path': projectPath, 'urls': urls});
+    return FuzzmarkProject.fromJson(res);
+  }
+
+  /// Puts removed [urls] back.
+  Future<FuzzmarkProject> restorePages(String projectPath, List<String> urls) async {
+    final res = await _post('/api/projects/pages/restore', {'path': projectPath, 'urls': urls});
+    return FuzzmarkProject.fromJson(res);
   }
 
   Future<List<ExtractedField>> extractFields({

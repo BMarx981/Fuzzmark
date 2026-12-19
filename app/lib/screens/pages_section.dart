@@ -10,19 +10,28 @@ import '../theme/fuzzmark_tokens.dart';
 const _maxIndentLevel = 6;
 const _indent = 20.0;
 
-/// The saved scan as a tree: each page with its form field count and, under
-/// it, the tests that visit it. Clicking a page opens it.
+/// The saved scan as a tree: each page with its form field and link counts
+/// and, under it, the tests that visit it. Clicking a page opens it; its
+/// menu removes it from the tree.
 class PagesSection extends StatelessWidget {
   const PagesSection({
     super.key,
     required this.pages,
     required this.onOpenPage,
     required this.onRunTest,
+    this.onRemovePage,
+    this.removedPages = const [],
+    this.onRestorePages,
   });
 
   final List<ScannedPage> pages;
   final ValueChanged<ScannedPage> onOpenPage;
   final ValueChanged<String> onRunTest;
+  final ValueChanged<ScannedPage>? onRemovePage;
+
+  /// Pages the user removed, which the tree and later scans leave out.
+  final List<String> removedPages;
+  final VoidCallback? onRestorePages;
 
   String _summary() {
     final total = pages.length == 1 ? '1 page' : '${pages.length} pages';
@@ -41,17 +50,36 @@ class PagesSection extends StatelessWidget {
       children: [
         Text('Pages', style: FuzzText.title.copyWith(color: c.textPrimary)),
         const SizedBox(height: 2),
-        Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
-        const SizedBox(height: FuzzSpace.sm),
-        _Card(children: [
-          for (final (:page, :level) in buildPageTree(pages))
-            _PageRow(
-              page: page,
-              level: level,
-              onOpen: () => onOpenPage(page),
-              onRunTest: onRunTest,
+        Row(children: [
+          Flexible(
+            child: Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
+          ),
+          if (removedPages.isNotEmpty) ...[
+            Text(
+              ' · ${removedPages.length} removed',
+              style: FuzzText.caption.copyWith(color: c.textMuted),
             ),
+            if (onRestorePages != null)
+              TextButton(
+                key: const Key('restore-pages'),
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: onRestorePages,
+                child: const Text('Restore…'),
+              ),
+          ],
         ]),
+        const SizedBox(height: FuzzSpace.sm),
+        if (pages.isNotEmpty)
+          _Card(children: [
+            for (final (:page, :level) in buildPageTree(pages))
+              _PageRow(
+                page: page,
+                level: level,
+                onOpen: () => onOpenPage(page),
+                onRunTest: onRunTest,
+                onRemove: onRemovePage == null ? null : () => onRemovePage!(page),
+              ),
+          ]),
       ],
     );
   }
@@ -194,12 +222,14 @@ class _PageRow extends StatelessWidget {
     required this.level,
     required this.onOpen,
     required this.onRunTest,
+    this.onRemove,
   });
 
   final ScannedPage page;
   final int level;
   final VoidCallback onOpen;
   final ValueChanged<String> onRunTest;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -246,8 +276,31 @@ class _PageRow extends StatelessWidget {
                 const SizedBox(width: FuzzSpace.sm),
                 status,
               ],
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right, size: 18, color: c.textMuted),
+              if (page.linkCount case final links? when page.isReachable) ...[
+                const SizedBox(width: FuzzSpace.sm),
+                SizedBox(
+                  width: 60,
+                  child: Text(
+                    links == 1 ? '1 link' : '$links links',
+                    textAlign: TextAlign.right,
+                    style: FuzzText.caption.copyWith(color: c.textMuted),
+                  ),
+                ),
+              ],
+              if (onRemove != null)
+                PopupMenuButton<String>(
+                  key: Key('page-menu-${page.url}'),
+                  tooltip: 'More',
+                  icon: Icon(Icons.more_vert, size: 18, color: c.textMuted),
+                  onSelected: (_) => onRemove!(),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'remove', child: Text('Remove from the tree')),
+                  ],
+                )
+              else ...[
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, size: 18, color: c.textMuted),
+              ],
             ]),
           ),
         ),
@@ -329,6 +382,79 @@ class _TestRow extends StatelessWidget {
           visualDensity: VisualDensity.compact,
           icon: Icon(Icons.play_arrow, color: c.accentText),
           onPressed: onRun,
+        ),
+      ],
+    );
+  }
+}
+
+/// Lists the pages the user removed; pops with the ones to put back.
+class RemovedPagesDialog extends StatefulWidget {
+  const RemovedPagesDialog({super.key, required this.urls});
+
+  final List<String> urls;
+
+  @override
+  State<RemovedPagesDialog> createState() => _RemovedPagesDialogState();
+}
+
+class _RemovedPagesDialogState extends State<RemovedPagesDialog> {
+  final _picked = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return AlertDialog(
+      title: const Text('Removed pages'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Scans skip these pages and the links on them. A restored page '
+              'shows again if the saved scan has it, or after the next scan.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+            const SizedBox(height: FuzzSpace.sm),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final url in widget.urls)
+                    CheckboxListTile(
+                      key: Key('removed-$url'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _picked.contains(url),
+                      onChanged: (v) => setState(() {
+                        if (v == true) {
+                          _picked.add(url);
+                        } else {
+                          _picked.remove(url);
+                        }
+                      }),
+                      title: Text(url, style: FuzzText.mono.copyWith(color: c.textPrimary)),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('restore-go'),
+          onPressed: _picked.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(widget.urls.where(_picked.contains).toList()),
+          child: Text(_picked.length > 1 ? 'Restore ${_picked.length} pages' : 'Restore'),
         ),
       ],
     );

@@ -449,7 +449,7 @@ def _login_note(site_map: dict, pages: list[dict]) -> Optional[str]:
     if site_map.get("login_expired"):
         return (
             "the project's saved login has expired, so this scan saw only public pages; "
-            "ask the user to log in again on the app's scan screen"
+            "ask the user to log in again on the app's project screen"
         )
     hidden = sum(1 for p in pages if p.get("access") == "login-required")
     if not hidden:
@@ -457,7 +457,7 @@ def _login_note(site_map: dict, pages: list[dict]) -> Optional[str]:
     if site_map.get("logged_in"):
         return f"{hidden} page(s) asked for a login although the scan was logged in"
     return (
-        f"{hidden} page(s) need a login; the user can log in on the app's scan screen "
+        f"{hidden} page(s) need a login; the user can log in on the app's project screen "
         "and scan again"
     )
 

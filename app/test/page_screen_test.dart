@@ -127,7 +127,6 @@ Future<void> _openPage(WidgetTester tester, _Engine engine, String label) async 
       home: ProjectScreen(
         project: FuzzmarkProject.fromJson(engine.project),
         onClose: () {},
-        onSwitchProject: (_) async {},
       ),
     ),
   ));
@@ -168,7 +167,6 @@ Future<void> _openProject(WidgetTester tester, _Engine engine) async {
       home: ProjectScreen(
         project: FuzzmarkProject.fromJson(engine.project),
         onClose: () {},
-        onSwitchProject: (_) async {},
       ),
     ),
   ));

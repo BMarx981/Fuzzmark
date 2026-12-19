@@ -1,15 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/providers.dart';
+import '../state/scan_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'journey_builder_screen.dart';
+import 'login_panel.dart';
 import 'page_screen.dart';
 import 'pages_section.dart';
 import 'run_screen.dart';
-import 'scan_screen.dart';
+import 'scan_settings_dialog.dart';
 import 'test_builder_screen.dart';
 
 class ProjectScreen extends ConsumerStatefulWidget {
@@ -17,16 +21,14 @@ class ProjectScreen extends ConsumerStatefulWidget {
     super.key,
     required this.project,
     required this.onClose,
-    required this.onSwitchProject,
     this.startScan = false,
   });
 
   final FuzzmarkProject project;
   final VoidCallback onClose;
-  final Future<void> Function(FuzzmarkProject) onSwitchProject;
 
-  /// Opens the scan with the first scan already running, for a project
-  /// just made from a URL.
+  /// Starts the first scan with the default limits as the screen opens, for
+  /// a project just made from a URL.
   final bool startScan;
 
   @override
@@ -36,35 +38,153 @@ class ProjectScreen extends ConsumerStatefulWidget {
 class _ProjectScreenState extends ConsumerState<ProjectScreen> {
   late FuzzmarkProject _project = widget.project;
 
+  /// The limits of the last scan started here, offered again next time.
+  CrawlBoundsRequest _bounds = const CrawlBoundsRequest();
+
+  /// Pending reread of the saved scan while a scan saves pages.
+  Timer? _refresh;
+
+  ScanController get _scanner =>
+      ref.read(scanControllerProvider(_project.path).notifier);
+
   @override
   void initState() {
     super.initState();
     if (widget.startScan) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openScan(autoStart: true);
+        if (mounted) _startScan(ScanRequest(baseUrl: _project.baseUrl));
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    super.dispose();
   }
 
   /// A scan or a test was saved, so the pages need reading again.
   void _contentUpdated(FuzzmarkProject project) {
     setState(() => _project = project);
+    ref.invalidate(savedScanProvider(project.path));
     ref.invalidate(scannedPagesProvider(project.path));
     ref.invalidate(journeyIdeasProvider(project.path));
   }
 
-  Future<void> _openScan({bool autoStart = false}) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ScanScreen(
-          project: _project,
-          autoStart: autoStart,
-          onClose: () => Navigator.of(context).pop(),
-          onProjectUpdated: _contentUpdated,
-          onSwitchProject: widget.onSwitchProject,
-        ),
+  Future<void> _scanSettings() async {
+    final request = await showDialog<ScanRequest>(
+      context: context,
+      builder: (_) => ScanSettingsDialog(
+        initial: ScanRequest(baseUrl: _project.baseUrl, bounds: _bounds),
+        removedCount: _project.removedPages.length,
       ),
     );
+    if (request != null && mounted) await _startScan(request);
+  }
+
+  /// Saves a changed start address, then starts the scan. The engine saves
+  /// pages as they are found, so the tree fills in while it runs.
+  Future<void> _startScan(ScanRequest request) async {
+    final api = ref.read(apiProvider);
+    try {
+      if (request.baseUrl != _project.baseUrl) {
+        final updated = await api.setBaseUrl(projectPath: _project.path, baseUrl: request.baseUrl);
+        if (!mounted) return;
+        setState(() => _project = updated);
+      }
+      _bounds = request.bounds;
+      _scanner.reset();
+      await _scanner.start(request.bounds);
+      if (!mounted) return;
+      if (_project.scan == null) {
+        final loaded = await api.loadProject(_project.path);
+        if (mounted) _contentUpdated(loaded);
+      } else {
+        ref.invalidate(savedScanProvider(_project.path));
+      }
+    } on EngineApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  void _onScanState(ScanState? prev, ScanState next) {
+    if (next.pagesFound.length != (prev?.pagesFound.length ?? 0)) {
+      _refresh ??= Timer(const Duration(milliseconds: 300), () {
+        _refresh = null;
+        if (mounted) ref.invalidate(savedScanProvider(_project.path));
+      });
+    }
+    if (next.isTerminal && !(prev?.isTerminal ?? false)) {
+      _refresh?.cancel();
+      _refresh = null;
+      unawaited(_afterScan());
+    }
+  }
+
+  Future<void> _afterScan() async {
+    try {
+      final loaded = await ref.read(apiProvider).loadProject(_project.path);
+      if (mounted) _contentUpdated(loaded);
+    } catch (_) {
+      if (mounted) _contentUpdated(_project);
+    }
+  }
+
+  Future<void> _removePage(ScannedPage page) async {
+    final api = ref.read(apiProvider);
+    try {
+      final updated = await api.removePages(_project.path, [page.url]);
+      if (!mounted) return;
+      _contentUpdated(updated);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Removed ${page.path}. Later scans skip it.'),
+        action: SnackBarAction(label: 'Undo', onPressed: () => _restore([page.url])),
+      ));
+    } on EngineApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  Future<void> _restorePages() async {
+    final urls = await showDialog<List<String>>(
+      context: context,
+      builder: (_) => RemovedPagesDialog(urls: _project.removedPages),
+    );
+    if (urls != null && urls.isNotEmpty && mounted) await _restore(urls);
+  }
+
+  Future<void> _restore(List<String> urls) async {
+    try {
+      final updated = await ref.read(apiProvider).restorePages(_project.path, urls);
+      if (mounted) _contentUpdated(updated);
+    } on EngineApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  Future<void> _logIn() async {
+    final updated = await showDialog<FuzzmarkProject>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => LoginDialog(project: _project),
+    );
+    if (updated == null || !mounted) return;
+    setState(() => _project = updated);
+    _showSnack('Login saved. Re-scan to reach the pages behind it.');
+  }
+
+  Future<void> _removeLogin() async {
+    try {
+      final updated = await ref.read(apiProvider).clearLogin(_project.path);
+      if (mounted) setState(() => _project = updated);
+    } on EngineApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _openPage(ScannedPage page) async {
@@ -196,6 +316,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     final c = context.fuzz;
     final scan = _project.scan;
     final tests = _project.tests;
+    ref.listen<ScanState>(scanControllerProvider(_project.path), _onScanState);
+    final scanState = ref.watch(scanControllerProvider(_project.path));
     return Scaffold(
       backgroundColor: c.surface0,
       appBar: AppBar(
@@ -240,26 +362,53 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                         label: const Text('New test'),
                       ),
                       const SizedBox(width: 12),
-                      FilledButton.icon(
-                        onPressed: _openScan,
-                        icon: const Icon(Icons.travel_explore),
-                        label: Text(scan == null ? 'Run scan' : 'Re-scan'),
-                      ),
+                      if (scanState.isBusy)
+                        OutlinedButton.icon(
+                          key: const Key('scan-stop'),
+                          onPressed: scanState.handle == null ? null : _scanner.cancel,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                          label: const Text('Stop'),
+                        )
+                      else
+                        FilledButton.icon(
+                          key: const Key('scan-open'),
+                          onPressed: _scanSettings,
+                          icon: const Icon(Icons.travel_explore),
+                          label: Text(scan == null ? 'Scan' : 'Re-scan'),
+                        ),
                     ],
                   ),
+                  ..._scanStatus(context, scanState),
                   const SizedBox(height: FuzzSpace.lg),
+                  LoginPanel(
+                    project: _project,
+                    enabled: !scanState.isBusy,
+                    onLogIn: _logIn,
+                    onRemove: _removeLogin,
+                  ),
+                  const SizedBox(height: FuzzSpace.md),
                   _settingsPanel(context),
                   const SizedBox(height: 24),
                   if (scan == null) ...[
-                    const FuzzStateCard(
-                      kind: FuzzStateKind.empty,
-                      title: 'No pages yet',
-                      message: 'Run a scan to find the site\'s pages. '
-                          'Tests are built from them.',
-                    ),
+                    if (scanState.isBusy)
+                      const FuzzStateCard(
+                        kind: FuzzStateKind.loading,
+                        title: 'Scanning…',
+                        message: 'Pages appear here as they are found.',
+                      )
+                    else
+                      FuzzStateCard(
+                        kind: FuzzStateKind.empty,
+                        title: 'No pages yet',
+                        message: 'Scan to find the site\'s pages. '
+                            'Tests are built from them.',
+                        actionLabel: 'Scan',
+                        actionIcon: Icons.travel_explore,
+                        onAction: _scanSettings,
+                      ),
                     ..._testsSection('Tests', tests),
                   ] else
-                    ..._pages(context, tests),
+                    ..._pages(context, tests, scanState),
                 ],
               ),
             ),
@@ -277,10 +426,81 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ],
       ];
 
+  /// While a scan runs: how many pages it found, with a bar. After one that
+  /// did not finish: what was kept, or why it failed.
+  List<Widget> _scanStatus(BuildContext context, ScanState state) {
+    final c = context.fuzz;
+    final found = state.pagesFound.length;
+    final pages = found == 1 ? '1 page' : '$found pages';
+    final kept = found == 1 ? 'the page it found is kept' : 'the $found pages it found are kept';
+    Widget line(IconData icon, String text, {Color? color}) => Padding(
+          padding: const EdgeInsets.only(top: FuzzSpace.md),
+          child: Row(children: [
+            Icon(icon, size: 16, color: color ?? c.textSecondary),
+            const SizedBox(width: FuzzSpace.sm),
+            Expanded(
+              child: Text(text,
+                  key: const Key('scan-status'),
+                  style: FuzzText.body.copyWith(color: color ?? c.textSecondary)),
+            ),
+          ]),
+        );
+    return switch (state.phase) {
+      ScanPhase.starting || ScanPhase.running => [
+          line(Icons.travel_explore,
+              state.phase == ScanPhase.starting ? 'Starting the scan…' : 'Scanning… $pages found'),
+          const SizedBox(height: FuzzSpace.sm),
+          LinearProgressIndicator(
+            minHeight: 3,
+            backgroundColor: c.surface1,
+            valueColor: AlwaysStoppedAnimation(c.accentFill),
+          ),
+        ],
+      ScanPhase.cancelled => [
+          line(
+              Icons.stop_circle_outlined,
+              found == 0
+                  ? 'Scan stopped before it found a page.'
+                  : 'Scan stopped: $kept. Re-scan for the rest.'),
+        ],
+      ScanPhase.error => [
+          const SizedBox(height: FuzzSpace.md),
+          FuzzErrorBanner(
+            message: '${state.errorMessage ?? 'The scan failed.'}'
+                '${found > 0 ? ' ${kept[0].toUpperCase()}${kept.substring(1)}.' : ''}',
+          ),
+        ],
+      _ => const [],
+    };
+  }
+
+  /// What the saved scan says a login kept from it, or that it did not
+  /// finish; null when there is nothing to say.
+  String? _scanNote(SavedScan saved, ScanState state) {
+    if (saved.loginExpired) {
+      return 'The saved login no longer works, so the scan saw only public '
+          'pages. Log in again, then re-scan.';
+    }
+    final n = saved.loginRequiredCount;
+    if (n > 0) {
+      final pages = n == 1 ? '1 page' : '$n pages';
+      return saved.loggedIn
+          ? '$pages asked for a login even though the scan was logged in. The '
+              'account may not have access, or the site ended the session.'
+          : '$pages asked for a login. Log in above, then re-scan to see what '
+              'is behind ${n == 1 ? 'it' : 'them'}.';
+    }
+    if (saved.incomplete && state.phase == ScanPhase.idle) {
+      return 'The last scan stopped before it finished, so some pages may be '
+          'missing. Re-scan for the rest.';
+    }
+    return null;
+  }
+
   /// The site's pages with their tests, then the tests on none of them. When
   /// the pages can't be read, every test is still listed.
-  List<Widget> _pages(BuildContext context, List<String> tests) {
-    final provider = scannedPagesProvider(_project.path);
+  List<Widget> _pages(BuildContext context, List<String> tests, ScanState scanState) {
+    final provider = savedScanProvider(_project.path);
     return ref.watch(provider).when(
           loading: () => const [
             FuzzStateCard(
@@ -302,9 +522,30 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
             ),
             ..._testsSection('Tests', tests),
           ],
-          data: (pages) {
+          data: (saved) {
+            final pages = saved.pages;
             final onPages = {for (final p in pages) ...p.tests};
+            final note = _scanNote(saved, scanState);
             return [
+              if (note != null) ...[
+                Container(
+                  key: const Key('scan-note'),
+                  padding: const EdgeInsets.all(FuzzSpace.md),
+                  decoration: BoxDecoration(
+                    color: context.fuzz.surface1,
+                    borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.lock_outline, size: 18, color: context.fuzz.textSecondary),
+                    const SizedBox(width: FuzzSpace.sm),
+                    Expanded(
+                      child: Text(note,
+                          style: FuzzText.body.copyWith(color: context.fuzz.textPrimary)),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: FuzzSpace.md),
+              ],
               if (tests.isEmpty) ...[
                 Text(
                   'No tests yet. Use "New test" to build one for a page.',
@@ -314,8 +555,21 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                 const SizedBox(height: FuzzSpace.md),
               ],
               ..._ideas(),
-              PagesSection(
-                  pages: pages, onOpenPage: _openPage, onRunTest: _openRun),
+              if (pages.isEmpty && scanState.isBusy)
+                const FuzzStateCard(
+                  kind: FuzzStateKind.loading,
+                  title: 'Scanning…',
+                  message: 'Pages appear here as they are found.',
+                )
+              else
+                PagesSection(
+                  pages: pages,
+                  onOpenPage: _openPage,
+                  onRunTest: _openRun,
+                  onRemovePage: _removePage,
+                  removedPages: saved.removedPages,
+                  onRestorePages: _restorePages,
+                ),
               ..._testsSection(
                 'Other tests',
                 tests.where((t) => !onPages.contains(t)).toList(),
@@ -410,7 +664,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
               'Login',
               _project.hasLogin
                   ? 'saved: scans and tests run logged in'
-                  : '(none: log in from the scan screen)',
+                  : '(none)',
             ),
             const SizedBox(height: FuzzSpace.md),
             _row(context, 'Project file', _project.path),

@@ -9,6 +9,7 @@ serializes the response.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -60,6 +61,7 @@ from ..project import (
     set_base_url,
     set_baselines_path,
     set_login,
+    set_removed_pages,
     set_scan_path,
     set_settings,
 )
@@ -317,12 +319,59 @@ def _session_arg(project: Project) -> Optional[str]:
 
 
 def _jobs_scan_start(payload: dict) -> dict:
-    """Validate a scan request, spawn a background scan job, return its id."""
+    """Validate a scan request, spawn a background scan job, return its id.
+
+    The job saves the project's scan file as pages arrive (item 17, step 8),
+    so the project screen shows them during the scan and a stopped scan
+    keeps them. A project without a scan gets `scan.json`, written empty
+    and marked `incomplete` before the job starts. Until the scan finishes,
+    pages of the previous scan it has not reached yet stay in the file; a
+    finished scan replaces them. Pages the user removed are skipped.
+    `save: false` only looks: nothing is written and the result carries the
+    pages, as before.
+    """
     path = _require_str(payload, "path")
     project = _load_project(path)
     bounds = _parse_bounds(payload)
     headed = bool(payload.get("headed", False))
+    save = payload.get("save", True)
+    if not isinstance(save, bool):
+        raise RouteError(400, "'save' must be true or false")
     session = _session_arg(project)
+    removed = _removed_urls(project)
+    if not save:
+        job = _create_job("scan", payload, path, label=project.base_url)
+        spawn(
+            job,
+            _scan_worker,
+            base_url=project.base_url,
+            bounds=bounds,
+            headed=headed,
+            session=session,
+            landing_url=project.login_landing,
+            scan_file=None,
+            old_pages=[],
+            removed=removed,
+        )
+        return _job_handle(job)
+    scan_file = project.scan_resolved
+    old_pages: list[dict] = []
+    if scan_file is not None and scan_file.exists():
+        try:
+            old = json.loads(scan_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            old = {}
+        if isinstance(old, dict) and isinstance(old.get("pages"), list):
+            old_pages = [p for p in old["pages"] if isinstance(p, dict) and isinstance(p.get("url"), str)]
+    if scan_file is None:
+        project_file = Path(path)
+        scan_file = project_file.parent / DEFAULT_SCAN_FILENAME
+        empty = SiteMap(base_url=project.base_url, bounds=bounds).to_dict()
+        try:
+            _write_scan_file(scan_file, {**empty, "incomplete": True})
+            set_scan_path(project_file, DEFAULT_SCAN_FILENAME)
+        except (OSError, ProjectError) as exc:
+            raise RouteError(400, f"could not save the scan: {exc}") from exc
     job = _create_job("scan", payload, path, label=project.base_url)
     spawn(
         job,
@@ -332,8 +381,30 @@ def _jobs_scan_start(payload: dict) -> dict:
         headed=headed,
         session=session,
         landing_url=project.login_landing,
+        scan_file=scan_file,
+        old_pages=[p for p in old_pages if p["url"] not in removed],
+        removed=removed,
     )
     return _job_handle(job)
+
+
+def _removed_urls(project: Project) -> frozenset[str]:
+    """The project's removed pages, normalized as the scanner writes URLs."""
+    out = set()
+    for url in project.removed_pages:
+        try:
+            out.add(normalize_url(url))
+        except ValueError:
+            out.add(url)
+    return frozenset(out)
+
+
+def _write_scan_file(scan_file: Path, site_map: dict) -> None:
+    """Replace the scan file in one step, so a reader never sees half of it."""
+    scan_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = scan_file.with_name(f".{scan_file.name}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(site_map, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, scan_file)
 
 
 def _scan_worker(
@@ -346,7 +417,20 @@ def _scan_worker(
     headed: bool,
     session: Optional[str],
     landing_url: Optional[str],
+    scan_file: Optional[Path],
+    old_pages: list[dict],
+    removed: frozenset[str],
 ) -> dict:
+    def save_progress(site: SiteMap) -> None:
+        if scan_file is None:
+            return
+        found = site.to_dict()
+        urls = {p["url"] for p in found["pages"]}
+        pages = found["pages"] + [p for p in old_pages if p["url"] not in urls]
+        _write_scan_file(
+            scan_file, {**found, "page_count": len(pages), "pages": pages, "incomplete": True}
+        )
+
     try:
         site = _crawl(
             base_url,
@@ -356,12 +440,17 @@ def _scan_worker(
             landing_url=landing_url,
             on_event=on_event,
             cancel=cancel,
+            skip_urls=removed,
+            on_progress=save_progress,
         )
     except JobCancelled:
         raise
     except Exception as exc:  # noqa: BLE001 — surfaces as job error event
         raise RuntimeError(f"scan failed: {exc}") from exc
-    return {"site_map": site.to_dict()}
+    site_map = site.to_dict()
+    if scan_file is not None:
+        _write_scan_file(scan_file, site_map)
+    return {"site_map": site_map}
 
 
 def _projects_scan_save(payload: dict) -> dict:
@@ -416,6 +505,7 @@ def _projects_pages(payload: dict) -> dict:
             continue
         raw_ctas = raw.get("ctas")
         ctas = list(raw_ctas) if isinstance(raw_ctas, list) else []
+        raw_links = raw.get("links")
         pages.append(
             {
                 "url": raw.get("url"),
@@ -423,6 +513,7 @@ def _projects_pages(payload: dict) -> dict:
                 "title": raw.get("title"),
                 "parent_url": raw.get("parent_url"),
                 "field_count": raw.get("field_count"),
+                "link_count": len(raw_links) if isinstance(raw_links, list) else None,
                 "access": raw.get("access"),
                 "ctas": ctas,
                 "error": raw.get("error"),
@@ -430,7 +521,47 @@ def _projects_pages(payload: dict) -> dict:
             }
         )
     _attach_tests(project, pages)
-    return {"base_url": site_map.get("base_url", project.base_url), "pages": pages}
+    return {
+        "base_url": site_map.get("base_url", project.base_url),
+        "pages": pages,
+        "logged_in": bool(site_map.get("logged_in")),
+        "login_expired": bool(site_map.get("login_expired")),
+        "incomplete": bool(site_map.get("incomplete")),
+        "removed_pages": list(project.removed_pages),
+    }
+
+
+def _projects_pages_remove(payload: dict) -> dict:
+    """Take pages out of the tree: the saved scan hides them and later scans skip them."""
+    return _change_removed(payload, remove=True)
+
+
+def _projects_pages_restore(payload: dict) -> dict:
+    """Put removed pages back; a page a later scan skipped returns on the next scan."""
+    return _change_removed(payload, remove=False)
+
+
+def _change_removed(payload: dict, *, remove: bool) -> dict:
+    path = _require_str(payload, "path")
+    urls = payload.get("urls")
+    if not isinstance(urls, list) or not urls or not all(isinstance(u, str) and u.strip() for u in urls):
+        raise RouteError(400, "'urls' must be a non-empty list of page URLs")
+    _load_project(path)
+    normalized = []
+    for url in urls:
+        try:
+            normalized.append(normalize_url(url.strip()))
+        except ValueError as exc:
+            raise RouteError(400, f"not a page URL: {url}") from exc
+    try:
+        if remove:
+            updated = set_removed_pages(Path(path), remove=tuple(normalized))
+        else:
+            as_written = tuple(u.strip() for u in urls)
+            updated = set_removed_pages(Path(path), restore=tuple(normalized) + as_written)
+    except ProjectError as exc:
+        raise RouteError(400, str(exc)) from exc
+    return _project_payload(path, updated)
 
 
 def _load_scan(project: Project) -> dict:
@@ -446,6 +577,11 @@ def _load_scan(project: Project) -> dict:
         raise RouteError(400, f"scan file is not valid JSON: {exc}") from exc
     if not isinstance(site_map, dict):
         raise RouteError(400, "scan file must be a JSON object")
+    removed = _removed_urls(project)
+    if removed and isinstance(site_map.get("pages"), list):
+        site_map["pages"] = [
+            p for p in site_map["pages"] if not (isinstance(p, dict) and p.get("url") in removed)
+        ]
     return site_map
 
 
@@ -1408,6 +1544,8 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/login/clear"): _projects_login_clear,
     ("POST", "/api/projects/scan/save"): _projects_scan_save,
     ("POST", "/api/projects/pages"): _projects_pages,
+    ("POST", "/api/projects/pages/remove"): _projects_pages_remove,
+    ("POST", "/api/projects/pages/restore"): _projects_pages_restore,
     ("POST", "/api/projects/journey-ideas"): _projects_journey_ideas,
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
     ("POST", "/api/projects/tests/list"): _projects_tests_list,

@@ -29,6 +29,12 @@ final scannedPagesProvider =
   (ref, projectPath) => ref.watch(apiProvider).listScannedPages(projectPath),
 );
 
+/// A project's saved scan with its scan-wide facts, by project path. The
+/// project screen refreshes it as a scan saves pages.
+final savedScanProvider = FutureProvider.autoDispose.family<SavedScan, String>(
+  (ref, projectPath) => ref.watch(apiProvider).savedScan(projectPath),
+);
+
 /// Journeys a project's saved scan suggests, by project path. Invalidate it
 /// with [scannedPagesProvider]. Only read it for a project that has a scan.
 final journeyIdeasProvider =

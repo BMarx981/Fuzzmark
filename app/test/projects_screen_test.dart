@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -10,7 +11,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/projects_screen.dart';
-import 'package:fuzzmark_app/screens/scan_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -31,6 +31,12 @@ Map<String, dynamic> _project(String path, {String name = 'shop.test'}) => {
 class _Engine {
   final calls = <(String, Map<String, dynamic>)>[];
 
+  /// The scan's events; the test adds them, and the stream stays open.
+  final scanEvents = StreamController<List<int>>();
+
+  void push(Map<String, dynamic> event) =>
+      scanEvents.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
+
   /// What `/api/projects/start` answers: the project, and whether it is new.
   Map<String, dynamic> startReply = {..._project(_made), 'created': true};
   int startStatus = 200;
@@ -48,7 +54,7 @@ class _Engine {
           final path = request.url.path;
           calls.add((path, text.isEmpty ? {} : jsonDecode(text) as Map<String, dynamic>));
           if (path == '/api/jobs/scan1/events') {
-            return http.StreamedResponse(const Stream.empty(), 200);
+            return http.StreamedResponse(scanEvents.stream, 200);
           }
           final (int status, Object reply) = switch (path) {
             '/api/projects/start' => (startStatus, startReply),
@@ -222,7 +228,7 @@ void main() {
     expect(find.text('Choose folder'), findsOneWidget);
   });
 
-  testWidgets('a project made from a URL opens its scan with the scan running',
+  testWidgets('a project made from a URL starts its scan on the project screen',
       (tester) async {
     final engine = _Engine();
     tester.view.physicalSize = const Size(1400, 1000);
@@ -235,13 +241,13 @@ void main() {
         home: ProjectScreen(
           project: FuzzmarkProject.fromJson(_project(_made)),
           onClose: () {},
-          onSwitchProject: (_) async {},
           startScan: true,
         ),
       ),
     ));
     await _pumpFor(tester, 20);
-    expect(find.byType(ScanScreen), findsOneWidget);
+    expect(find.text('Scanning… 0 pages found'), findsOneWidget);
+    expect(find.byKey(const Key('scan-stop')), findsOneWidget);
     final scan = engine.body('/api/jobs/scan');
     expect(scan['path'], _made);
     expect((scan['max_depth'], scan['max_pages']), (3, 50));
@@ -261,7 +267,6 @@ void main() {
         home: ProjectScreen(
           project: FuzzmarkProject.fromJson(_project(_made)),
           onClose: () {},
-          onSwitchProject: (_) async {},
         ),
       ),
     ));
@@ -292,12 +297,11 @@ void main() {
         home: ProjectScreen(
           project: FuzzmarkProject.fromJson(_project(_made)),
           onClose: () {},
-          onSwitchProject: (_) async {},
         ),
       ),
     ));
     await _pumpFor(tester, 20);
-    expect(find.byType(ScanScreen), findsNothing);
+    expect(find.byKey(const Key('scan-status')), findsNothing);
     expect(engine.paths, isNot(contains('/api/jobs/scan')));
   });
 }
