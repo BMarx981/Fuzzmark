@@ -174,7 +174,7 @@ Future<void> _openProject(WidgetTester tester, _Engine engine) async {
 }
 
 void main() {
-  testWidgets('the project screen lists the scan\'s journey ideas above its pages',
+  testWidgets('the project screen lists the scan\'s journey ideas beside its pages',
       (tester) async {
     final engine = _Engine([
       _page('', title: 'Home', fields: 0),
@@ -201,8 +201,12 @@ void main() {
     expect(find.text('Journey ideas'), findsOneWidget);
     expect(find.text('Home › Contact › test the form'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Journey ideas')).dy,
-      lessThan(tester.getTopLeft(find.text('Pages')).dy),
+      tester.getTopLeft(find.text('Journey ideas')).dx,
+      greaterThan(tester.getTopRight(find.text('Contact').first).dx),
+    );
+    expect(
+      tester.getTopLeft(find.text('Next up')).dy,
+      lessThan(tester.getTopLeft(find.text('Journey ideas')).dy),
     );
   });
 

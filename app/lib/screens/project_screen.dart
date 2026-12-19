@@ -10,8 +10,10 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'journey_builder_screen.dart';
 import 'login_panel.dart';
+import 'next_up_section.dart';
 import 'page_screen.dart';
 import 'pages_section.dart';
+import 'report_screen.dart';
 import 'run_screen.dart';
 import 'scan_settings_dialog.dart';
 import 'test_builder_screen.dart';
@@ -69,6 +71,49 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     ref.invalidate(savedScanProvider(project.path));
     ref.invalidate(scannedPagesProvider(project.path));
     ref.invalidate(journeyIdeasProvider(project.path));
+    _refreshNext();
+  }
+
+  /// Reads what to do next again, after anything that may change it.
+  void _refreshNext() {
+    if (mounted) ref.invalidate(nextUpProvider(_project.path));
+  }
+
+  /// Does what a "Next up" item says.
+  Future<void> _doNext(NextUpItem item) async {
+    switch (item.action) {
+      case 'open-report':
+        await _openReport(item.test!);
+      case 'test-form':
+        await _openTestBuilder(pageUrl: item.page, fromForm: true, form: item.form);
+      case 'log-in':
+        await _logIn();
+      case 'run':
+        await _openRun(item.test!);
+    }
+    _refreshNext();
+  }
+
+  /// Opens the report of [testPath]'s latest run.
+  Future<void> _openReport(String testPath) async {
+    final RunResult result;
+    try {
+      result = await ref.read(apiProvider).lastRun(projectPath: _project.path, test: testPath);
+    } on EngineApiException catch (e) {
+      _showSnack(e.message);
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReportScreen(
+          project: _project,
+          testPath: testPath,
+          runResult: result,
+          onClose: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
   }
 
   Future<void> _scanSettings() async {
@@ -170,6 +215,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     );
     if (updated == null || !mounted) return;
     setState(() => _project = updated);
+    _refreshNext();
     _showSnack('Login saved. Re-scan to reach the pages behind it.');
   }
 
@@ -201,6 +247,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
       ),
     );
+    _refreshNext();
   }
 
   /// Opens the journey builder on [page], on [idea]'s steps, or on the
@@ -219,17 +266,24 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
       ),
     );
+    _refreshNext();
   }
 
-  /// Opens the test builder, on [page] when there is one; with [fromForm],
-  /// on a starter test for the page's form.
-  Future<void> _openTestBuilder({ScannedPage? page, bool fromForm = false}) async {
+  /// Opens the test builder, on [page] or [pageUrl] when there is one; with
+  /// [fromForm], on a starter test for the page's form, or for [form].
+  Future<void> _openTestBuilder({
+    ScannedPage? page,
+    String? pageUrl,
+    bool fromForm = false,
+    String? form,
+  }) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => TestBuilderScreen(
           project: _project,
-          initialPageUrl: page?.url,
+          initialPageUrl: pageUrl ?? page?.url,
           startFromForm: fromForm,
+          startForm: form,
           onClose: () => Navigator.of(context).pop(),
           onProjectUpdated: _contentUpdated,
           onRunTest: (testPath) => _openRun(testPath, start: true),
@@ -237,6 +291,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
       ),
     );
+    _refreshNext();
   }
 
   Future<void> _editSettings() async {
@@ -309,6 +364,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
       ),
     );
+    _refreshNext();
   }
 
   @override
@@ -335,7 +391,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
       body: SingleChildScrollView(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 840),
+            constraints: const BoxConstraints(maxWidth: 1200),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
               child: Column(
@@ -389,26 +445,28 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                   const SizedBox(height: FuzzSpace.md),
                   _settingsPanel(context),
                   const SizedBox(height: 24),
-                  if (scan == null) ...[
-                    if (scanState.isBusy)
-                      const FuzzStateCard(
-                        kind: FuzzStateKind.loading,
-                        title: 'Scanning…',
-                        message: 'Pages appear here as they are found.',
-                      )
-                    else
-                      FuzzStateCard(
-                        kind: FuzzStateKind.empty,
-                        title: 'No pages yet',
-                        message: 'Scan to find the site\'s pages. '
-                            'Tests are built from them.',
-                        actionLabel: 'Scan',
-                        actionIcon: Icons.travel_explore,
-                        onAction: _scanSettings,
-                      ),
-                    ..._testsSection('Tests', tests),
-                  ] else
-                    ..._pages(context, tests, scanState),
+                  _main(context, [
+                    if (scan == null) ...[
+                      if (scanState.isBusy)
+                        const FuzzStateCard(
+                          kind: FuzzStateKind.loading,
+                          title: 'Scanning…',
+                          message: 'Pages appear here as they are found.',
+                        )
+                      else
+                        FuzzStateCard(
+                          kind: FuzzStateKind.empty,
+                          title: 'No pages yet',
+                          message: 'Scan to find the site\'s pages. '
+                              'Tests are built from them.',
+                          actionLabel: 'Scan',
+                          actionIcon: Icons.travel_explore,
+                          onAction: _scanSettings,
+                        ),
+                      ..._testsSection('Tests', tests),
+                    ] else
+                      ..._pages(context, tests, scanState),
+                  ]),
                 ],
               ),
             ),
@@ -416,6 +474,34 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         ),
       ),
     );
+  }
+
+  /// The pages and tests in [left], with what to do next and the journey
+  /// ideas beside them, or above them in a narrow window (mockup 2).
+  Widget _main(BuildContext context, List<Widget> left) {
+    final next = ref.watch(nextUpProvider(_project.path));
+    final right = [
+      NextUpSection(next: next.valueOrNull, loading: next.isLoading, onAction: _doNext),
+      if (_project.scan != null) ..._ideas(),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      Widget column(List<Widget> children) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          );
+      if (box.maxWidth >= 880) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: column(left)),
+            const SizedBox(width: 24),
+            SizedBox(width: 340, child: column(right)),
+          ],
+        );
+      }
+      return column([...right, const SizedBox(height: 24), ...left]);
+    });
   }
 
   List<Widget> _testsSection(String title, List<String> tests, {String? note}) => [
@@ -554,7 +640,6 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                 ),
                 const SizedBox(height: FuzzSpace.md),
               ],
-              ..._ideas(),
               if (pages.isEmpty && scanState.isBusy)
                 const FuzzStateCard(
                   kind: FuzzStateKind.loading,
@@ -569,6 +654,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                   onRemovePage: _removePage,
                   removedPages: saved.removedPages,
                   onRestorePages: _restorePages,
+                  marks: ref.watch(nextUpProvider(_project.path)).valueOrNull?.marks ?? const {},
                 ),
               ..._testsSection(
                 'Other tests',
@@ -587,11 +673,11 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     final ideas = ref.watch(journeyIdeasProvider(_project.path)).valueOrNull ?? const [];
     if (ideas.isEmpty) return const [];
     return [
+      const SizedBox(height: 24),
       JourneyIdeasSection(
         ideas: ideas,
         onOpenIdea: (idea) => _openJourneyBuilder(idea: idea),
       ),
-      const SizedBox(height: 24),
     ];
   }
 

@@ -69,7 +69,9 @@ from ..project.journeys import journey_ideas
 from ..project.start import start_project, summarize_project
 from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
+from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, last_run_path, next_up
 from ..report import Report, render_report
+from ..verdicts import remember_report
 from ..scanner import CrawlBounds, SiteMap, crawl as _real_crawl, normalize_url
 from ..sessions import (
     LoginResult,
@@ -92,9 +94,8 @@ from . import review_state
 API_VERSION = "0.1.0"
 
 DEFAULT_SCAN_FILENAME = "scan.json"
-DEFAULT_RUNS_DIR = "runs"
+DEFAULT_RUNS_DIR = RUNS_DIR
 DEFAULT_REPORTS_DIR = "reports"
-RUN_RESULT_FILENAME = "result.json"
 
 
 class RouteError(Exception):
@@ -993,6 +994,11 @@ def _projects_tests_report(payload: dict) -> dict:
         )
     except (FileNotFoundError, ValueError) as exc:
         raise RouteError(400, f"render report failed: {exc}") from exc
+    if threshold == DEFAULT_THRESHOLD and masks is None:
+        try:
+            remember_report(path, run_result, [e.to_dict() for e in report.entries], baselines)
+        except OSError:
+            pass
 
     return {
         "report": report.to_dict(),
@@ -1002,11 +1008,38 @@ def _projects_tests_report(payload: dict) -> dict:
     }
 
 
+def _projects_tests_last_run(payload: dict) -> dict:
+    """The saved result of a test's latest run, to open its report.
+
+    `test` is the project-relative test path; 400 when it has never run.
+    Answers as a finished run job does: `result`, `run_dir`, `result_path`.
+    """
+    project = _load_project(_require_str(payload, "path"))
+    test_rel = _require_str(payload, "test")
+    result = _last_run_result(project, test_rel)
+    result_path = last_run_path(project, _resolve_project_relative(project, test_rel, "test"))
+    return {
+        "result": result,
+        "run_dir": str(result_path.parent.resolve()),
+        "result_path": str(result_path.resolve()),
+    }
+
+
+def _projects_next(payload: dict) -> dict:
+    """What to do next in the project, up to 5 things; see `next_up.py`.
+
+    Read from the project's files with no browser: the latest run of each
+    test, the baselines, and the saved scan. `path` is the project file,
+    from the query string.
+    """
+    path = _require_str(payload, "path")
+    project = _load_project(path)
+    return next_up(project, path)
+
+
 def _last_run_result(project: Project, test_rel: str) -> dict:
     test_path = _resolve_project_relative(project, test_rel, "test")
-    result_path = (
-        project.source_dir / DEFAULT_RUNS_DIR / safe_name(test_path.stem) / RUN_RESULT_FILENAME
-    )
+    result_path = last_run_path(project, test_path)
     if not result_path.exists():
         raise RouteError(400, f"no saved run for {test_rel}; run the test first")
     try:
@@ -1550,6 +1583,8 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
     ("POST", "/api/projects/tests/list"): _projects_tests_list,
     ("POST", "/api/projects/tests/report"): _projects_tests_report,
+    ("POST", "/api/projects/tests/last-run"): _projects_tests_last_run,
+    ("GET", "/api/projects/next"): _projects_next,
     ("POST", "/api/projects/baselines/approve"): _projects_baselines_approve,
     ("POST", "/api/projects/baselines/path"): _projects_baselines_path,
     ("GET", "/api/review/state"): _review_state_get,

@@ -105,6 +105,12 @@ class _Engine {
                 headers: {'content-type': 'text/event-stream'});
           }
           final Object reply;
+          if (path == '/api/starter-test' && payload['form'] == '#gone') {
+            starterRequests.add(payload);
+            return http.StreamedResponse(
+                Stream.value(utf8.encode('{"error": "no form \'#gone\' on this page"}')), 400,
+                headers: {'content-type': 'application/json; charset=utf-8'});
+          }
           if (path == '/api/starter-test') {
             starterRequests.add(payload);
             reply = payload.containsKey('form')
@@ -145,7 +151,12 @@ class _Engine {
       );
 }
 
-Future<_Engine> _open(WidgetTester tester, {bool canRun = true, bool fromForm = false}) async {
+Future<_Engine> _open(
+  WidgetTester tester, {
+  bool canRun = true,
+  bool fromForm = false,
+  String? startForm,
+}) async {
   tester.view.physicalSize = const Size(1600, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -163,6 +174,7 @@ Future<_Engine> _open(WidgetTester tester, {bool canRun = true, bool fromForm = 
                   project: FuzzmarkProject.fromJson(_projectJson),
                   initialPageUrl: fromForm ? _pageUrl : null,
                   startFromForm: fromForm,
+                  startForm: startForm,
                   onClose: () {
                     engine.closed = true;
                     Navigator.of(context).pop();
@@ -530,6 +542,28 @@ void main() {
     });
     expect(engine.closed, isTrue);
     expect(engine.ran, ['tests/contact-form.json']);
+  });
+
+  testWidgets('a starter test for a named form does not ask which form', (tester) async {
+    final engine = await _open(tester, fromForm: true, startForm: '#contact');
+    await _pumpFor(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Which form?'), findsNothing);
+    expect(engine.starterRequests, [
+      {'path': _projectPath, 'url': _pageUrl, 'form': '#contact'},
+    ]);
+    expect(find.text('New test: contact-form'), findsOneWidget);
+    expect(_text(tester, '#email'), 'ada@example.com');
+  });
+
+  testWidgets('a named form the page no longer has asks which form', (tester) async {
+    final engine = await _open(tester, fromForm: true, startForm: '#gone');
+    await _pumpFor(tester);
+    expect(find.text('Which form?'), findsOneWidget);
+    expect(engine.starterRequests, [
+      {'path': _projectPath, 'url': _pageUrl, 'form': '#gone'},
+      {'path': _projectPath, 'url': _pageUrl},
+    ]);
   });
 
   testWidgets('cancelling the form choice leaves an empty builder', (tester) async {

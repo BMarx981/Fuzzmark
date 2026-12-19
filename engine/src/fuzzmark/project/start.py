@@ -22,8 +22,10 @@ from .environment import LOCAL, classify_url
 from .init import init_project
 from .load import ProjectError, load_project
 from .models import Project
+from .update import set_baselines_path
 
 PROJECT_FILE = "project.json"
+BASELINES_DIR = "baselines"
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -176,7 +178,8 @@ def start_project(
     `recent` lists the project files the user opened lately; they are
     searched first, then the folders under `root` named after the host. A
     match opens as it is. Otherwise a project named after the host is
-    written to the first free folder.
+    written to the first free folder, with its baselines in `baselines/`
+    beside it, so its captures can be approved.
     """
     url = normalize_start_url(text)
     root = Path(root) if root is not None else default_root()
@@ -187,7 +190,8 @@ def start_project(
         return StartResult(path.resolve(), project, created=False)
     folder = free_project_dir(root, name)
     path = folder / PROJECT_FILE
-    project = init_project(path, name=project_name(url), base_url=url)
+    init_project(path, name=project_name(url), base_url=url)
+    project = set_baselines_path(path, BASELINES_DIR)
     return StartResult(path.resolve(), project, created=True)
 
 

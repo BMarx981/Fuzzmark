@@ -47,7 +47,7 @@ folder, the project still works.
 | `login_landing` | string | no | The page that login led to, without its query string. A logged-in scan starts here as well as at `base_url`, and reports the login as expired when this page asks for one again. |
 | `tables` | string | no | Path to a custom suggestion-tables JSON (see [`engine/src/fuzzmark/suggestions/custom.py`](../engine/src/fuzzmark/suggestions/custom.py)). |
 | `scan` | string | no | Path to a cached site map produced by `fuzzmark scan`. |
-| `baselines` | string | no | Directory of approved baseline PNGs keyed by capture name; a test's variants have [their own folders](test-json-schema.md#variant-baselines). |
+| `baselines` | string | no | Directory of approved baseline PNGs keyed by capture name; a test's variants have [their own folders](test-json-schema.md#variant-baselines). A project made with "Start" gets `baselines`. |
 | `tests` | array | no | List of paths to Test JSON files belonging to the project; entries must be unique. |
 | `success_selector` | string | no | CSS selector of an element that appears only after a successful submit. Decides expected outcomes as `accepted`. |
 | `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |
@@ -79,6 +79,11 @@ live cookies, so treat it like a password: it is readable by its owner only,
 and the folder carries a `.gitignore` that keeps it out of version control. A
 fresh checkout therefore has no login, and commands say so until the user logs
 in again. Passwords are never asked for or stored.
+
+The same folder keeps `verdicts-<project file name>.json`: the visual verdict
+of each capture of the latest runs, with the size and time of the capture and
+baseline it was found for, so the project screen's "Next up" list does not
+compare a capture twice. Deleting it only costs comparisons.
 
 - Tests run logged in too. Baselines approved before the login may differ, for
   example by a toolbar or an account menu.

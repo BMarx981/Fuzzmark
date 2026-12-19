@@ -35,6 +35,12 @@ final savedScanProvider = FutureProvider.autoDispose.family<SavedScan, String>(
   (ref, projectPath) => ref.watch(apiProvider).savedScan(projectPath),
 );
 
+/// What to do next in a project, by project path. Invalidate it after a
+/// scan, run, review, save, or login.
+final nextUpProvider = FutureProvider.autoDispose.family<NextUp, String>(
+  (ref, projectPath) => ref.watch(apiProvider).nextUp(projectPath),
+);
+
 /// Journeys a project's saved scan suggests, by project path. Invalidate it
 /// with [scannedPagesProvider]. Only read it for a project that has a scan.
 final journeyIdeasProvider =

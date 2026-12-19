@@ -17,6 +17,7 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
     this.onRunTest,
     this.returnLabel = 'Back to project',
     this.startFromForm = false,
+    this.startForm,
   });
 
   final FuzzmarkProject project;
@@ -25,6 +26,11 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
   /// [initialPageUrl]: a draft of values, the submit, and variants, which
   /// nothing runs or saves until the user says so.
   final bool startFromForm;
+
+  /// With [startFromForm], the selector of the form to start from, so a page
+  /// with several forms does not ask. If the page no longer has it, the
+  /// builder asks as usual.
+  final String? startForm;
 
   /// The page to start on, as if the user had picked it from the list.
   final String? initialPageUrl;
@@ -436,7 +442,17 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   /// [page], asking which form when the page has several.
   Future<void> _loadStarter(ScannedPage page) async {
     final api = ref.read(apiProvider);
-    var answer = await api.starterTest(projectPath: widget.project.path, url: page.url);
+    StarterAnswer? answer;
+    final form = widget.startForm;
+    if (form != null && page.url == widget.initialPageUrl) {
+      try {
+        answer = await api.starterTest(
+            projectPath: widget.project.path, url: page.url, pickForm: true, form: form);
+      } on EngineApiException {
+        answer = null;
+      }
+    }
+    answer ??= await api.starterTest(projectPath: widget.project.path, url: page.url);
     if (answer.draft == null) {
       if (!mounted || answer.forms.isEmpty) return;
       final pick = await chooseForm(context, answer.forms);

@@ -87,7 +87,9 @@ def test_start_makes_a_project_named_after_the_host(tmp_path: Path) -> None:
     assert result.created
     assert result.path == (tmp_path / "fuzzmark-drupal.ddev.site" / "project.json").resolve()
     saved = json.loads(result.path.read_text(encoding="utf-8"))
-    assert saved == {"name": "fuzzmark-drupal.ddev.site", "base_url": "http://fuzzmark-drupal.ddev.site/"}
+    assert saved == {"name": "fuzzmark-drupal.ddev.site", "base_url": "http://fuzzmark-drupal.ddev.site/",
+                     "baselines": "baselines"}
+    assert result.project.baselines_resolved == (tmp_path / "fuzzmark-drupal.ddev.site" / "baselines").resolve()
     env = result.project.environment_resolved
     assert (env.environment, env.source) == ("local", "rule:ddev")
 

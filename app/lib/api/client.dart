@@ -748,6 +748,93 @@ class JourneyIdeaStep {
 
 /// A journey the saved scan suggests: to a list page and its first item, or
 /// to a form page, ending in "Test this form".
+/// One thing to do next in a project, from `/api/projects/next`.
+class NextUpItem {
+  const NextUpItem({
+    required this.kind,
+    required this.title,
+    required this.action,
+    this.test,
+    this.page,
+    this.form,
+    this.count = 0,
+    this.unchecked = 0,
+    this.expired = false,
+    this.pageCount = 0,
+    this.pageUrls = const [],
+  });
+
+  /// `findings`, `review`, `untested-form`, `login`, or `never-run`.
+  final String kind;
+  final String title;
+
+  /// `open-report`, `test-form`, `log-in`, or `run`.
+  final String action;
+
+  /// The project-relative test a findings, review, or never-run item is about.
+  final String? test;
+
+  /// The page an untested form's starter test opens on.
+  final String? page;
+
+  /// The selector of that form, or null for fields in no form.
+  final String? form;
+  final int count;
+
+  /// Captures not compared yet, for a review item.
+  final int unchecked;
+
+  /// For a login item: the saved login no longer works.
+  final bool expired;
+
+  /// For an untested form: how many pages have it.
+  final int pageCount;
+
+  /// For a login item: the pages that need one.
+  final List<String> pageUrls;
+
+  factory NextUpItem.fromJson(Map<String, dynamic> json) {
+    final pages = json['pages'];
+    return NextUpItem(
+      kind: json['kind'] as String,
+      title: json['title'] as String,
+      action: json['action'] as String,
+      test: json['test'] as String?,
+      page: json['page'] as String?,
+      form: json['form'] as String?,
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      unchecked: (json['unchecked'] as num?)?.toInt() ?? 0,
+      expired: json['expired'] == true,
+      pageCount: pages is num ? pages.toInt() : 0,
+      pageUrls: pages is List ? pages.whereType<String>().toList(growable: false) : const [],
+    );
+  }
+}
+
+/// What `/api/projects/next` answers: up to 5 things to do, how many more
+/// there are, and the marks on the scanned pages they are about.
+class NextUp {
+  const NextUp({this.items = const [], this.more = 0, this.marks = const {}});
+
+  final List<NextUpItem> items;
+  final int more;
+
+  /// Marks by page URL: `finding`, `review`, `untested-form`, `login`.
+  final Map<String, List<String>> marks;
+
+  factory NextUp.fromJson(Map<String, dynamic> json) => NextUp(
+        items: (json['items'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(NextUpItem.fromJson)
+            .toList(growable: false),
+        more: (json['more'] as num?)?.toInt() ?? 0,
+        marks: {
+          for (final e in (json['marks'] as Map<String, dynamic>? ?? const {}).entries)
+            if (e.value is List) e.key: (e.value as List).whereType<String>().toList(growable: false),
+        },
+      );
+}
+
 class JourneyIdea {
   const JourneyIdea({
     required this.kind,
@@ -2613,6 +2700,16 @@ class FuzzmarkApi {
       if (pickForm) 'form': form,
     });
     return StarterAnswer.fromJson(res);
+  }
+
+  /// Up to 5 things to do next in the project, read from its files.
+  Future<NextUp> nextUp(String projectPath) async =>
+      NextUp.fromJson(await _get('/api/projects/next', {'path': projectPath}));
+
+  /// The saved result of [test]'s latest run, to open its report.
+  Future<RunResult> lastRun({required String projectPath, required String test}) async {
+    final res = await _post('/api/projects/tests/last-run', {'path': projectPath, 'test': test});
+    return RunResult.fromJson(res);
   }
 
   /// Up to 5 journeys the project's saved scan suggests.

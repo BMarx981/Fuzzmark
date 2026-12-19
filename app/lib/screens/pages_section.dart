@@ -10,9 +10,9 @@ import '../theme/fuzzmark_tokens.dart';
 const _maxIndentLevel = 6;
 const _indent = 20.0;
 
-/// The saved scan as a tree: each page with its form field and link counts
-/// and, under it, the tests that visit it. Clicking a page opens it; its
-/// menu removes it from the tree.
+/// The saved scan as a tree: each page with its form field and link counts,
+/// the marks of what to do next there, and, under it, the tests that visit
+/// it. Clicking a page opens it; its menu removes it from the tree.
 class PagesSection extends StatelessWidget {
   const PagesSection({
     super.key,
@@ -22,9 +22,13 @@ class PagesSection extends StatelessWidget {
     this.onRemovePage,
     this.removedPages = const [],
     this.onRestorePages,
+    this.marks = const {},
   });
 
   final List<ScannedPage> pages;
+
+  /// What to do next on each page, by URL, as `/api/projects/next` marks it.
+  final Map<String, List<String>> marks;
   final ValueChanged<ScannedPage> onOpenPage;
   final ValueChanged<String> onRunTest;
   final ValueChanged<ScannedPage>? onRemovePage;
@@ -75,6 +79,7 @@ class PagesSection extends StatelessWidget {
               _PageRow(
                 page: page,
                 level: level,
+                marks: marks[page.url] ?? const [],
                 onOpen: () => onOpenPage(page),
                 onRunTest: onRunTest,
                 onRemove: onRemovePage == null ? null : () => onRemovePage!(page),
@@ -223,10 +228,12 @@ class _PageRow extends StatelessWidget {
     required this.onOpen,
     required this.onRunTest,
     this.onRemove,
+    this.marks = const [],
   });
 
   final ScannedPage page;
   final int level;
+  final List<String> marks;
   final VoidCallback onOpen;
   final ValueChanged<String> onRunTest;
   final VoidCallback? onRemove;
@@ -272,6 +279,11 @@ class _PageRow extends StatelessWidget {
                   ),
                 ),
               ),
+              for (final mark in marks)
+                if (_mark(context, mark) case final icon?) ...[
+                  const SizedBox(width: 6),
+                  icon,
+                ],
               if (_status(context) case final status?) ...[
                 const SizedBox(width: FuzzSpace.sm),
                 status,
@@ -313,6 +325,24 @@ class _PageRow extends StatelessWidget {
             ]),
           ),
       ],
+    );
+  }
+
+  /// The icon for one of the page's marks; null for a mark this app does
+  /// not know.
+  Widget? _mark(BuildContext context, String mark) {
+    final c = context.fuzz;
+    final (icon, color, tip) = switch (mark) {
+      'finding' => (Icons.bug_report_outlined, c.dangerText, 'A test on this page has findings'),
+      'review' => (Icons.compare_outlined, c.warningText, 'A test on this page has captures to review'),
+      'untested-form' => (Icons.error_outline, c.warningText, 'A form here that no test submits'),
+      'login' => (Icons.lock_outline, c.textSecondary, 'Needs a login'),
+      _ => (null, null, null),
+    };
+    if (icon == null) return null;
+    return Tooltip(
+      message: tip!,
+      child: Icon(icon, key: Key('mark-$mark-${page.url}'), size: 16, color: color),
     );
   }
 
