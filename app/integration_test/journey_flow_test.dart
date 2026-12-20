@@ -1,5 +1,6 @@
 // Drives the real app against a real engine from a typed URL to a saved and
-// run journey: Start makes the project and scans it, the journey builder
+// run journey: Start makes the project and scans it, Add a page adds the
+// contact page no link reaches and a journey starts on it, the journey builder
 // walks the engine's `/journey/` fixture pages (home, the scroll-loaded
 // posts list, a post, and its comment form with a starter test), Save and
 // Run now run it, and the report shows its pages. Needs no site: it serves
@@ -192,6 +193,32 @@ void main() {
     expect(project['base_url'], '$base/journey/');
     expect(project['baselines'], 'baselines');
     expect(find.text('/journey/posts'), findsWidgets);
+
+    // Add a page: the contact page, which no page links to, joins the tree
+    // tagged "added" and the project's start pages, and a journey can
+    // start on it.
+    final contact = '$base/journey/contact';
+    expect(find.text('/journey/contact'), findsNothing);
+    await _tap(tester, find.byKey(const Key('add-page')));
+    await _waitFor(tester, find.byKey(const Key('add-page-url')));
+    await tester.enterText(find.byKey(const Key('add-page-url')), '/journey/contact');
+    await tester.pump();
+    await _tap(tester, find.byKey(const Key('add-page-go')));
+    await _waitFor(tester, find.byKey(Key('source-added-$contact')), seconds: 60);
+    await _waitFor(tester, find.byKey(const Key('scan-status')), gone: true);
+    final withContact = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
+    expect(withContact['start_pages'], [contact]);
+    await _shot(tester, '1b-added-page');
+    await _tap(tester, find.text('/journey/contact'));
+    await _waitFor(tester, find.text('Start a journey here'));
+    await _tap(tester, find.text('Start a journey here'));
+    await _at(tester, '/journey/contact');
+    await _tap(tester, find.byIcon(Icons.arrow_back).last);
+    await _waitFor(tester, find.textContaining('> you are here ('), gone: true);
+    await _settle(tester);
+    await _tap(tester, find.byIcon(Icons.arrow_back).last);
+    await _waitFor(tester, find.text('Start a journey here'), gone: true);
+    await _settle(tester);
 
     // The builder: home, the posts link, the whole list, the first post
     // as this item, and its comment form with a starter test. Each new

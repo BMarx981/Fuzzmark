@@ -309,6 +309,18 @@ class TestForms:
         assert out["items"][1]["pages"] == 3
         assert out["marks"] == {BASE: ["untested-form"], f"{BASE}contact": ["untested-form"]}
 
+    def test_a_form_with_two_buttons_is_one_item_covered_by_either(self, proj: _Project) -> None:
+        buttons = [_submit("#contact", "#send", "Send message"), _submit("#contact", "#preview", "Preview")]
+        proj.scan([_page(BASE), _page(f"{BASE}contact", parent=BASE, field_count=4, ctas=buttons),
+                   _page(f"{BASE}contact?x=1", parent=BASE, field_count=4, ctas=buttons)])
+        items = proj.next()["items"]
+        assert [i["title"] for i in items] == ['The "Send message" form on /contact and 1 more page has no test']
+        proj.test("preview", [{"kind": "visit", "url": f"{BASE}contact"},
+                              {"kind": "interact", "selector": "#preview", "action": "click"},
+                              {"kind": "capture", "name": "preview"}])
+        proj.run("preview")
+        assert proj.next()["items"] == []
+
     def test_forms_sharing_a_selector_but_not_a_label_stay_apart(self, proj: _Project) -> None:
         proj.scan([_page(f"{BASE}a", ctas=[_submit("form", "form button", "Send")], field_count=2),
                    _page(f"{BASE}b", ctas=[_submit("form", "form button", "Subscribe")], field_count=1)])

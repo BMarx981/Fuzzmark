@@ -60,7 +60,8 @@ playwright install chromium
   site: it uses the engine's `fixtures/security/` pages.
   `journey_flow_test.dart` runs the same way and needs no site: it serves
   the engine's fixture pages with `python -m tests.serve_fixtures` and goes
-  from a typed URL to a saved and run journey. With
+  from a typed URL to a saved and run journey, adding the contact page no
+  link reaches on the way. With
   `--dart-define=FUZZMARK_SITE=<url>` it instead times Start on that site to
   a finished first run (under two minutes): a starter test on the form
   Next up offers, which submits it there, or else a journey of the home page.
@@ -80,10 +81,10 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: item 18, pages the scan can't reach
+## Scope guardrails — current phase: none planned (item 18 done)
 
-- Current: pages the scan can't reach, the spec's §11, item 18 (5 steps).
-  Added pages (`start_pages`) and sitemap pages carry a `source`; a link
+- Done: pages the scan can't reach, the spec's §11, item 18 (all 5 steps,
+  acceptance included). Added pages (`start_pages`) and sitemap pages carry a `source`; a link
   crawl's pages have none. Sitemap files are read with plain GETs, never
   the project's login cookies, and only same-origin URLs robots and the
   exclude rules allow are kept. Adding a page never reaches another host

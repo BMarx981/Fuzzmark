@@ -251,3 +251,26 @@ class TestJourneyIdeasRoute:
             dispatch("POST", "/api/projects/journey-ideas", {"path": path})
         assert excinfo.value.status == 400
         assert "scan" in excinfo.value.message
+
+
+def test_an_added_page_s_idea_starts_there_under_its_own_name() -> None:
+    site = _site()
+    site["pages"].append(_page("/landing", None, 0, fields=2, title="Spring offer", source="added"))
+    site["pages"].append(_page("/promo", None, 0, fields=2, title="Promo", source="sitemap"))
+    by_page = {i["page"]: i for i in journey_ideas(site) if i["kind"] == IDEA_FORM}
+    landing = by_page[SITE + "/landing"]
+    assert landing["title"] == "Spring offer › test the form"
+    assert landing["steps"][0]["url"] == SITE + "/landing"
+    assert _clicks(landing) == []
+    assert by_page[SITE + "/promo"]["title"] == "Promo › test the form"
+    assert by_page[SITE + "/contact"]["title"] == "Home › Contact › test the form"
+
+
+def test_only_the_base_url_is_home() -> None:
+    site = _site()
+    site["pages"].append(_page("/user/2", None, 0, fields=3, title="My account"))
+    by_page = {i["page"]: i for i in journey_ideas(site) if i["kind"] == IDEA_FORM}
+    assert by_page[SITE + "/user/2"]["title"] == "My account › test the form"
+    del site["base_url"]
+    by_page = {i["page"]: i for i in journey_ideas(site) if i["kind"] == IDEA_FORM}
+    assert by_page[SITE + "/user/2"]["title"] == "Home › test the form"

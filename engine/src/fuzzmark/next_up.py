@@ -15,8 +15,9 @@ the captures it has not seen are compared within a time budget, beyond
 which they count as `unchecked`.
 
 A form is the form selector a scanned submit button names, taken with the
-button's label, so one form on every page (a search box) is one item and
-two forms that only share a selector are not. A form counts as tested when
+label of its first button on the page, so one form on every page (a search
+box) is one item, a form with two buttons (Send and Preview) is one item,
+and two forms that only share a selector are not. A form counts as tested when
 a test clicks one of its submit buttons, by the scan's selector. A page
 with fields but no button that names a form (scans saved before buttons
 named their form) counts as one form, tested when a test visits the page.
@@ -203,19 +204,24 @@ def _forms(pages: list[dict]) -> list[dict]:
         if page.get("access") or page.get("error") or is_login_url(page["url"]):
             continue
         named = False
+        on_page: dict[str, tuple[str, set[str]]] = {}
         for cta in page.get("ctas") or ():
             if not isinstance(cta, dict) or not isinstance(cta.get("form"), str):
                 continue
             named = True
-            label = (cta.get("label") or "").strip()
-            key = ("form", cta["form"], label)
+            label, submits = on_page.setdefault(
+                cta["form"], ((cta.get("label") or "").strip(), set())
+            )
+            if isinstance(cta.get("selector"), str):
+                submits.add(cta["selector"])
+        for selector, (label, submits) in on_page.items():
             form = forms.setdefault(
-                key, {"form": cta["form"], "label": label or None, "pages": [], "submits": set()}
+                ("form", selector, label),
+                {"form": selector, "label": label or None, "pages": [], "submits": set()},
             )
             if page["url"] not in form["pages"]:
                 form["pages"].append(page["url"])
-            if isinstance(cta.get("selector"), str):
-                form["submits"].add(cta["selector"])
+            form["submits"] |= submits
         if (
             not named
             and not _names_forms(page)

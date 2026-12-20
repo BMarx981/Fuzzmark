@@ -55,8 +55,9 @@ def journey_ideas(site_map: dict, *, limit: int = MAX_IDEAS) -> list[dict]:
     """Up to `limit` ideas from a saved scan: list pages first, then forms."""
     pages = [p for p in site_map.get("pages") or () if isinstance(p, dict) and p.get("url")]
     by_key = {_key(p["url"]): p for p in pages}
-    lists = _list_ideas(pages, by_key)
-    forms = _form_ideas(pages, by_key)
+    home = _key(site_map.get("base_url")) or None
+    lists = _list_ideas(pages, by_key, home)
+    forms = _form_ideas(pages, by_key, home)
     picked = lists[:MAX_LIST_IDEAS] + forms + lists[MAX_LIST_IDEAS:]
     return _unique_names(picked[:limit])
 
@@ -73,7 +74,7 @@ def _unique_names(ideas: list[dict]) -> list[dict]:
     return ideas
 
 
-def _list_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
+def _list_ideas(pages: list[dict], by_key: dict[str, dict], home: Optional[str]) -> list[dict]:
     best: dict[str, tuple[tuple, dict, list[dict]]] = {}
     for page in pages:
         if not _seen(page):
@@ -104,7 +105,7 @@ def _list_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
         ideas.append(
             {
                 "kind": IDEA_LIST,
-                "title": _title(steps, by_key),
+                "title": _title(steps, by_key, home),
                 "name": f"{_slug(page['url'])}-journey",
                 "page": page["url"],
                 "steps": steps,
@@ -113,7 +114,7 @@ def _list_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
     return ideas
 
 
-def _form_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
+def _form_ideas(pages: list[dict], by_key: dict[str, dict], home: Optional[str]) -> list[dict]:
     chosen: dict[str, dict] = {}
     for page in pages:
         if not _seen(page) or not page.get("field_count") or is_login_url(page["url"]):
@@ -129,7 +130,7 @@ def _form_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
         ideas.append(
             {
                 "kind": IDEA_FORM,
-                "title": f"{_title(steps, by_key)} › test the form",
+                "title": f"{_title(steps, by_key, home)} › test the form",
                 "name": f"{_slug(page['url'])}-form-journey",
                 "page": page["url"],
                 "steps": steps,
@@ -188,11 +189,18 @@ def _click(cta: dict, url: str) -> dict:
     return out
 
 
-def _title(steps: list[dict], by_key: dict[str, dict]) -> str:
-    """`Home › Blog › Post A`: where the journey starts, then each link's text."""
+def _title(steps: list[dict], by_key: dict[str, dict], home: Optional[str]) -> str:
+    """`Home › Blog › Post A`: where the journey starts, then each link's text.
+
+    Only the scan's base URL is "Home". Other starts with no parent (the
+    page a login led to, a page the user added or the sitemap listed) are
+    named by their title, since the journey starts there. A scan with no
+    base URL calls every start with no parent and no source "Home".
+    """
     start = steps[0]["url"]
     page = by_key.get(_key(start)) or {}
-    if not page.get("parent_url"):
+    is_home = _key(start) == home if home else not page.get("parent_url") and not page.get("source")
+    if is_home:
         first = "Home"
     else:
         first = _label(page.get("title")) or _path(start)
