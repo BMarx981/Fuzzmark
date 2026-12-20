@@ -36,9 +36,10 @@ playwright install chromium
   input and submit button are skipped.
 - Tests: run `pytest -n auto` from `engine/` (pytest-xdist, one worker per
   core; each worker has its own fixture server). Add `--run-browser` for the
-  browser tests and `--run-gate` for the security oracles' definition of
-  done (`tests/test_security_dod.py`, each breakage payload 3 times; set
-  `FUZZMARK_SECURITY_TRIALS=20` for the spec's full gate). A test must not
+  browser tests and `--run-gate` for the definitions of done: the security
+  oracles' (`tests/test_security_dod.py`, each breakage payload 3 times; set
+  `FUZZMARK_SECURITY_TRIALS=20` for the spec's full gate) and journeys'
+  (`tests/test_journey_dod.py`, 20 identical runs). A test must not
   share a port, file, or directory with another test: use port 0 and
   `tmp_path`.
 - Which tests to run:
@@ -48,7 +49,7 @@ playwright install chromium
     shared module (`driver/runner.py`, `extractor`, `guard`, `server`), and
     at acceptance.
   - The gate (`--run-gate`): at acceptance, and after a change to the
-    oracles or the security payloads.
+    oracles, the security payloads, walks, or journey runs.
 - Run the smoke test after any change to `extractor` or `cli`.
 - App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
   `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.
@@ -57,6 +58,12 @@ playwright install chromium
   `login_flow_test.dart` runs the same way and needs no site; it opens a
   browser window. `security_flow_test.dart` runs the same way and needs no
   site: it uses the engine's `fixtures/security/` pages.
+  `journey_flow_test.dart` runs the same way and needs no site: it serves
+  the engine's fixture pages with `python -m tests.serve_fixtures` and goes
+  from a typed URL to a saved and run journey. With
+  `--dart-define=FUZZMARK_SITE=<url>` it instead times Start on that site to
+  a finished first run (under two minutes): a starter test on the form
+  Next up offers, which submits it there, or else a journey of the home page.
 
 ## Conventions
 
@@ -73,15 +80,15 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: from URL to first test, and journeys
+## Scope guardrails — current phase: none planned (item 17 done)
 
-- Approved, in progress: the spec's §11, item 17, in 11 steps (scroll and
-  list items, walks, journey builder, journey run and report, journey
-  ideas, starter tests, start from a URL, pages as found, what to do next,
-  agent surfaces, acceptance), with sketches in `docs/item-17-mockups.md`.
-  One step per commit, in order; the user says "next" to advance. Saved
-  tests and projects from before item 17 load, run, and report exactly as
-  before.
+- Done: from URL to first test, and journeys, the spec's §11, item 17 (all
+  11 steps, acceptance included), with sketches in
+  `docs/item-17-mockups.md`. A journey is a test; every selector in one
+  comes from extraction. Saved tests and projects from before item 17
+  load, run, and report exactly as before. Not built: giving each run's
+  known-good values something unique, so WordPress comment variants that
+  keep the control's text come back `duplicate`.
 - Future, not scheduled: a recorder that watches the user browse in a
   separate window and writes the same steps a walk does.
 - Done: variants for choices, the spec's §11, item 16. A variant may

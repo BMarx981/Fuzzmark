@@ -216,7 +216,12 @@ def _forms(pages: list[dict]) -> list[dict]:
                 form["pages"].append(page["url"])
             if isinstance(cta.get("selector"), str):
                 form["submits"].add(cta["selector"])
-        if not named and isinstance(page.get("field_count"), int) and page["field_count"] > 0:
+        if (
+            not named
+            and not _names_forms(page)
+            and isinstance(page.get("field_count"), int)
+            and page["field_count"] > 0
+        ):
             forms[("page", page["url"])] = {
                 "form": None,
                 "label": None,
@@ -224,6 +229,12 @@ def _forms(pages: list[dict]) -> list[dict]:
                 "submits": set(),
             }
     return list(forms.values())
+
+
+def _names_forms(page: dict) -> bool:
+    """Whether the page was scanned after buttons named their form: its calls
+    to action carry a `form` key, null for those that submit nothing."""
+    return any(isinstance(c, dict) and "form" in c for c in page.get("ctas") or ())
 
 
 def _form_title(form: dict) -> str:

@@ -1,0 +1,124 @@
+"""Journeys' definition of done (spec §11, item 17, step 11), on the fixture
+server's `/journey/` pages.
+
+A journey built the way the app builds one, with a walk: open the posts
+list, scroll so the list loads all its posts, capture it, click a post
+through its list item, scroll the post so its late parts load, and capture
+it. Its baselines come from one run, then `RUNS` identical runs (20 unless
+`FUZZMARK_JOURNEY_RUNS` says otherwise) must give no false visual verdict.
+The same journey on a list without its post stops at the click with a
+screenshot of the list, and a position step follows the list when it is
+reversed.
+
+Marked `gate`: runs only with `--run-gate` (and `--run-browser`).
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+from pathlib import Path
+
+import pytest
+
+from fuzzmark import check as check_module
+from fuzzmark.baselines import apply_approval, plan_approval
+from fuzzmark.check import check_test
+from fuzzmark.compare import PASS
+from fuzzmark.driver import parse_test, run_flow
+from fuzzmark.driver.walk import close_all_walks
+from fuzzmark.project import init_project
+from fuzzmark.server.routes import dispatch
+
+pytestmark = [pytest.mark.browser, pytest.mark.gate]
+
+RUNS = int(os.environ.get("FUZZMARK_JOURNEY_RUNS") or 20)
+TIMEOUT_MS = 5000
+
+
+@pytest.fixture(autouse=True)
+def _close_walks():
+    yield
+    close_all_walks()
+
+
+def _walked_journey(base: str, tmp_path: Path) -> tuple[dict, dict]:
+    """Walks the journey and returns it as the app saves it, with the
+    clicked post's list entry."""
+    project = tmp_path / "project.json"
+    init_project(project, "journey-dod", f"{base}/journey/")
+    opened = dispatch("POST", "/api/walks", {"path": str(project), "url": f"{base}/journey/posts"})
+    wid = opened["walk_id"]
+    flow = list(opened["steps"])
+
+    def step(s: dict) -> dict:
+        answer = dispatch("POST", f"/api/walks/{wid}/steps", {"step": s})
+        flow.append(answer["step"])
+        return answer["page"]
+
+    listed = step({"kind": "scroll", "to": "bottom"})
+    posts = [c for c in listed["ctas"] if (c.get("href") or "").startswith("/journey/posts/")]
+    assert len(posts) == 18, "the scroll loads the whole list"
+    flow.append({"kind": "capture", "name": "journey-dod-1-posts"})
+    alpha = next(c for c in posts if c["href"] == "/journey/posts/alpha")
+    post = step({"kind": "interact", "selector": alpha["selector"], "action": "click"})
+    assert post["url"] == f"{base}/journey/posts/alpha"
+    step({"kind": "scroll", "to": "bottom"})
+    flow.append({"kind": "capture", "name": "journey-dod-2-alpha"})
+    dispatch("POST", f"/api/walks/{wid}/close", {})
+    return {"name": "journey-dod", "flow": flow}, alpha
+
+
+def test_a_walked_journey_has_no_false_verdict_in_identical_runs(
+    fixture_http_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw, _ = _walked_journey(fixture_http_url, tmp_path)
+    assert [s["kind"] for s in raw["flow"]] == [
+        "visit", "scroll", "capture", "interact", "scroll", "capture",
+    ]
+    test = parse_test(raw)
+    monkeypatch.setattr(check_module, "_run_flow", functools.partial(run_flow, timeout_ms=TIMEOUT_MS))
+
+    baselines = tmp_path / "baselines"
+    first = run_flow(test, tmp_path / "run-0", timeout_ms=TIMEOUT_MS)
+    assert not first.control_stopped
+    apply_approval(plan_approval(first.to_dict(), baselines))
+    assert len(list(baselines.rglob("*.png"))) == 2
+
+    false = []
+    for i in range(1, RUNS + 1):
+        checked = check_test(
+            test, tmp_path / f"run-{i}", report_dir=tmp_path / f"report-{i}", baselines_dir=baselines
+        )
+        verdicts = [(e.name, e.verdict) for e in checked.report.entries]
+        assert len(verdicts) == 2
+        assert not checked.stopped
+        false += [(i, name, verdict) for name, verdict in verdicts if verdict != PASS]
+    assert false == [], f"false verdicts in {RUNS} identical runs: {false}"
+
+
+def test_the_journey_stops_at_a_removed_post_and_follows_a_reordered_list(
+    fixture_http_url: str, tmp_path: Path
+) -> None:
+    raw, alpha = _walked_journey(fixture_http_url, tmp_path)
+
+    removed = {**raw, "flow": [dict(s) for s in raw["flow"]]}
+    removed["flow"][0]["url"] = f"{fixture_http_url}/journey/posts?order=without-alpha"
+    result = run_flow(parse_test(removed), tmp_path / "removed", timeout_ms=TIMEOUT_MS)
+    assert result.control_stopped
+    [stop] = result.stops
+    assert stop.step_index == 3
+    assert stop.reason == f"nothing on the page matches {alpha['selector']}"
+    assert stop.url == f"{fixture_http_url}/journey/posts?order=without-alpha"
+    assert Path(stop.screenshot_path).is_file()
+    assert [c.name for c in result.captures] == ["journey-dod-1-posts"]
+
+    by_position = {**raw, "flow": [dict(s) for s in raw["flow"]]}
+    by_position["flow"][0]["url"] = f"{fixture_http_url}/journey/posts?order=reversed"
+    by_position["flow"][3]["selector"] = alpha["list"]["selector"]
+    out = run_flow(parse_test(by_position), tmp_path / "position", timeout_ms=TIMEOUT_MS).to_dict()
+    assert "stops" not in out
+    assert [c["url"] for c in out["captures"]] == [
+        f"{fixture_http_url}/journey/posts?order=reversed",
+        f"{fixture_http_url}/journey/posts/romeo",
+    ]

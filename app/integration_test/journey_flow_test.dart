@@ -1,0 +1,320 @@
+// Drives the real app against a real engine from a typed URL to a saved and
+// run journey: Start makes the project and scans it, the journey builder
+// walks the engine's `/journey/` fixture pages (home, the scroll-loaded
+// posts list, a post, and its comment form with a starter test), Save and
+// Run now run it, and the report shows its pages. Needs no site: it serves
+// the fixture pages itself with the engine's Python. Run from app/:
+//
+//   flutter test integration_test/journey_flow_test.dart -d macos \
+//     --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark
+//
+// With --dart-define=FUZZMARK_SITE=<url> it instead types that URL into
+// Start and times the way to a first run: the scan, Next up's first form
+// with no test, its starter test saved and run, which submits the form on
+// the site; with no such form, a journey of the home page saved and run.
+// FUZZMARK_SHOTS names a folder for screenshots of each screen.
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/main.dart';
+import 'package:fuzzmark_app/screens/projects_screen.dart';
+import 'package:fuzzmark_app/state/providers.dart';
+import 'package:fuzzmark_app/state/recents.dart';
+
+const _bin = String.fromEnvironment('FUZZMARK_BIN');
+const _shots = String.fromEnvironment('FUZZMARK_SHOTS');
+const _site = String.fromEnvironment('FUZZMARK_SITE');
+const _name = 'blog-journey';
+const _alpha = 'a[href="/journey/posts/alpha"]';
+const _firstRunLimit = Duration(minutes: 2);
+
+final _root = GlobalKey();
+
+Future<void> _shot(WidgetTester tester, String name) async {
+  if (_shots.isEmpty) return;
+  await tester.runAsync(() async {
+    final boundary = _root.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: 1);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await Directory(_shots).create(recursive: true);
+    await File('$_shots/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
+  });
+}
+
+Future<void> _waitFor(WidgetTester tester, Finder finder,
+    {int seconds = 60, bool gone = false}) async {
+  final end = DateTime.now().add(Duration(seconds: seconds));
+  while (finder.evaluate().isEmpty != gone) {
+    if (DateTime.now().isAfter(end)) {
+      fail('timed out after ${seconds}s waiting for $finder${gone ? ' to go' : ''}');
+    }
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+  }
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 30; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}
+
+/// Waits for the journey builder to finish a step and stand on [path].
+Future<void> _at(WidgetTester tester, String path) async {
+  await _waitFor(tester, find.byType(LinearProgressIndicator), gone: true);
+  await _waitFor(tester, find.textContaining('> you are here ($path)'));
+}
+
+String get _engineDir => File(_bin).absolute.parent.parent.parent.path;
+
+Future<(Process, FuzzmarkApi)> _startEngine() async {
+  final token = 'it-${DateTime.now().microsecondsSinceEpoch}';
+  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = socket.port;
+  await socket.close();
+  final proc = await Process.start(
+    _bin,
+    ['serve', '--host', '127.0.0.1', '--port', '$port'],
+    environment: {'FUZZMARK_ENGINE_TOKEN': token},
+  );
+  proc.stdout.drain<void>();
+  proc.stderr.drain<void>();
+  final api = FuzzmarkApi(baseUri: Uri.parse('http://127.0.0.1:$port'), token: token);
+  for (var i = 0; i < 75; i++) {
+    try {
+      await api.health();
+      return (proc, api);
+    } catch (_) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+  proc.kill();
+  throw StateError('fuzzmark serve did not answer on port $port');
+}
+
+/// Serves the engine's fixture pages with the engine's own Python, and
+/// answers with the server and its base URL.
+Future<(Process, String)> _startFixtures() async {
+  final python = '${File(_bin).absolute.parent.path}/python';
+  final proc = await Process.start(python, ['-m', 'tests.serve_fixtures'],
+      workingDirectory: _engineDir);
+  proc.stderr.drain<void>();
+  final base = await proc.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .first
+      .timeout(const Duration(seconds: 20));
+  return (proc, base.trim());
+}
+
+/// Pumps the app on an engine, with no recent projects and Start making
+/// projects in [root].
+Future<void> _pumpApp(WidgetTester tester, FuzzmarkApi api, String root) async {
+  SharedPreferences.setMockInitialValues({});
+  final recents = (await tester.runAsync(RecentProjects.load))!;
+  await tester.pumpWidget(RepaintBoundary(
+    key: _root,
+    child: ProviderScope(
+      overrides: [
+        recentsProvider.overrideWithValue(recents),
+        apiProvider.overrideWithValue(api),
+        engineBootProvider.overrideWith((ref) async {}),
+        projectsRootProvider.overrideWithValue(root),
+      ],
+      child: const FuzzmarkApp(),
+    ),
+  ));
+  await tester.pump();
+}
+
+/// Types [url] into Start and waits for the scan it starts to finish.
+Future<void> _startAndScan(WidgetTester tester, String url) async {
+  await _waitFor(tester, find.byKey(const Key('start-url')));
+  await tester.enterText(find.byKey(const Key('start-url')), url);
+  await tester.pump();
+  await _tap(tester, find.byKey(const Key('start-go')));
+  await _waitFor(tester, find.text('Stop'), seconds: 30);
+  await _shot(tester, '1-scanning');
+  await _waitFor(tester, find.text('Stop'), gone: true, seconds: 300);
+  await _settle(tester);
+}
+
+/// Waits for the run screen's run to finish and opens its report.
+Future<void> _runToReport(WidgetTester tester, {int seconds = 300}) async {
+  await _waitFor(tester, find.text('View report'), seconds: seconds);
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('from a typed URL to a saved and run journey', skip: _site.isNotEmpty,
+      (tester) async {
+    expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final root = (await tester.runAsync(() => Directory.systemTemp.createTemp('fuzzmark-it-')))!;
+    final (fixtures, base) = (await tester.runAsync(_startFixtures))!;
+    final (proc, api) = (await tester.runAsync(_startEngine))!;
+    addTearDown(() {
+      api.close();
+      proc.kill();
+      fixtures.kill();
+    });
+    await _pumpApp(tester, api, root.path);
+    final started = DateTime.now();
+
+    // Start: the project is made in the root, named after the host, and
+    // its scan fills the page tree.
+    await _startAndScan(tester, '$base/journey/');
+    final projectDir = Directory(root.path).listSync().whereType<Directory>().single;
+    final projectPath = '${projectDir.path}/project.json';
+    final project = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
+    expect(project['base_url'], '$base/journey/');
+    expect(project['baselines'], 'baselines');
+    expect(find.text('/journey/posts'), findsWidgets);
+
+    // The builder: home, the posts link, the whole list, the first post
+    // as this item, and its comment form with a starter test. Each new
+    // page gets its capture; one more keeps the list once it is all shown.
+    await _tap(tester, find.text('New journey'));
+    await _at(tester, '/journey/');
+    await tester.enterText(find.widgetWithText(TextField, 'Journey name'), _name);
+    await tester.pump();
+    await _tap(tester, find.byKey(const ValueKey('outline-#read-posts')));
+    await _at(tester, '/journey/posts');
+    await _tap(tester, find.text('Scroll'));
+    await _at(tester, '/journey/posts');
+    expect(find.text('LINKS AND BUTTONS (0)'), findsNothing);
+    await _tap(tester, find.text('Capture'));
+    await _tap(tester, find.byKey(const ValueKey('outline-$_alpha')));
+    await _waitFor(tester, find.text('This item, every run'));
+    await _tap(tester, find.widgetWithText(FilledButton, 'Click'));
+    await _at(tester, '/journey/posts/alpha');
+    await _tap(tester, find.text('Test this form'));
+    await _waitFor(tester, find.byKey(const Key('test-form-go')));
+    await _shot(tester, '2-test-this-form');
+    await _tap(tester, find.byKey(const Key('test-form-go')));
+    await _at(tester, '/journey/posts/alpha/comment');
+    await _shot(tester, '3-journey');
+
+    await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    await _waitFor(tester, find.text('Run now'));
+    final test = jsonDecode(File('${projectDir.path}/tests/$_name.json').readAsStringSync())
+        as Map<String, dynamic>;
+    final flow = (test['flow'] as List).cast<Map<String, dynamic>>();
+    final captures = [for (final s in flow) if (s['kind'] == 'capture') s['name'] as String];
+    expect(captures, [
+      '$_name-1-journey',
+      '$_name-2-posts',
+      '$_name-3-posts',
+      '$_name-4-alpha',
+      '$_name-5-comment',
+    ]);
+    expect(flow.where((s) => s['kind'] == 'scroll'), hasLength(1));
+    expect(flow.firstWhere((s) => s['selector'] == _alpha)['action'], 'click');
+    final variants = (test['variants'] as List?) ?? const [];
+    expect(variants, isNotEmpty, reason: 'the starter test brings its variants');
+
+    // Run now, then the report with the journey's pages.
+    await _tap(tester, find.text('Run now'));
+    await _runToReport(tester);
+    final firstRun = DateTime.now().difference(started);
+    debugPrint('journey-flow: Start to a finished first run took ${firstRun.inSeconds}s');
+    await _shot(tester, '4-run');
+    await _tap(tester, find.text('View report'));
+    await _waitFor(tester, find.text('Pages'));
+    for (final name in captures) {
+      expect(find.text(name), findsWidgets);
+    }
+    expect(find.textContaining('Stopped:'), findsNothing);
+    await _shot(tester, '5-report');
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+  });
+
+  testWidgets('Start on FUZZMARK_SITE reaches a first run within two minutes',
+      skip: _site.isEmpty, (tester) async {
+    expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final root = (await tester.runAsync(() => Directory.systemTemp.createTemp('fuzzmark-it-')))!;
+    final (proc, api) = (await tester.runAsync(_startEngine))!;
+    addTearDown(() {
+      api.close();
+      proc.kill();
+    });
+    await _pumpApp(tester, api, root.path);
+    final started = DateTime.now();
+
+    await _startAndScan(tester, _site);
+    final scanned = DateTime.now().difference(started);
+    await _waitFor(tester, find.byKey(const Key('next-up')));
+    final form = find.ancestor(
+      of: find.textContaining('has no test'),
+      matching: find.byWidgetPredicate(
+          (w) => w.key is Key && w.key.toString().contains('next-item-')),
+    );
+    final end = DateTime.now().add(const Duration(seconds: 10));
+    while (form.evaluate().isEmpty && DateTime.now().isBefore(end)) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump();
+    }
+    if (form.evaluate().isNotEmpty) {
+      // A form no test submits: its starter test.
+      final item = tester.widget(form.first).key.toString();
+      final index = RegExp(r'next-item-(\d+)').firstMatch(item)!.group(1);
+      debugPrint('journey-flow: Next up offers '
+          '${tester.widget<Text>(find.descendant(of: form.first, matching: find.textContaining('has no test')).first).data}');
+      await _tap(tester, find.byKey(Key('next-action-$index')));
+      await _waitFor(tester, find.text('Save test'), seconds: 60);
+      await _waitFor(tester, find.byType(LinearProgressIndicator), gone: true, seconds: 60);
+      await _waitFor(tester, find.byType(CircularProgressIndicator), gone: true, seconds: 90);
+      await _shot(tester, '2-starter');
+      await _tap(tester, find.text('Save test'));
+      await _settle(tester);
+      await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    } else {
+      // No form to test without a login: a journey of the home page.
+      debugPrint('journey-flow: Next up offers no form; saving a journey of the home page');
+      await _tap(tester, find.text('New journey'));
+      await _waitFor(tester, find.byType(LinearProgressIndicator), gone: true, seconds: 60);
+      await _waitFor(tester, find.textContaining('> you are here ('));
+      await _shot(tester, '2-journey');
+      await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    }
+    await _waitFor(tester, find.text('Run now'));
+    await _tap(tester, find.text('Run now'));
+    await _runToReport(tester, seconds: 240);
+    final firstRun = DateTime.now().difference(started);
+    await _shot(tester, '3-run');
+    debugPrint('journey-flow: $_site scanned in ${scanned.inSeconds}s; '
+        'Start to a finished first run took ${firstRun.inSeconds}s');
+    expect(firstRun, lessThan(_firstRunLimit));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+  });
+}

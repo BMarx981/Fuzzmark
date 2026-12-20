@@ -73,6 +73,20 @@ RULE_CASES: dict[str, tuple[str, str]] = {
         "formErrors",
     ),
     "role-alert": ('<div role="alert">Something went wrong.</div>', "formErrors"),
+    "wordpress-die-message": (
+        "<script>document.body.id = 'error-page'</script><div class=\"wp-die-message\">"
+        "<p><strong>Error:</strong> Please type your comment text.</p></div>",
+        "formErrors",
+    ),
+    "wordpress-comment-flood": (
+        '<div class="wp-die-message"><p>You are posting comments too quickly. Slow down.</p></div>',
+        "rateLimits",
+    ),
+    "wordpress-duplicate-comment": (
+        '<div class="wp-die-message"><p>Duplicate comment detected; it looks as though '
+        "you&#8217;ve already said that!</p></div>",
+        "duplicates",
+    ),
     "drupal-contact-flood": (
         '<div class="messages messages--error"><div role="alert">You cannot send more than '
         '<em class="placeholder">5</em> messages in 1 hour. Try again later.</div></div>',

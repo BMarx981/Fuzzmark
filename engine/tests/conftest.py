@@ -26,7 +26,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--run-gate",
         action="store_true",
         default=False,
-        help="Run tests marked `gate`: the security oracles' definition of done.",
+        help="Run tests marked `gate`: the definitions of done for the security oracles and journeys.",
     )
     parser.addoption(
         "--run-sim",

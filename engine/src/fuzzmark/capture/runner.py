@@ -102,7 +102,7 @@ def capture_page(
                 )
             except PlaywrightTimeoutError:
                 pass
-            page.screenshot(path=str(path), full_page=full_page)
+            page.screenshot(path=str(path), full_page=full_page, animations="disabled")
         finally:
             context.close()
             browser.close()

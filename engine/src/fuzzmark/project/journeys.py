@@ -8,8 +8,12 @@ Two kinds, at most `MAX_IDEAS` in all:
   pages list the same pattern, the one with the most such links is used.
 - A form page has fields. Its idea walks there and ends with "Test this
   form" (`then: "test-form"`). Pages that share a URL pattern share one
-  idea, so a comment form on every post gives one. Login pages are left out,
-  since logins come from the project's saved login.
+  idea, so a comment form on every post gives one, and so do pages that
+  differ only in their query, such as a post and its `?replytocom=1`. Login
+  pages are left out, since logins come from the project's saved login.
+
+Each idea's `name` is unique among the ideas: a name already taken gets
+`-2`, `-3`, and so on.
 
 The way there follows the scan's parent links from the page back to where
 the scan started, and each click uses the selector the scan recorded for a
@@ -54,7 +58,19 @@ def journey_ideas(site_map: dict, *, limit: int = MAX_IDEAS) -> list[dict]:
     lists = _list_ideas(pages, by_key)
     forms = _form_ideas(pages, by_key)
     picked = lists[:MAX_LIST_IDEAS] + forms + lists[MAX_LIST_IDEAS:]
-    return picked[:limit]
+    return _unique_names(picked[:limit])
+
+
+def _unique_names(ideas: list[dict]) -> list[dict]:
+    taken: set[str] = set()
+    for idea in ideas:
+        base = idea["name"]
+        name, n = base, 2
+        while name in taken:
+            name, n = f"{base}-{n}", n + 1
+        idea["name"] = name
+        taken.add(name)
+    return ideas
 
 
 def _list_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
@@ -102,7 +118,7 @@ def _form_ideas(pages: list[dict], by_key: dict[str, dict]) -> list[dict]:
     for page in pages:
         if not _seen(page) or not page.get("field_count") or is_login_url(page["url"]):
             continue
-        group = _pattern(page["url"]) or _key(page["url"])
+        group = _pattern(page["url"]) or _without_query(page["url"])
         held = chosen.get(group)
         if held is None or (page.get("depth") or 0) < (held.get("depth") or 0):
             chosen[group] = page
@@ -233,6 +249,11 @@ def _key(url: Optional[str]) -> str:
         return normalize_url(url)
     except ValueError:
         return url
+
+
+def _without_query(url: str) -> str:
+    parts = urlsplit(_key(url))
+    return f"{parts.scheme}://{parts.netloc}{parts.path or '/'}"
 
 
 def _loose(url: str) -> str:

@@ -29,6 +29,7 @@ from fuzzmark.driver import (
 from fuzzmark.driver.outcomes import (
     ALL_RULES,
     REASON_CAPTCHA,
+    REASON_DUPLICATE,
     REASON_NO_SIGNAL,
     REASON_OTHER_FIELD,
     REASON_SEND_FAILED,
@@ -233,6 +234,30 @@ class TestOrderedRule:
         after = _snap(formErrors=[["drupal-messages-error", "Please wait 6 seconds"]])
         j = judge(_snap(), after, spam=True)
         assert (j.outcome, j.reason) == (OUTCOME_UNDETERMINED, REASON_SPAM)
+
+    def test_a_wordpress_refusal_page_is_a_rejection(self) -> None:
+        after = _snap(
+            url="https://site.test/wp-comments-post.php",
+            marked=False,
+            field=None,
+            formErrors=[["wordpress-die-message", "Error: Please type your comment text."]],
+        )
+        j = judge(_snap(), after)
+        assert (j.outcome, j.rule) == (REJECTED, "wordpress-die-message")
+        assert compare(REJECTED, j) == (VERDICT_PASS, None)
+
+    def test_a_refused_repeat_is_undetermined_not_accepted(self) -> None:
+        text = "Duplicate comment detected; it looks as though you’ve already said that!"
+        after = _snap(
+            url="https://site.test/wp-comments-post.php",
+            marked=False,
+            field=None,
+            formErrors=[["wordpress-die-message", text]],
+            duplicates=[["wordpress-duplicate-comment", text]],
+        )
+        j = judge(_snap(), after)
+        assert (j.outcome, j.reason) == (OUTCOME_UNDETERMINED, REASON_DUPLICATE)
+        assert compare(ACCEPTED, j) == (VERDICT_UNDETERMINED, REASON_DUPLICATE)
 
     def test_cf7_spam_and_send_failure_are_undetermined(self) -> None:
         assert judge(_snap(), _snap(cf7Status="spam")).reason == REASON_SPAM

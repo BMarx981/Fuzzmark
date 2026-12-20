@@ -349,6 +349,13 @@ class TestForms:
                           {"kind": "capture", "name": "old"}])
         assert _kinds(proj.next()) == ["never-run"]
 
+    def test_a_new_scans_fields_with_no_submit_are_not_a_form(self, proj: _Project) -> None:
+        toggle = {"kind": "button", "selector": "[data-drupal-selector='sticky-header-toggle']",
+                  "label": "Sticky header", "form": None}
+        home = {"kind": "link", "selector": "a.home", "label": "Home", "href": "/", "form": None}
+        proj.scan([_page(BASE, ctas=[toggle, home], field_count=1)])
+        assert proj.next()["items"] == []
+
     def test_login_pages_locked_pages_and_failed_pages_have_no_form_items(self, proj: _Project) -> None:
         proj.scan([_page(f"{BASE}user/login", ctas=[_submit("#login", "#in", "Log in")], field_count=2),
                    _page(f"{BASE}admin", access="login-required", field_count=None),

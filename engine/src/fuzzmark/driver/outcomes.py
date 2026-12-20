@@ -13,8 +13,9 @@ matches decides the outcome:
 
 Only signals that appeared after the submit count: the runner snapshots the
 page just before the click and again after, and every rule compares the two.
-Spam protection, rate limits, and CAPTCHAs never produce a rejection: when
-one was met, a rule-4 rejection becomes `undetermined` with that reason.
+Spam protection, rate limits, CAPTCHAs, and a site's refusal of a repeated
+submit never produce a rejection: when one was met, a rule-4 rejection
+becomes `undetermined` with that reason.
 
 The signal tables are maintained like the crawl exclude list in
 `scanner/exclude.py`: each row is named and described, and each must have a
@@ -56,6 +57,7 @@ REASON_UNREADABLE = "page-unreadable"
 REASON_VENDOR_BLOCKED = "vendor-blocked"
 REASON_RATE_LIMITED = "rate-limited"
 REASON_SPAM_LIMIT = "spam-limit"
+REASON_DUPLICATE = "duplicate"
 REASON_CONTROL_REJECTED = "control-rejected"
 
 RULE_SERVER_ERROR = "5xx"
@@ -153,6 +155,14 @@ FORM_ERROR_RULES: tuple[SignalRule, ...] = (
         description='Any element with role="alert"',
         selector='[role="alert"]',
     ),
+    SignalRule(
+        name="wordpress-die-message",
+        description=(
+            "WordPress's wp_die page (body#error-page), which wp-comments-post.php "
+            "shows with the reason when it refuses a comment"
+        ),
+        selector="body#error-page .wp-die-message",
+    ),
 )
 
 
@@ -194,6 +204,26 @@ RATE_LIMIT_RULES: tuple[SignalRule, ...] = (
         ),
         pattern=r"You cannot send more than \d+ messages? in [^.]+\. Try again later\.",
     ),
+    SignalRule(
+        name="wordpress-comment-flood",
+        description=(
+            "WordPress comment flood control (wp_check_comment_flood): a second "
+            "comment from the same address within 15 seconds, answered with a 429"
+        ),
+        pattern=r"You are posting comments too quickly\. Slow down\.",
+    ),
+)
+
+
+DUPLICATE_RULES: tuple[SignalRule, ...] = (
+    SignalRule(
+        name="wordpress-duplicate-comment",
+        description=(
+            "WordPress refuses a comment with the same text and author or email "
+            "as one already on the post (wp_allow_comment), answered with a 409"
+        ),
+        pattern=r"Duplicate comment detected; it looks as though you.ve already said that!",
+    ),
 )
 
 
@@ -208,6 +238,7 @@ ALL_RULES: tuple[SignalRule, ...] = (
     + FORM_ERROR_RULES
     + CAPTCHA_RULES
     + RATE_LIMIT_RULES
+    + DUPLICATE_RULES
 )
 
 
@@ -250,6 +281,7 @@ def snapshot_arg(selector: str, config: OutcomeConfig, *, before: bool) -> dict:
         "formErrors": [[r.name, r.selector] for r in FORM_ERROR_RULES],
         "captchas": [[r.name, r.selector] for r in CAPTCHA_RULES],
         "rateLimits": rate_limit_arg(),
+        "duplicates": [[r.name, r.pattern] for r in DUPLICATE_RULES],
     }
 
 
@@ -363,6 +395,11 @@ SNAPSHOT_JS = r"""(arg) => {
     const m = new RegExp(pattern).exec(body);
     if (m) rateLimits.push([name, clip(m[0])]);
   }
+  const duplicates = [];
+  for (const [name, pattern] of arg.duplicates || []) {
+    const m = new RegExp(pattern).exec(body);
+    if (m) duplicates.push([name, clip(m[0])]);
+  }
   const cf7 = document.querySelector('form.wpcf7-form[data-status]');
 
   return {
@@ -375,6 +412,7 @@ SNAPSHOT_JS = r"""(arg) => {
     formErrors,
     captchas,
     rateLimits,
+    duplicates,
     cf7Status: cf7 ? cf7.getAttribute('data-status') : null,
   };
 }"""
@@ -528,6 +566,8 @@ def judge_control(
 def _blocked_reason(before: dict, after: dict, spam: bool) -> Optional[str]:
     if _new_pairs(before.get("rateLimits") or [], after.get("rateLimits") or []):
         return REASON_RATE_LIMITED
+    if _new_pairs(before.get("duplicates") or [], after.get("duplicates") or []):
+        return REASON_DUPLICATE
     if (before.get("captchas") or after.get("captchas")):
         return REASON_CAPTCHA
     if spam or after.get("cf7Status") in CF7_SPAM_STATUSES:

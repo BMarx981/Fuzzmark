@@ -1818,7 +1818,7 @@ def _execute_step(
     if step.kind == CAPTURE:
         _settle(page, timeout_ms=timeout_ms)
         path = out_dir / f"{step.name}.png"
-        page.screenshot(path=str(path), full_page=step.full_page)
+        page.screenshot(path=str(path), full_page=step.full_page, animations="disabled")
         masks = tuple(step.mask_regions) + tuple(
             _resolve_selector_masks(page, step.mask_selectors, timeout_ms=timeout_ms)
         )

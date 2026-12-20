@@ -265,10 +265,13 @@ void main() {
     expect(find.text('1 finding'), findsOneWidget);
     expect(find.text('rejected valid input'), findsOneWidget);
     expect(find.textContaining(Uri.parse(_site).host), findsWidgets);
-    // No baselines folder: nothing starts selected for approval.
-    expect(find.text('Approve 0'), findsOneWidget);
-    expect(tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Approve')).selected,
-        isFalse);
+    // No baselines folder: approving makes one beside the project, and the
+    // captures that did not pass start selected.
+    expect(find.text('No baselines yet: approving saves them in baselines/ beside the project.'),
+        findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Approve [1-9]')), findsOneWidget);
+    expect(tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Approve').first).selected,
+        isTrue);
     await _shot(tester, '5-report');
 
     // Unmount while the engine is up: the report sends its closing review state.

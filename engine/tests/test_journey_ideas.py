@@ -102,6 +102,33 @@ def test_pages_that_share_a_pattern_share_one_form_idea() -> None:
     assert _clicks(post_forms[0]) == ["nav a[href='/blog']", "li.teaser.post-1 a"]
 
 
+def test_a_page_and_its_query_share_one_form_idea() -> None:
+    site = _site()
+    site["pages"] += [
+        _page("/hello-world/", "/", 1, fields=5, title="Hello world!"),
+        _page("/hello-world/?replytocom=1", "/hello-world/", 2, fields=5, title="Hello world!"),
+    ]
+    forms = [i for i in journey_ideas(site) if i["kind"] == IDEA_FORM]
+    hello = [i for i in forms if "/hello-world/" in i["page"]]
+    assert [i["page"] for i in hello] == [SITE + "/hello-world/"]
+
+
+def test_idea_names_are_unique() -> None:
+    site = {
+        "base_url": SITE + "/",
+        "pages": [
+            _page("/", None, 0, title="Home", ctas=[
+                _link("a.a", "/a/contact", "A"),
+                _link("a.b", "/b/contact", "B"),
+            ]),
+            _page("/a/contact", "/", 1, fields=2),
+            _page("/b/contact?x=1", "/", 1, fields=2),
+        ],
+    }
+    names = [i["name"] for i in journey_ideas(site)]
+    assert names == ["contact-form-journey", "contact-form-journey-2"]
+
+
 def test_login_pages_get_no_idea() -> None:
     pages = {i["page"] for i in journey_ideas(_site())}
     assert SITE + "/user/login" not in pages

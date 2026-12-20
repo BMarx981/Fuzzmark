@@ -10,7 +10,8 @@ comment form on each post.
   `li.post-teaser.post-<n>` (the numbered class is the kind CMSes add per
   item) holding a title link. Scrolling the end of the list into view
   fetches the next 6 from `/journey/items` and appends them, until all 18
-  are shown. `?order=reversed` lists the posts newest first, and
+  are shown. `?order=reversed` lists the posts newest first,
+  `?order=without-<slug>` lists them without that post, and
   `?slow_ms=N` passes `slow_ms` on to the first 6 posts' links.
 - `/journey/posts/<slug>` shows one post: its title, a slow image that
   holds back the page's `load` event by `slow_ms` (default 0), text the
@@ -77,7 +78,11 @@ def _page(title: str, body: str, script: str = "") -> bytes:
 
 
 def _ordered(order: str) -> list[str]:
-    return list(reversed(SLUGS)) if order == "reversed" else list(SLUGS)
+    if order == "reversed":
+        return list(reversed(SLUGS))
+    if order.startswith("without-"):
+        return [s for s in SLUGS if s != order[len("without-"):]]
+    return list(SLUGS)
 
 
 def _teaser(slug: str, suffix: str = "") -> str:

@@ -8,8 +8,11 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 
 /// Where "Start" makes projects; empty means the engine's `~/Fuzzmark`.
-/// Integration tests point it at a scratch folder.
 const projectsRootOverride = String.fromEnvironment('FUZZMARK_PROJECTS_ROOT');
+
+/// Where "Start" makes projects: [projectsRootOverride] unless overridden.
+/// Integration tests point it at a scratch folder.
+final projectsRootProvider = Provider<String>((ref) => projectsRootOverride);
 
 /// The folder "Start" names after the host in [typed], as the engine
 /// does, or null while nothing usable is typed. The engine adds `-2` and
@@ -93,7 +96,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
         final (project, created) = await ref.read(apiProvider).startProject(
               url: typed,
               recent: ref.read(recentsProvider).paths,
-              root: projectsRootOverride,
+              root: ref.read(projectsRootProvider),
             );
         await ref.read(recentsProvider).add(project.path);
         if (!mounted) return;
@@ -173,7 +176,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   }
 
   String _startCaption() {
-    final root = projectsRootOverride.isEmpty ? '~/Fuzzmark' : projectsRootOverride;
+    final override = ref.watch(projectsRootProvider);
+    final root = override.isEmpty ? '~/Fuzzmark' : override;
     final folder = startFolderFor(_url.text);
     if (folder == null) {
       return 'Type the address of a site you can test, such as '
