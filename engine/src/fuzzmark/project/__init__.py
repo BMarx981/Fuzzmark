@@ -28,6 +28,7 @@ from .update import (
     set_scan_path,
     set_removed_pages,
     set_settings,
+    set_start_pages,
 )
 
 __all__ = [
@@ -51,6 +52,7 @@ __all__ = [
     "set_base_url",
     "set_removed_pages",
     "set_settings",
+    "set_start_pages",
     "DEFAULT_BASELINES_DIR",
     "set_baselines_path",
     "set_login",

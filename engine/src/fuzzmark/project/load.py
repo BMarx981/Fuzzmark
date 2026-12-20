@@ -8,6 +8,7 @@ passes it is what the rest of the engine sees.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from .environment import ENVIRONMENTS
@@ -71,6 +72,7 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
     environment = parse_environment(raw.get("environment"))
     vendor_sandboxes = parse_vendor_sandboxes(raw.get("vendor_sandboxes"))
     removed_pages = parse_removed_pages(raw.get("removed_pages"))
+    start_pages = parse_start_pages(raw.get("start_pages"))
 
     return Project(
         name=name.strip(),
@@ -81,8 +83,21 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
         environment=environment,
         vendor_sandboxes=vendor_sandboxes,
         removed_pages=removed_pages,
+        start_pages=start_pages,
         **optional,
     )
+
+
+def parse_start_pages(raw: object) -> tuple[str, ...]:
+    """Validate an optional `start_pages` list: http or https addresses the
+    user added, which every scan visits as well as the base URL."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(
+        isinstance(u, str) and re.match(r"(?i)^\s*https?://[^/\s]", u) for u in raw
+    ):
+        raise ProjectError("'start_pages' must be a list of http:// or https:// addresses when present")
+    return tuple(dict.fromkeys(u.strip() for u in raw))
 
 
 def parse_removed_pages(raw: object) -> tuple[str, ...]:

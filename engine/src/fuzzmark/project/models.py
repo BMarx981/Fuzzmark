@@ -54,6 +54,7 @@ class Project:
     login_landing: Optional[str] = None
     vendor_sandboxes: tuple[str, ...] = ()
     removed_pages: tuple[str, ...] = ()
+    start_pages: tuple[str, ...] = ()
 
     @property
     def environment_resolved(self) -> HostEnvironment:
@@ -121,4 +122,6 @@ class Project:
             out["vendor_sandboxes"] = list(self.vendor_sandboxes)
         if self.removed_pages:
             out["removed_pages"] = list(self.removed_pages)
+        if self.start_pages:
+            out["start_pages"] = list(self.start_pages)
         return out

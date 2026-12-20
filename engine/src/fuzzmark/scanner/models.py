@@ -7,6 +7,12 @@ from typing import Optional
 
 from ..extractor.models import CTA
 
+SOURCE_ADDED = "added"
+"""A page's `source` when the user added it to the project's `start_pages`."""
+
+SOURCE_SITEMAP = "sitemap"
+"""A page's `source` when the scan found it only in the site's sitemap."""
+
 
 @dataclass(frozen=True)
 class CrawlBounds:
@@ -30,7 +36,9 @@ class Page:
     `access` is `login-required` when the URL led to a login instead of the
     page, `access-denied` when the server refused it, and None otherwise.
     `field_count` is None when the fields were not counted: the fetch failed,
-    or what loaded was a login or a refusal rather than this page.
+    or what loaded was a login or a refusal rather than this page. `source`
+    says how a page that no link led to was found (`added` or `sitemap`);
+    it is None, and left out of the JSON, for a page reached by links.
     """
 
     url: str
@@ -42,9 +50,13 @@ class Page:
     error: Optional[str] = None
     access: Optional[str] = None
     field_count: Optional[int] = None
+    source: Optional[str] = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        if out["source"] is None:
+            del out["source"]
+        return out
 
 
 @dataclass

@@ -23,7 +23,7 @@ from ..extractor.models import CTA
 from ..jobs import JobCancelled
 from .access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
-from .models import CrawlBounds, Page, SiteMap, SkippedUrl
+from .models import SOURCE_ADDED, CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import absolutize, is_http_like, normalize_url, same_origin
 from .robots import fetch_robots, is_allowed
 
@@ -73,6 +73,8 @@ def bfs_crawl(
     landing_url: str | None = None,
     skip_urls: Collection[str] = (),
     on_progress: Optional[Callable[[SiteMap], None]] = None,
+    start_pages: Collection[str] = (),
+    only: Optional[Collection[str]] = None,
 ) -> SiteMap:
     """Walk `start_url` in BFS order subject to `bounds`.
 
@@ -93,17 +95,43 @@ def bfs_crawl(
     visited, since every other page is found from it. `on_progress` (optional)
     receives the site map after each page is added, so a caller can save
     what the crawl has found so far.
+
+    `start_pages` are pages the user added to the project: each is visited
+    at depth 0 after the start and the landing, with `source: "added"`,
+    unless it is removed or on another origin. `only` (optional) visits
+    just those pages, at depth 0, recording their links without following
+    them: a one-page scan of a page the user just added.
     """
     start_norm = normalize_url(start_url)
     removed = {_normalized_or_none(u) for u in skip_urls} - {None}
     site = SiteMap(base_url=start_norm, bounds=bounds)
+    added: list[str] = []
+    for raw in start_pages:
+        url = _prepare_child(raw, start_norm, start_norm, bounds)
+        if url is not None and url not in added:
+            added.append(url)
 
-    frontier: deque[tuple[str, int, str | None]] = deque([(start_norm, 0, None)])
-    seen: set[str] = {start_norm}
-    landing = _prepare_child(landing_url or "", start_norm, start_norm, bounds)
-    if landing is not None and landing not in seen:
-        seen.add(landing)
-        frontier.append((landing, 0, None))
+    frontier: deque[tuple[str, int, str | None, str | None]] = deque()
+    seen: set[str] = set()
+    landing = None
+    follow = only is None
+    if only is None:
+        frontier.append((start_norm, 0, None, None))
+        seen.add(start_norm)
+        landing = _prepare_child(landing_url or "", start_norm, start_norm, bounds)
+        if landing is not None and landing not in seen:
+            seen.add(landing)
+            frontier.append((landing, 0, None, None))
+        for url in added:
+            if url not in seen and url not in removed:
+                seen.add(url)
+                frontier.append((url, 0, None, SOURCE_ADDED))
+    else:
+        for raw in only:
+            url = _prepare_child(raw, start_norm, start_norm, bounds)
+            if url is not None and url not in seen:
+                seen.add(url)
+                frontier.append((url, 0, None, SOURCE_ADDED if url in added else None))
     visit_idx = 0
 
     _emit(
@@ -118,7 +146,7 @@ def bfs_crawl(
 
     while frontier:
         _check_cancel(cancel)
-        url, depth, parent = frontier.popleft()
+        url, depth, parent, source = frontier.popleft()
 
         if len(site.pages) >= bounds.max_pages:
             site.skipped.append(SkippedUrl(url=url, reason="max-pages", parent_url=parent))
@@ -160,6 +188,7 @@ def bfs_crawl(
             error=result.error,
             access=result.access,
             field_count=result.field_count if result.access is None else None,
+            source=source,
         )
         if url == landing and result.access == LOGIN_REQUIRED:
             site.login_expired = True
@@ -173,10 +202,10 @@ def bfs_crawl(
                 if child is None:
                     continue
                 child_links.append(child)
-                if child in seen:
+                if child in seen or not follow:
                     continue
                 seen.add(child)
-                frontier.append((child, depth + 1, url))
+                frontier.append((child, depth + 1, url, None))
             page.links = child_links
 
         site.pages.append(page)
@@ -193,6 +222,7 @@ def bfs_crawl(
                 "parent_url": parent,
                 "field_count": page.field_count,
                 "link_count": len(page.links),
+                **({"source": source} if source is not None else {}),
             },
         )
         if on_progress is not None:
@@ -325,6 +355,8 @@ def crawl(
     cancel: Optional[threading.Event] = None,
     skip_urls: Collection[str] = (),
     on_progress: Optional[Callable[[SiteMap], None]] = None,
+    start_pages: Collection[str] = (),
+    only: Optional[Collection[str]] = None,
 ) -> SiteMap:
     """Crawl `base_url` under `bounds` with a real Chromium browser.
 
@@ -332,8 +364,9 @@ def crawl(
     robots.txt is fetched and parsed before the crawl begins. When `session`
     is a path to a Playwright storage_state file, the crawl runs authenticated
     and also starts from `landing_url`, the page that login led to.
-    `on_event`, `cancel`, `skip_urls`, and `on_progress` are forwarded to
-    `bfs_crawl`. `on_progress` sees `logged_in` already set.
+    `on_event`, `cancel`, `skip_urls`, `on_progress`, `start_pages`, and
+    `only` are forwarded to `bfs_crawl`. `on_progress` sees `logged_in`
+    already set.
     """
     bounds = bounds or CrawlBounds()
     if robots is None and bounds.respect_robots:
@@ -360,6 +393,8 @@ def crawl(
             landing_url=landing_url if session is not None else None,
             skip_urls=skip_urls,
             on_progress=progress,
+            start_pages=start_pages,
+            only=only,
         )
         site.logged_in = logged_in
         return site

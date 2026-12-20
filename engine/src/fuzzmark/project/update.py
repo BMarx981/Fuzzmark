@@ -191,6 +191,29 @@ def set_removed_pages(
     return _write(path, raw)
 
 
+def set_start_pages(
+    project_file: str | Path, *, add: tuple[str, ...] = (), drop: tuple[str, ...] = ()
+) -> Project:
+    """Add page URLs to `start_pages`, or take them out, and rewrite the file.
+
+    URLs are stored as given, so callers normalize them first. An emptied
+    list is dropped from the file.
+    """
+    path = Path(project_file)
+    raw = _read_raw(path)
+    current = [u for u in raw.get("start_pages") or [] if isinstance(u, str)]
+    gone = set(drop)
+    kept = [u for u in current if u not in gone]
+    for url in add:
+        if url not in kept and url not in gone:
+            kept.append(url)
+    if kept:
+        raw["start_pages"] = kept
+    else:
+        raw.pop("start_pages", None)
+    return _write(path, raw)
+
+
 def _read_raw(path: Path) -> dict:
     if not path.exists():
         raise ProjectError(f"project file not found: {path}")

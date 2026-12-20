@@ -599,6 +599,7 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         headless=not args.headed,
         session=session,
         landing_url=project.login_landing if uses_project_login else None,
+        start_pages=project.start_pages if project is not None and not args.url else (),
     )
     json.dump(site.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")

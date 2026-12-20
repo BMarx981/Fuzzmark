@@ -80,8 +80,14 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: none planned (item 17 done)
+## Scope guardrails — current phase: item 18, pages the scan can't reach
 
+- Current: pages the scan can't reach, the spec's §11, item 18 (5 steps).
+  Added pages (`start_pages`) and sitemap pages carry a `source`; a link
+  crawl's pages have none. Sitemap files are read with plain GETs, never
+  the project's login cookies, and only same-origin URLs robots and the
+  exclude rules allow are kept. Adding a page never reaches another host
+  or a login page.
 - Done: from URL to first test, and journeys, the spec's §11, item 17 (all
   11 steps, acceptance included), with sketches in
   `docs/item-17-mockups.md`. A journey is a test; every selector in one
