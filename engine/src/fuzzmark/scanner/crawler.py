@@ -14,7 +14,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Collection, Optional
+from typing import Callable, Collection, Optional, Sequence
 from urllib.robotparser import RobotFileParser
 
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
@@ -23,9 +23,13 @@ from ..extractor.models import CTA
 from ..jobs import JobCancelled
 from .access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
-from .models import SOURCE_ADDED, CrawlBounds, Page, SiteMap, SkippedUrl
+from .models import SOURCE_ADDED, SOURCE_SITEMAP, CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import absolutize, is_http_like, normalize_url, same_origin
 from .robots import fetch_robots, is_allowed
+from .sitemap import Fetch, SitemapResult, http_fetch, read_sitemaps, url_pattern
+
+SITEMAP_PER_PATTERN = 3
+"""Sitemap pages visited per URL pattern (`/blog/*`), so one section can't spend the page budget."""
 
 
 EventCallback = Callable[[dict], None]
@@ -75,6 +79,7 @@ def bfs_crawl(
     on_progress: Optional[Callable[[SiteMap], None]] = None,
     start_pages: Collection[str] = (),
     only: Optional[Collection[str]] = None,
+    sitemap_urls: Sequence[str] = (),
 ) -> SiteMap:
     """Walk `start_url` in BFS order subject to `bounds`.
 
@@ -101,6 +106,12 @@ def bfs_crawl(
     unless it is removed or on another origin. `only` (optional) visits
     just those pages, at depth 0, recording their links without following
     them: a one-page scan of a page the user just added.
+
+    `sitemap_urls` are the pages the site's sitemaps list. When the link
+    crawl runs out, those it did not reach are visited at depth 0 with
+    `source: "sitemap"`, their links followed as usual, keeping only pages
+    robots and the exclude rules allow and at most `SITEMAP_PER_PATTERN`
+    per URL pattern; the rest are skipped with reason `sitemap-limit`.
     """
     start_norm = normalize_url(start_url)
     removed = {_normalized_or_none(u) for u in skip_urls} - {None}
@@ -144,8 +155,16 @@ def bfs_crawl(
         },
     )
 
-    while frontier:
+    sitemap_queued = only is not None or not sitemap_urls
+    while frontier or not sitemap_queued:
         _check_cancel(cancel)
+        if not frontier:
+            sitemap_queued = True
+            _queue_sitemap(
+                site, frontier, seen, sitemap_urls, start_norm, bounds,
+                robots=robots, exclude_rules=exclude_rules, removed=removed, on_event=on_event,
+            )
+            continue
         url, depth, parent, source = frontier.popleft()
 
         if len(site.pages) >= bounds.max_pages:
@@ -229,6 +248,39 @@ def bfs_crawl(
             on_progress(site)
 
     return site
+
+
+def _queue_sitemap(
+    site: SiteMap,
+    frontier: deque,
+    seen: set[str],
+    sitemap_urls: Sequence[str],
+    start_norm: str,
+    bounds: CrawlBounds,
+    *,
+    robots: RobotFileParser | None,
+    exclude_rules: tuple[ExcludeRule, ...],
+    removed: set,
+    on_event: Optional[EventCallback],
+) -> None:
+    per_pattern: dict[str, int] = {}
+    for raw in sitemap_urls:
+        url = _prepare_child(raw, start_norm, start_norm, bounds)
+        if url is None or url in seen:
+            continue
+        seen.add(url)
+        if url in removed or is_excluded(url, exclude_rules) is not None:
+            continue
+        if bounds.respect_robots and not is_allowed(robots, url, bounds.user_agent):
+            continue
+        pattern = url_pattern(url)
+        if pattern is not None:
+            if per_pattern.get(pattern, 0) >= SITEMAP_PER_PATTERN:
+                site.skipped.append(SkippedUrl(url=url, reason="sitemap-limit"))
+                _emit(on_event, {"event": "page_skipped", "url": url, "reason": "sitemap-limit"})
+                continue
+            per_pattern[pattern] = per_pattern.get(pattern, 0) + 1
+        frontier.append((url, 0, None, SOURCE_SITEMAP))
 
 
 def _normalized_or_none(url: str) -> str | None:
@@ -357,6 +409,7 @@ def crawl(
     on_progress: Optional[Callable[[SiteMap], None]] = None,
     start_pages: Collection[str] = (),
     only: Optional[Collection[str]] = None,
+    sitemap_fetch: Optional[Fetch] = None,
 ) -> SiteMap:
     """Crawl `base_url` under `bounds` with a real Chromium browser.
 
@@ -367,10 +420,21 @@ def crawl(
     `on_event`, `cancel`, `skip_urls`, `on_progress`, `start_pages`, and
     `only` are forwarded to `bfs_crawl`. `on_progress` sees `logged_in`
     already set.
+
+    With `bounds.use_sitemap`, a full scan first reads the sitemaps
+    robots.txt names, or the usual addresses, with plain GETs
+    (`sitemap_fetch` stands in for them in tests).
     """
     bounds = bounds or CrawlBounds()
     if robots is None and bounds.respect_robots:
         robots = fetch_robots(base_url, bounds.user_agent)
+    sitemap = SitemapResult()
+    if bounds.use_sitemap and only is None:
+        named_by = robots
+        if robots is None and not bounds.respect_robots:
+            named_by = fetch_robots(base_url, bounds.user_agent)
+        named = _named_sitemaps(named_by)
+        sitemap = read_sitemaps(base_url, named, sitemap_fetch or http_fetch(bounds.user_agent))
 
     fetcher = _browser_fetcher(
         timeout_ms=timeout_ms, headless=headless, session=session
@@ -379,6 +443,7 @@ def crawl(
 
     def progress(site: SiteMap) -> None:
         site.logged_in = logged_in
+        site.sitemaps = list(sitemap.files)
         if on_progress is not None:
             on_progress(site)
 
@@ -395,8 +460,19 @@ def crawl(
             on_progress=progress,
             start_pages=start_pages,
             only=only,
+            sitemap_urls=sitemap.urls,
         )
         site.logged_in = logged_in
+        site.sitemaps = list(sitemap.files)
         return site
     finally:
         fetcher.close()
+
+
+def _named_sitemaps(robots: RobotFileParser | None) -> list[str]:
+    if robots is None:
+        return []
+    try:
+        return list(robots.site_maps() or [])
+    except Exception:
+        return []

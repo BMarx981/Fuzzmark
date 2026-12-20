@@ -590,6 +590,7 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         same_origin=not args.allow_cross_origin,
         respect_robots=not args.ignore_robots,
         rate_limit_seconds=args.rate_limit,
+        use_sitemap=not args.no_sitemap,
     )
     session = _resolve_session_arg(args, project)
     uses_project_login = project is not None and not args.session
@@ -1104,6 +1105,11 @@ def main(argv: list[str] | None = None) -> None:
         "--ignore-robots",
         action="store_true",
         help="Skip robots.txt (intended for local dev)",
+    )
+    scan.add_argument(
+        "--no-sitemap",
+        action="store_true",
+        help="Don't read the site's sitemaps for pages no link reaches",
     )
     scan.add_argument(
         "--rate-limit",

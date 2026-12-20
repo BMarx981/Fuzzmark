@@ -24,6 +24,7 @@ class CrawlBounds:
     respect_robots: bool = True
     rate_limit_seconds: float = 0.0
     user_agent: str = "fuzzmark/0.1"
+    use_sitemap: bool = True
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -78,6 +79,8 @@ class SiteMap:
     `logged_in` records that a saved session was replayed. `login_expired` is
     set when the page the user landed on after logging in asked for a login
     again, so the rest of the scan saw only what an anonymous visitor sees.
+    `sitemaps` lists the sitemap files the scan read, left out of the JSON
+    when it read none.
     """
 
     base_url: str
@@ -86,8 +89,10 @@ class SiteMap:
     skipped: list[SkippedUrl] = field(default_factory=list)
     logged_in: bool = False
     login_expired: bool = False
+    sitemaps: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        extra = {"sitemaps": list(self.sitemaps)} if self.sitemaps else {}
         return {
             "base_url": self.base_url,
             "bounds": self.bounds.to_dict(),
@@ -97,4 +102,5 @@ class SiteMap:
             "login_expired": self.login_expired,
             "pages": [p.to_dict() for p in self.pages],
             "skipped": [s.to_dict() for s in self.skipped],
+            **extra,
         }

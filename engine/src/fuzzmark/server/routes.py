@@ -1548,6 +1548,9 @@ def _parse_bounds(payload: dict) -> CrawlBounds:
         raise RouteError(400, "'max_pages' must be > 0")
     if rate_limit < 0:
         raise RouteError(400, "'rate_limit' must be >= 0")
+    use_sitemap = payload.get("use_sitemap", defaults.use_sitemap)
+    if not isinstance(use_sitemap, bool):
+        raise RouteError(400, "'use_sitemap' must be true or false")
     return CrawlBounds(
         max_depth=max_depth,
         max_pages=max_pages,
@@ -1555,6 +1558,7 @@ def _parse_bounds(payload: dict) -> CrawlBounds:
         respect_robots=not bool(payload.get("ignore_robots", False)),
         rate_limit_seconds=rate_limit,
         user_agent=defaults.user_agent,
+        use_sitemap=use_sitemap,
     )
 
 

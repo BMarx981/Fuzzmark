@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 
-from . import journey_pages, outcome_pages, security_pages
+from . import journey_pages, outcome_pages, security_pages, sitemap_pages
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -375,6 +375,44 @@ class _FixtureHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args) -> None:
         pass
+
+
+class _SitemapHandler(BaseHTTPRequestHandler):
+    """Serves the site in `sitemap_pages.py`."""
+
+    def do_GET(self) -> None:
+        port = self.server.server_address[1]
+        answer = sitemap_pages.handle_get(urlparse(self.path).path, f"http://127.0.0.1:{port}", port)
+        if answer is None:
+            answer = (404, "text/plain", b"not found", {})
+        status, content_type, body, headers = answer
+        try:
+            self.send_response(status)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def log_message(self, format: str, *args) -> None:
+        pass
+
+
+@pytest.fixture(scope="session")
+def sitemap_site_url():
+    """The sitemap site, on a server of its own so no other fixture site has a sitemap."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SitemapHandler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 @pytest.fixture(scope="session")
