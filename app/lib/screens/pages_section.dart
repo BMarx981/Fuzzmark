@@ -12,7 +12,8 @@ const _indent = 20.0;
 
 /// The saved scan as a tree: each page with its form field and link counts,
 /// the marks of what to do next there, and, under it, the tests that visit
-/// it. Clicking a page opens it; its menu removes it from the tree.
+/// it. Clicking a page opens it; its menu removes it from the tree. A page
+/// no link led to is tagged with how it was found: "added" or "sitemap".
 class PagesSection extends StatelessWidget {
   const PagesSection({
     super.key,
@@ -22,10 +23,14 @@ class PagesSection extends StatelessWidget {
     this.onRemovePage,
     this.removedPages = const [],
     this.onRestorePages,
+    this.onAddPage,
     this.marks = const {},
   });
 
   final List<ScannedPage> pages;
+
+  /// Adds a page by its address; null while that can't be done.
+  final VoidCallback? onAddPage;
 
   /// What to do next on each page, by URL, as `/api/projects/next` marks it.
   final Map<String, List<String>> marks;
@@ -71,6 +76,14 @@ class PagesSection extends StatelessWidget {
                 child: const Text('Restore…'),
               ),
           ],
+          const Spacer(),
+          TextButton.icon(
+            key: const Key('add-page'),
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            onPressed: onAddPage,
+            icon: const Icon(Icons.add_link, size: 16),
+            label: const Text('Add a page'),
+          ),
         ]),
         const SizedBox(height: FuzzSpace.sm),
         if (pages.isNotEmpty)
@@ -279,6 +292,10 @@ class _PageRow extends StatelessWidget {
                   ),
                 ),
               ),
+              if (_source(context) case final tag?) ...[
+                const SizedBox(width: 6),
+                tag,
+              ],
               for (final mark in marks)
                 if (_mark(context, mark) case final icon?) ...[
                   const SizedBox(width: 6),
@@ -325,6 +342,30 @@ class _PageRow extends StatelessWidget {
             ]),
           ),
       ],
+    );
+  }
+
+  /// How the scan found a page no link led to; null for a page reached by
+  /// links, or a source this app does not know.
+  Widget? _source(BuildContext context) {
+    final c = context.fuzz;
+    final tip = switch (page.source) {
+      'added' => 'You added this page; every scan visits it',
+      'sitemap' => 'Found in the site\'s sitemap; no scanned page links to it',
+      _ => null,
+    };
+    if (tip == null) return null;
+    return Tooltip(
+      message: tip,
+      child: Container(
+        key: Key('source-${page.source}-${page.url}'),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          border: Border.all(color: c.border),
+          borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+        ),
+        child: Text(page.source!, style: FuzzText.caption.copyWith(color: c.textSecondary)),
+      ),
     );
   }
 

@@ -150,6 +150,7 @@ class CrawlBoundsRequest {
     this.allowCrossOrigin = false,
     this.rateLimit = 0.0,
     this.headed = false,
+    this.useSitemap = true,
   });
 
   final int maxDepth;
@@ -159,6 +160,9 @@ class CrawlBoundsRequest {
   final double rateLimit;
   final bool headed;
 
+  /// Whether the scan reads the site's sitemaps for pages no link reaches.
+  final bool useSitemap;
+
   Map<String, dynamic> toJson() => {
         'max_depth': maxDepth,
         'max_pages': maxPages,
@@ -166,6 +170,7 @@ class CrawlBoundsRequest {
         'allow_cross_origin': allowCrossOrigin,
         'rate_limit': rateLimit,
         'headed': headed,
+        'use_sitemap': useSitemap,
       };
 }
 
@@ -181,6 +186,7 @@ class ScannedPage {
     this.fieldCount,
     this.linkCount,
     this.tests = const [],
+    this.source,
   });
 
   final String url;
@@ -207,6 +213,11 @@ class ScannedPage {
   /// pages read from a saved scan.
   final List<String> tests;
 
+  /// How the scan found a page no link led to: `added` when the user added
+  /// it, `sitemap` when the site's sitemap listed it; null for a page
+  /// reached by links.
+  final String? source;
+
   /// Whether the scan saw the page itself.
   bool get isReachable => error == null && access == null;
 
@@ -230,6 +241,7 @@ class ScannedPage {
         parentUrl: json['parent_url'] as String?,
         fieldCount: (json['field_count'] as num?)?.toInt(),
         linkCount: (json['link_count'] as num?)?.toInt(),
+        source: json['source'] as String?,
         tests: (json['tests'] as List? ?? const [])
             .whereType<String>()
             .toList(growable: false),
@@ -275,6 +287,24 @@ class SavedScan {
 
   int get loginRequiredCount =>
       pages.where((p) => p.access == 'login-required').length;
+}
+
+/// What adding a page did: `added` (scanning it in [scan]), `restored` (a
+/// removed page put back), or `present` (the tree already had it).
+class AddPageResult {
+  AddPageResult({required this.status, required this.url, required this.project, this.scan});
+
+  factory AddPageResult.fromJson(Map<String, dynamic> json) => AddPageResult(
+        status: json['status'] as String,
+        url: json['url'] as String,
+        project: FuzzmarkProject.fromJson(json['project'] as Map<String, dynamic>),
+        scan: json['job_id'] is String ? JobHandle.fromJson(json) : null,
+      );
+
+  final String status;
+  final String url;
+  final FuzzmarkProject project;
+  final JobHandle? scan;
 }
 
 class ScannedSkip {
@@ -2589,6 +2619,14 @@ class FuzzmarkApi {
   Future<FuzzmarkProject> removePages(String projectPath, List<String> urls) async {
     final res = await _post('/api/projects/pages/remove', {'path': projectPath, 'urls': urls});
     return FuzzmarkProject.fromJson(res);
+  }
+
+  /// Adds the page at [url] to the project and, unless the saved scan
+  /// already has it, starts a scan of that page alone. A refused address
+  /// throws an [EngineApiException] whose message says why.
+  Future<AddPageResult> addPage(String projectPath, String url) async {
+    final res = await _post('/api/projects/pages/add', {'path': projectPath, 'url': url});
+    return AddPageResult.fromJson(res);
   }
 
   /// Puts removed [urls] back.

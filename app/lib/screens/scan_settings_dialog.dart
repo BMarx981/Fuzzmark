@@ -35,6 +35,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
       TextEditingController(text: _number(widget.initial.bounds.rateLimit));
   late bool _ignoreRobots = widget.initial.bounds.ignoreRobots;
   late bool _otherHosts = widget.initial.bounds.allowCrossOrigin;
+  late bool _sitemap = widget.initial.bounds.useSitemap;
   String? _error;
 
   static String _number(double v) =>
@@ -76,6 +77,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
         rateLimit: delay!,
         ignoreRobots: _ignoreRobots,
         allowCrossOrigin: _otherHosts,
+        useSitemap: _sitemap,
       ),
     ));
   }
@@ -138,6 +140,18 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
               value: _otherHosts,
               onChanged: (v) => setState(() => _otherHosts = v ?? false),
               title: const Text('Follow links to other hosts'),
+            ),
+            CheckboxListTile(
+              key: const Key('scan-sitemap'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _sitemap,
+              onChanged: (v) => setState(() => _sitemap = v ?? false),
+              title: const Text('Read the sitemap'),
+              subtitle: const Text(
+                  'After following links, visit pages the site\'s sitemap lists '
+                  'that no link reached, at most 3 per section like /blog/.'),
             ),
             const SizedBox(height: FuzzSpace.sm),
             Text(

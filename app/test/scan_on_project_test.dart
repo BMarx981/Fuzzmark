@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/add_page_dialog.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -15,7 +16,7 @@ import 'package:fuzzmark_app/theme.dart';
 const _path = '/work/site/project.json';
 const _base = 'http://site.test/';
 
-Map<String, dynamic> _page(String path, {String? parent, int? fields, int? links}) => {
+Map<String, dynamic> _page(String path, {String? parent, int? fields, int? links, String? source}) => {
       'url': '$_base$path',
       'depth': parent == null ? 0 : 1,
       'title': null,
@@ -26,6 +27,7 @@ Map<String, dynamic> _page(String path, {String? parent, int? fields, int? links
       'access': null,
       'ctas': <Object>[],
       'tests': <Object>[],
+      'source': source,
     };
 
 /// Answers like the engine: a scan adds pages the test pushes, and the
@@ -37,6 +39,10 @@ class _Engine {
   String baseUrl = _base;
   final List<Map<String, dynamic>> pages;
   final removed = <String>[];
+  final startPages = <String>[];
+
+  /// The engine's refusal of the next page added, when set.
+  String? addRefusal;
   bool incomplete = false;
   final calls = <(String, Map<String, dynamic>)>[];
   final events = StreamController<List<int>>();
@@ -61,6 +67,7 @@ class _Engine {
         'base_url': baseUrl,
         if (scan != null) 'scan': scan,
         if (removed.isNotEmpty) 'removed_pages': removed,
+        if (startPages.isNotEmpty) 'start_pages': startPages,
       };
 
   FuzzmarkApi api() => FuzzmarkApi(
@@ -74,7 +81,22 @@ class _Engine {
             return http.StreamedResponse(events.stream, 200);
           }
           final Object reply;
+          var status = 200;
           switch (path) {
+            case '/api/projects/pages/add':
+              final url = body['url'] as String;
+              if (addRefusal case final refusal?) {
+                status = 400;
+                reply = {'error': refusal};
+              } else if (removed.contains(url)) {
+                removed.remove(url);
+                reply = {'status': 'restored', 'url': url, 'project': project};
+              } else if (pages.any((p) => p['url'] == url)) {
+                reply = {'status': 'present', 'url': url, 'project': project};
+              } else {
+                startPages.add(url);
+                reply = {'status': 'added', 'url': url, 'project': project, 'job_id': 'scan1', 'kind': 'scan'};
+              }
             case '/api/jobs/scan':
               scan ??= 'scan.json';
               reply = {'job_id': 'scan1', 'kind': 'scan'};
@@ -101,7 +123,7 @@ class _Engine {
           }
           return http.StreamedResponse(
             Stream.value(utf8.encode(jsonEncode(reply))),
-            200,
+            status,
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }),
@@ -275,6 +297,97 @@ void main() {
     await _pumpFor(tester);
     expect(engine.body('/api/projects/pages/restore'), {'path': _path, 'urls': ['${_base}about']});
     expect(find.text('/about'), findsOneWidget);
+  });
+
+  testWidgets('Add a page scans that page alone, and the tree tags it', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page(''), _page('map', source: 'sitemap')]);
+    await _pump(tester, engine);
+    expect(find.byKey(const Key('source-sitemap-${_base}map')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('add-page')));
+    await _pumpFor(tester);
+    expect(tester.widget<TextField>(find.byKey(const Key('add-page-url'))).controller!.text, _base);
+    await tester.enterText(find.byKey(const Key('add-page-url')), 'contact');
+    await tester.tap(find.byKey(const Key('add-page-go')));
+    await _pumpFor(tester);
+    expect(engine.body('/api/projects/pages/add'), {'path': _path, 'url': '${_base}contact'});
+    expect(find.text('Add a page'), findsOneWidget, reason: 'the dialog closed; the button stays');
+    expect(find.text('Adding /contact…'), findsOneWidget);
+    expect(tester.widget<TextButton>(find.byKey(const Key('add-page'))).onPressed, isNull,
+        reason: 'no adding while a scan runs');
+
+    final contact = _page('contact', fields: 4, source: 'added');
+    engine.find(contact);
+    engine.push({
+      'event': 'finished',
+      'result': {
+        'site_map': {'base_url': _base, 'pages': [contact], 'skipped': <Object>[]},
+      },
+    });
+    await _pumpFor(tester, 20);
+    expect(find.text('/contact'), findsOneWidget);
+    expect(find.byKey(const Key('source-added-${_base}contact')), findsOneWidget);
+    expect(find.text('Added /contact. Every scan visits it from now on.'), findsOneWidget);
+    expect(find.byKey(const Key('scan-status')), findsNothing);
+  });
+
+  testWidgets('a refused address says why in the dialog', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')])
+      ..addRefusal = 'That page is on another site. Add pages on http://site.test.';
+    await _pump(tester, engine);
+    await tester.tap(find.byKey(const Key('add-page')));
+    await _pumpFor(tester);
+    await tester.tap(find.byKey(const Key('add-page-go')));
+    await _pumpFor(tester);
+    expect(find.textContaining('Type the page'), findsOneWidget);
+    expect(engine.paths, isNot(contains('/api/projects/pages/add')));
+    await tester.enterText(find.byKey(const Key('add-page-url')), 'http://other.test/contact');
+    await tester.tap(find.byKey(const Key('add-page-go')));
+    await _pumpFor(tester);
+    expect(find.text('That page is on another site. Add pages on http://site.test.'), findsOneWidget);
+    expect(find.byKey(const Key('add-page-url')), findsOneWidget, reason: 'the dialog stays open');
+    expect(engine.paths, isNot(contains('/api/jobs/scan1/events')));
+  });
+
+  testWidgets('a page already in the tree, or removed, is not scanned again', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page(''), _page('about', parent: ''), _page('old', parent: '')])
+      ..removed.add('${_base}old');
+    await _pump(tester, engine);
+    expect(find.text('/old'), findsNothing);
+    for (final (path, message) in [('/about', '/about is already in the tree.'), ('/old', 'Restored /old.')]) {
+      await tester.tap(find.byKey(const Key('add-page')));
+      await _pumpFor(tester);
+      await tester.enterText(find.byKey(const Key('add-page-url')), path);
+      await tester.tap(find.byKey(const Key('add-page-go')));
+      await _pumpFor(tester);
+      expect(find.text(message), findsOneWidget);
+      ScaffoldMessenger.of(tester.element(find.byType(ProjectScreen))).clearSnackBars();
+      await _pumpFor(tester);
+    }
+    expect(find.text('/old'), findsOneWidget);
+    expect(engine.paths, isNot(contains('/api/jobs/scan1/events')));
+  });
+
+  testWidgets('a full address and a path both resolve on the site', (tester) async {
+    expect(AddPageDialog.resolve('http://site.test/shop/', '/contact'), 'http://site.test/contact');
+    expect(AddPageDialog.resolve('http://site.test/shop/', 'contact?x=1'), 'http://site.test/contact?x=1');
+    expect(AddPageDialog.resolve('http://site.test/', 'https://site.test/a'), 'https://site.test/a');
+  });
+
+  testWidgets('the scan dialog reads the sitemap unless unticked', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
+    await _pump(tester, engine);
+    await _openSettings(tester);
+    expect(find.text('Read the sitemap'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    expect(engine.body('/api/jobs/scan')['use_sitemap'], isTrue);
+    engine.push({'event': 'cancelled'});
+    await _pumpFor(tester);
+    await _openSettings(tester);
+    await tester.tap(find.byKey(const Key('scan-sitemap')));
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    expect(engine.body('/api/jobs/scan')['use_sitemap'], isFalse);
   });
 
   testWidgets('the scan dialog says removed pages are skipped', (tester) async {

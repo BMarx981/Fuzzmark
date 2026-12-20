@@ -8,6 +8,7 @@ import '../state/providers.dart';
 import '../state/scan_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'add_page_dialog.dart';
 import 'journey_builder_screen.dart';
 import 'login_panel.dart';
 import 'next_up_section.dart';
@@ -163,6 +164,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
       _refresh?.cancel();
       _refresh = null;
       unawaited(_afterScan());
+      _afterAdd(next);
     }
   }
 
@@ -188,6 +190,66 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     } on EngineApiException catch (e) {
       _showSnack(e.message);
     }
+  }
+
+  /// Asks for a page's address and adds it: the engine scans that page
+  /// alone, and the tree shows it when the scan finds it.
+  Future<void> _addPage() async {
+    final api = ref.read(apiProvider);
+    AddPageResult? result;
+    final added = await showDialog<bool>(
+      context: context,
+      builder: (_) => AddPageDialog(
+        baseUrl: _project.baseUrl,
+        add: (url) async {
+          try {
+            result = await api.addPage(_project.path, url);
+            return null;
+          } on EngineApiException catch (e) {
+            return e.message;
+          }
+        },
+      ),
+    );
+    final done = result;
+    if (added != true || done == null || !mounted) return;
+    final path = _pathOf(done.url);
+    switch (done.status) {
+      case 'added' when done.scan != null:
+        setState(() => _project = done.project);
+        _scanner.reset();
+        await _scanner.follow(done.scan!, addingUrl: done.url);
+        if (mounted) ref.invalidate(savedScanProvider(_project.path));
+      case 'restored':
+        _contentUpdated(done.project);
+        _showSnack('Restored $path.');
+      default:
+        _contentUpdated(done.project);
+        _showSnack('$path is already in the tree.');
+    }
+  }
+
+  /// What became of the page a one-page scan added, once it ends.
+  void _afterAdd(ScanState state) {
+    final url = state.addingUrl;
+    final result = state.result;
+    if (url == null || state.phase != ScanPhase.finished || result == null) return;
+    final path = _pathOf(url);
+    if (result.pages.any((p) => p.url == url)) {
+      _showSnack('Added $path. Every scan visits it from now on.');
+      return;
+    }
+    final skip = result.skipped.where((s) => s.url == url).firstOrNull;
+    _showSnack(skip == null
+        ? 'The scan didn\'t reach $path.'
+        : 'The scan skipped $path (${skip.reason}).');
+  }
+
+  static String _pathOf(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    return uri.hasQuery ? '$path?${uri.query}' : path;
   }
 
   Future<void> _restorePages() async {
@@ -533,8 +595,13 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
         );
     return switch (state.phase) {
       ScanPhase.starting || ScanPhase.running => [
-          line(Icons.travel_explore,
-              state.phase == ScanPhase.starting ? 'Starting the scan…' : 'Scanning… $pages found'),
+          line(
+              Icons.travel_explore,
+              state.addingUrl != null
+                  ? 'Adding ${_pathOf(state.addingUrl!)}…'
+                  : state.phase == ScanPhase.starting
+                      ? 'Starting the scan…'
+                      : 'Scanning… $pages found'),
           const SizedBox(height: FuzzSpace.sm),
           LinearProgressIndicator(
             minHeight: 3,
@@ -654,6 +721,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                   onRemovePage: _removePage,
                   removedPages: saved.removedPages,
                   onRestorePages: _restorePages,
+                  onAddPage: scanState.isBusy ? null : _addPage,
                   marks: ref.watch(nextUpProvider(_project.path)).valueOrNull?.marks ?? const {},
                 ),
               ..._testsSection(

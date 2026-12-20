@@ -18,9 +18,14 @@ class ScanState {
     this.pagesSkipped = const [],
     this.result,
     this.errorMessage,
+    this.addingUrl,
   });
 
   final ScanPhase phase;
+
+  /// The page this scan adds, for a scan of that page alone; null for a
+  /// scan of the site.
+  final String? addingUrl;
   final JobHandle? handle;
   final String? baseUrl;
   final int maxDepth;
@@ -46,6 +51,7 @@ class ScanState {
     List<ScanPageSkipped>? pagesSkipped,
     ScanResult? result,
     String? errorMessage,
+    String? addingUrl,
   }) {
     return ScanState(
       phase: phase ?? this.phase,
@@ -57,6 +63,7 @@ class ScanState {
       pagesSkipped: pagesSkipped ?? this.pagesSkipped,
       result: result ?? this.result,
       errorMessage: errorMessage ?? this.errorMessage,
+      addingUrl: addingUrl ?? this.addingUrl,
     );
   }
 }
@@ -78,18 +85,32 @@ class ScanController extends StateNotifier<ScanState> {
         projectPath: _projectPath,
         bounds: bounds,
       );
-      state = state.copyWith(phase: ScanPhase.running, handle: handle);
-      _sub = _api.streamScanEvents(handle).listen(
-        _onEvent,
-        onError: _onStreamError,
-        onDone: _onStreamDone,
-      );
+      _listen(handle);
     } catch (exc) {
       state = state.copyWith(
         phase: ScanPhase.error,
         errorMessage: exc.toString(),
       );
     }
+  }
+
+  /// Follows the scan [handle] the engine started when [addingUrl] was
+  /// added, as [start] follows a scan of the site.
+  Future<void> follow(JobHandle handle, {required String addingUrl}) async {
+    if (state.isBusy) return;
+    await _sub?.cancel();
+    _sub = null;
+    state = ScanState(phase: ScanPhase.starting, addingUrl: addingUrl);
+    _listen(handle);
+  }
+
+  void _listen(JobHandle handle) {
+    state = state.copyWith(phase: ScanPhase.running, handle: handle);
+    _sub = _api.streamScanEvents(handle).listen(
+      _onEvent,
+      onError: _onStreamError,
+      onDone: _onStreamDone,
+    );
   }
 
   Future<void> cancel() async {
