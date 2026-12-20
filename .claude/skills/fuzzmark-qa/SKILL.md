@@ -23,6 +23,10 @@ them in and the rules that go with them.
      not `after-submit`): every test in a project shares one baselines folder,
      so a capture name another test already uses is refused. Rename your own
      capture; never edit the other test.
+   - A page the user names that `list_pages` doesn't have (a landing page,
+     a form no link reaches): add it with `add_page`, then read it like any
+     scanned page. Never guess selectors for a page the scan hasn't seen.
+     `list_pages` tags such pages with `source`: `added` or `sitemap`.
    - New test for one form: `starter_test` on the page drafts it (see
      Starter tests below).
    - A path through the site (log in, choose a link, scroll, open an item):

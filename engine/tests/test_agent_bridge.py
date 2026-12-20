@@ -299,6 +299,7 @@ class TestMcpProtocol:
             "view_capture",
             "save_test",
             "scan_site",
+            "add_page",
             "journey_ideas",
             "starter_test",
             "start_walk",
@@ -315,6 +316,7 @@ class TestMcpProtocol:
             "render_report",
             "save_test",
             "scan_site",
+            "add_page",
             "start_walk",
             "walk_step",
             "close_walk",
@@ -399,7 +401,7 @@ class TestStdioProcess:
         replies = [json.loads(line) for line in stdout.splitlines()]
         assert [r["id"] for r in replies] == [1, 2, 3, 4]
         assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
-        assert len(replies[1]["result"]["tools"]) == 22
+        assert len(replies[1]["result"]["tools"]) == 23
         assert replies[2]["result"]["isError"] is False
         listed = json.loads(replies[3]["result"]["content"][0]["text"])
         assert listed["tests"][0]["path"] == "tests/signup.json"

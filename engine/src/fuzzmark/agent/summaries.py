@@ -473,6 +473,7 @@ def scan_summary(site_map: dict) -> dict:
                 "ctas": len(p.get("ctas") or []),
                 "error": p.get("error"),
                 "access": p.get("access"),
+                "source": p.get("source"),
             }
         )
         for p in site_map.get("pages") or []
@@ -489,6 +490,7 @@ def scan_summary(site_map: dict) -> dict:
             "skipped_by_reason": skipped,
             "logged_in": bool(site_map.get("logged_in")),
             "login_note": _login_note(site_map, pages),
+            "sitemaps": site_map.get("sitemaps"),
         },
         keep=("pages",),
     )

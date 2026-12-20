@@ -169,8 +169,9 @@ class Toolset:
                 "list_pages",
                 "List scanned pages",
                 "List the pages found by the project's saved scan: URL, title, crawl "
-                "depth, and how many CTAs each has. Fails if the project has never been "
-                "scanned.",
+                "depth, how many CTAs each has, and, for a page no link led to, its "
+                "source: `added` (the user added it) or `sitemap` (the site's sitemap "
+                "listed it). Fails if the project has never been scanned.",
                 _schema({"project": _PROJECT_ARG}),
                 self._list_pages,
             ),
@@ -455,12 +456,42 @@ class Toolset:
                         },
                         "ignore_robots": {"type": "boolean", "default": False},
                         "allow_cross_origin": {"type": "boolean", "default": False},
+                        "use_sitemap": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "After following links, visit pages the site's "
+                            "sitemap lists that no link reached, at most 3 per URL pattern.",
+                        },
                         "headed": {"type": "boolean", "default": False},
                         "save": {"type": "boolean"},
                         "wait_s": _WAIT_ARG,
                     }
                 ),
                 self._scan_site,
+                open_world=True,
+                read_only=False,
+                idempotent=False,
+            ),
+            Tool(
+                "add_page",
+                "Add a page",
+                "Add a page by its address on the project's site and scan that page "
+                "alone into the saved scan; every later scan visits it too. Use it when "
+                "the user names a page list_pages does not have, such as a landing "
+                "page or a form no link reaches. Refuses, saying why, an address on "
+                "another site, a login page, or a page scans never visit (a logout or "
+                "delete link). Returns status `added` with the page's scan, or "
+                "progress to follow with wait_job; `restored` when it puts back a "
+                "page the user removed; or `present` when the scan already has it.",
+                _schema(
+                    {
+                        "url": {"type": "string", "description": "The page's full address."},
+                        "project": _PROJECT_ARG,
+                        "wait_s": _WAIT_ARG,
+                    },
+                    ("url",),
+                ),
+                self._add_page,
                 open_world=True,
                 read_only=False,
                 idempotent=False,
@@ -681,11 +712,32 @@ class Toolset:
                     "depth": p.get("depth"),
                     "ctas": len(p.get("ctas") or []),
                     "error": p.get("error"),
+                    "source": p.get("source"),
                 }
             )
             for p in body.get("pages") or []
         ]
         return {"base_url": body.get("base_url"), "page_count": len(pages), "pages": pages}
+
+    def _add_page(self, args: dict) -> dict:
+        project = self._project(args)
+        url = _require_str(args, "url")
+        body = self.locator.client().post(
+            "/api/projects/pages/add", {"path": project, "url": url, "origin": "agent"}
+        )
+        out: dict = {"status": body.get("status"), "url": body.get("url")}
+        if body.get("status") != "added":
+            out["next"] = (
+                "the saved scan has the page: read it with extract_fields and extract_ctas"
+            )
+            return out
+        job_id = str(body["job_id"])
+        self._job_logs[job_id] = _JobLog(save_scan=True)
+        out.update(self._job_status(job_id, _wait_seconds(args)))
+        out["next"] = (
+            "read the page with extract_fields and extract_ctas, as any scanned page"
+        )
+        return out
 
     def _extract_fields(self, args: dict) -> dict:
         url = _require_str(args, "url")
@@ -932,7 +984,9 @@ class Toolset:
                     "the project already has a saved scan; run again with save=true to replace it"
                 )
         body: dict = {"path": project, "headed": bool(args.get("headed", False)), "save": bool(save)}
-        for key in ("max_depth", "max_pages", "rate_limit", "ignore_robots", "allow_cross_origin"):
+        for key in (
+            "max_depth", "max_pages", "rate_limit", "ignore_robots", "allow_cross_origin", "use_sitemap",
+        ):
             if args.get(key) is not None:
                 body[key] = args[key]
         job_id = client.start_job("scan", body)
