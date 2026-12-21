@@ -242,7 +242,7 @@ class TestLoginJob:
             dispatch("POST", "/api/jobs/login", {"path": project, "login_url": url})
         assert exc.value.status == 400
 
-    def test_only_a_login_job_can_be_told_done(self, project, monkeypatch) -> None:
+    def test_a_job_that_ends_on_its_own_cant_be_told_done(self, project, monkeypatch) -> None:
         monkeypatch.setattr(
             server_routes, "_crawl", lambda base, bounds, **_kw: _crawl({BASE: FetchResult()})
         )

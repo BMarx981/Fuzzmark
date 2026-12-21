@@ -118,7 +118,8 @@ def record(
     The recording ends when `done` is set, the window is closed, or
     `timeout_s` runs out; `cancel` raises `JobCancelled`. `actor`, when
     given, is called with the page once recording starts and stands in for
-    the user: the recording ends when it returns.
+    the user: without `done` the recording ends when it returns, and with
+    it the recording goes on as it would for the user.
     """
     journey = parse_replay(steps if steps else [{"kind": VISIT, "url": url}], config.base_url)
     session = _Session(config, on_event)
@@ -161,6 +162,7 @@ class _Session:
                 })
                 if actor is not None:
                     actor(page)
+                if actor is not None and done is None:
                     stopped = STOPPED_CLOSED if page.is_closed() else STOPPED_DONE
                 else:
                     stopped = self._wait(page, browser, done, cancel, timeout_s)

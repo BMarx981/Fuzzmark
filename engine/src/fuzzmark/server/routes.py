@@ -12,6 +12,7 @@ import json
 import os
 import re
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -40,7 +41,8 @@ from ..driver import (
     select_variants,
     run_flow as _real_run_flow,
 )
-from ..driver.walk import WalkConfig, WalkError, close_walk, get_walk, open_walk
+from ..driver.record import RecordResult, record as _real_record
+from ..driver.walk import WalkConfig, WalkError, close_walk, get_walk, open_walk, parse_replay
 from ..extractor import (
     CTA,
     Field,
@@ -137,6 +139,9 @@ _run_flow: Callable[..., RunResult] = _real_run_flow
 
 _capture_login: Callable[..., LoginResult] = _real_capture_login
 """Injection seam: tests monkeypatch this to skip the browser."""
+
+_record: Callable[..., RecordResult] = _real_record
+"""Injection seam: tests monkeypatch this to skip the window or drive it."""
 
 
 def _health(_: dict) -> dict:
@@ -310,6 +315,78 @@ def _login_worker(
         "project": _project_payload(project_path, project),
         "login": result.to_dict(),
     }
+
+
+_record_lock = threading.Lock()
+
+
+def _jobs_record_start(payload: dict) -> dict:
+    """Open a browser window and record what the user does as journey steps.
+
+    `steps` is the journey so far, replayed first in the window; without
+    it the window opens on `url`. Each recorded step streams as a
+    `step_recorded` event and each note as `recording_note`. The job
+    finishes with the steps on `POST /api/jobs/{id}/done` or when the
+    user closes the window; cancelling it discards them. A project has one
+    recording at a time: a second is refused with the open one's id. The
+    MCP tools never call this, since a recording needs a person at the
+    window.
+    """
+    path = _require_str(payload, "path")
+    if payload.get("origin") == "agent":
+        raise RouteError(403, "a recording needs a person at the window; only the app opens one")
+    project = _load_project(path)
+    raw_steps = payload.get("steps")
+    if raw_steps is None:
+        raw_steps = [{"kind": VISIT, "url": _require_str(payload, "url")}]
+    try:
+        journey = parse_replay(raw_steps, project.base_url)
+    except WalkError as exc:
+        raise RouteError(exc.status, exc.message) from exc
+    config = replace(_walk_config(path, project), headless=False)
+    start_url = journey[0].url
+    with _record_lock:
+        open_job = _open_recording(path)
+        if open_job is not None:
+            raise RouteError(
+                409,
+                f"this project already has a recording open (job {open_job.id}); "
+                "stop it before starting another",
+            )
+        job = _create_job("record", payload, path, label=start_url)
+    spawn(job, _record_worker, config=config, steps=raw_steps, start_url=start_url)
+    return _job_handle(job)
+
+
+def _open_recording(path: str) -> Optional[Job]:
+    project_abs = str(Path(path).resolve())
+    for job in list_jobs():
+        if job.kind == "record" and job.project == project_abs and job.state not in TERMINAL_STATES:
+            return job
+    return None
+
+
+def _record_worker(
+    job: Job,
+    on_event: Callable[[dict], None],
+    cancel: threading.Event,
+    *,
+    config: WalkConfig,
+    steps: list,
+    start_url: str,
+) -> dict:
+    on_event({"event": "recording_opening", "url": start_url, "replaying": len(steps)})
+    result = _record(
+        config,
+        start_url,
+        steps=steps,
+        done=job.done_event,
+        cancel=cancel,
+        on_event=on_event,
+    )
+    if cancel.is_set():
+        raise JobCancelled()
+    return {"start_url": start_url, **result.to_dict()}
 
 
 def _projects_login_clear(payload: dict) -> dict:
@@ -1815,11 +1892,11 @@ def _jobs_log(job_id: str, payload: dict) -> dict:
 
 
 def _jobs_done(job_id: str, _payload: dict) -> dict:
-    """Tell a login job that the user has finished logging in."""
+    """Tell a login or record job that the user has finished in the window."""
     job = get_job(job_id)
     if job is None:
         raise RouteError(404, f"job not found: {job_id}")
-    if job.kind != "login":
+    if job.kind not in ("login", "record"):
         raise RouteError(400, f"a {job.kind} job finishes on its own")
     job.done_event.set()
     return {"ok": True, "job_id": job_id}
@@ -1926,6 +2003,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/api/jobs"): _jobs_list,
     ("POST", "/api/jobs/run"): _jobs_run_start,
     ("POST", "/api/jobs/login"): _jobs_login_start,
+    ("POST", "/api/jobs/record"): _jobs_record_start,
     ("POST", "/api/jobs/scan"): _jobs_scan_start,
     ("POST", "/api/jobs/extract"): _jobs_extract_start,
     ("POST", "/api/jobs/ctas"): _jobs_ctas_start,

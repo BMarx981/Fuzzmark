@@ -6,13 +6,17 @@ from __future__ import annotations
 
 import json
 import threading
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from fuzzmark.driver.record import record
 from fuzzmark.driver.walk import close_all_walks
+from fuzzmark.jobs import get_job
 from fuzzmark.project import init_project, load_project
+from fuzzmark.server import routes as server_routes
 from fuzzmark.server.routes import _walk_config, dispatch
 
 pytestmark = pytest.mark.browser
@@ -293,3 +297,86 @@ def test_closing_the_window_keeps_what_was_recorded(fixture_http_url: str, tmp_p
     )
     assert result.stopped == "closed"
     assert [e["target"] for e in result.entries] == ["Read the posts"]
+
+
+def _headless_job(monkeypatch: pytest.MonkeyPatch, browse) -> None:
+    """Run record jobs in a headless window, with `browse` standing in for the user."""
+
+    def headless(config, url, **kw):
+        assert config.headless is False, "the job opens a window a person can see"
+        return record(replace(config, headless=True), url, actor=browse, **kw)
+
+    monkeypatch.setattr(server_routes, "_record", headless)
+
+
+def _until(job, event: str, timeout_s: float = 20.0) -> dict:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        found = [e for e in job.events if e.get("event") == event]
+        if found:
+            return found[0]
+        time.sleep(0.05)
+    raise AssertionError(f"no {event} event in {[e.get('event') for e in job.events]}")
+
+
+def _finish(job) -> dict:
+    for _ in job.stream():
+        pass
+    return job.snapshot()
+
+
+def _read_the_posts(page) -> None:
+    page.get_by_role("link", name="Read the posts").click()
+    page.wait_for_url("**/journey/posts")
+
+
+def test_a_record_job_streams_each_step_and_finishes_with_them(
+    fixture_http_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _ = _config(tmp_path, fixture_http_url)
+    home = f"{fixture_http_url}/journey/"
+    _headless_job(monkeypatch, _read_the_posts)
+    job = get_job(dispatch("POST", "/api/jobs/record", {"path": project, "url": home})["job_id"])
+
+    recorded = _until(job, "step_recorded")
+    changed = _until(job, "page_changed")
+    assert job.state == "running", "the step arrived while the window was open"
+    assert recorded["target"] == "Read the posts"
+    assert changed["url"] == f"{fixture_http_url}/journey/posts"
+
+    dispatch("POST", f"/api/jobs/{job.id}/done", {})
+    snap = _finish(job)
+    assert snap["state"] == "finished", snap
+    result = snap["result"]
+    assert result["stopped"] == "done"
+    assert result["start_url"] == home
+    assert result["steps"] == [recorded["step"]]
+    rebuilt = _replay(project, [{"kind": "visit", "url": home}, *result["steps"]])
+    assert rebuilt["failed_at"] is None
+
+
+def test_a_record_job_closed_by_hand_or_cancelled(
+    fixture_http_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _ = _config(tmp_path, fixture_http_url)
+    home = f"{fixture_http_url}/journey/"
+
+    def browse_and_close(page) -> None:
+        _read_the_posts(page)
+        page.wait_for_timeout(300)
+        page.close()
+
+    _headless_job(monkeypatch, browse_and_close)
+    job = get_job(dispatch("POST", "/api/jobs/record", {"path": project, "url": home})["job_id"])
+    snap = _finish(job)
+    assert snap["state"] == "finished", snap
+    assert snap["result"]["stopped"] == "closed"
+    assert [s["action"] for s in snap["result"]["steps"]] == ["click"]
+
+    _headless_job(monkeypatch, _read_the_posts)
+    job = get_job(dispatch("POST", "/api/jobs/record", {"path": project, "url": home})["job_id"])
+    _until(job, "step_recorded")
+    dispatch("POST", f"/api/jobs/{job.id}/cancel", {})
+    snap = _finish(job)
+    assert snap["state"] == "cancelled"
+    assert "result" not in snap, "a cancelled recording keeps nothing"
