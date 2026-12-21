@@ -6,6 +6,7 @@ import 'screens/agent_jobs_banner.dart';
 import 'screens/project_screen.dart';
 import 'screens/projects_screen.dart';
 import 'screens/run_screen.dart';
+import 'state/appearance.dart';
 import 'state/providers.dart';
 import 'state/recents.dart';
 import 'theme.dart';
@@ -90,7 +91,7 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
       },
       theme: buildLightTheme(),
       darkTheme: buildDarkTheme(),
-      themeMode: themeModeFromEnvironment(),
+      themeMode: themeModeOverride() ?? ref.watch(appearanceProvider),
       home: boot.when(
         loading: () =>
             const _BootScreen(message: 'Starting fuzzmark engine…'),

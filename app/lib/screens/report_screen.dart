@@ -11,6 +11,7 @@ import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'diff_viewer.dart';
 import 'page_strip.dart';
+import 'paths.dart';
 import 'variant_grid.dart';
 
 /// A capture as approval sees it: its name in one variant. Its viewports
@@ -179,7 +180,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Approved $written captures'
+            'Approved $written ${written == 1 ? 'capture' : 'captures'}'
             '${skipped > 0 ? " · $skipped skipped" : ""}'
             '${folderSet != null ? " · saved in $folderSet/ beside the project" : ""}',
           ),
@@ -216,7 +217,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
           icon: const Icon(Icons.arrow_back),
           onPressed: busy ? null : widget.onClose,
         ),
-        title: Text('Report — ${widget.runResult.testName}',
+        title: Text('Report: ${widget.runResult.testName}',
             style: FuzzText.title.copyWith(color: c.textPrimary)),
         actions: [
           if (busy)
@@ -295,15 +296,20 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         const SizedBox(height: FuzzSpace.sm),
         Row(
           children: [
-            Expanded(
+            Flexible(
               child: Text(
                 report.baselinesDir == null
                     ? 'No baselines yet: approving saves them in baselines/ beside the project.'
-                    : 'Baselines: ${report.baselinesDir}',
-                style: FuzzText.mono.copyWith(color: c.textMuted),
+                    : 'Baselines are the approved captures each run is compared with.',
+                style: FuzzText.caption.copyWith(color: c.textMuted),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (report.baselinesDir case final dir?) ...[
+              const SizedBox(width: 4),
+              RevealPath(key: const Key('reveal-baselines'), path: dir, label: 'Baselines folder'),
+            ],
+            const Spacer(),
             const SizedBox(width: 12),
             FilledButton.icon(
               onPressed: _approving || approveCount == 0
@@ -595,6 +601,33 @@ class _EntryCard extends StatelessWidget {
   }
 
   Widget _diffRow(BuildContext context) {
+    if (entry.baselinePath == null) {
+      final c = context.fuzz;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            key: const Key('first-run-note'),
+            children: [
+              Icon(Icons.info_outline, size: 14, color: c.textSecondary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'No baseline yet. Approving this capture makes it the baseline '
+                  'later runs are compared with.',
+                  style: FuzzText.caption.copyWith(color: c.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _imagePanel(context,
+              label: 'Capture',
+              path: entry.capturePath,
+              onTap: () => _openViewer(context, DiffViewerMode.sideBySide)),
+        ],
+      );
+    }
     final panels = <Widget>[
       _imagePanel(context,
           label: 'Baseline',

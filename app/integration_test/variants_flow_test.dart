@@ -234,7 +234,7 @@ void main() {
     expect(find.text('Approve 1'), findsOneWidget);
     await _shot(tester, '4-report');
     await _tap(tester, find.text('Approve 1'));
-    await _waitFor(tester, find.text('Approved 1 captures'));
+    await _waitFor(tester, find.text('Approved 1 capture'));
 
     final variantBaselines = Directory('${dir.path}/baselines/@$_name/$variantId');
     expect(variantBaselines.listSync().whereType<File>().map((f) => f.uri.pathSegments.last),

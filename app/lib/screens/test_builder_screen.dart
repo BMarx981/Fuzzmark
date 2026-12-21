@@ -6,6 +6,7 @@ import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'findings_panel.dart' show checkLabel;
 import 'form_choice_dialog.dart';
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
@@ -540,17 +541,17 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     if (page == null) return;
     final filled = _filledFields();
     if (filled.isEmpty && _toggles.isEmpty && _selects.isEmpty && _selectedCtas.isEmpty) {
-      _showSnack('Fill a field or pick a CTA to click before saving');
+      _showSnack('Fill a field or pick a button or link to click before saving');
       return;
     }
     if (_variants.isNotEmpty && _selectedCtas.isEmpty) {
       _showSnack('Variants are judged after a submit: '
-          'pick the form\'s submit button under CTAs');
+          'pick the form\'s submit button under Buttons and links');
       return;
     }
     if (_expectSelector != null && _selectedCtas.isEmpty) {
       _showSnack('An expected outcome is judged after a submit: '
-          'pick the form\'s submit button under CTAs');
+          'pick the form\'s submit button under Buttons and links');
       return;
     }
     final checkSteps = <Map<String, Object>>[];
@@ -698,7 +699,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           onPressed: busy ? null : widget.onClose,
         ),
         title: Text(
-            _starter != null ? 'New test: ${_starter!.name}' : 'New test — ${widget.project.name}',
+            _starter != null ? 'New test: ${_starter!.name}' : 'New test',
             style: FuzzText.title.copyWith(color: c.textPrimary)),
         actions: [
           if (busy)
@@ -792,10 +793,6 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           child: ListTile(
             dense: true,
             selected: selected,
-            leading: Text(
-              'd${p.depth}',
-              style: FuzzText.caption.copyWith(color: c.textMuted),
-            ),
             title: Text(
               p.title?.isNotEmpty == true ? p.title! : p.url,
               maxLines: 1,
@@ -851,7 +848,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               kind: FuzzStateKind.empty,
               title: 'Nothing actionable',
               message:
-                  'No interactive form fields or CTAs found on this page.',
+                  'No form fields, buttons, or links found on this page.',
             ),
           ),
         ),
@@ -886,7 +883,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     }
     if (_ctas.isNotEmpty) {
       if (children.isNotEmpty) children.add(const SizedBox(height: 20));
-      children.add(_sectionHeader(context, 'CTAs'));
+      children.add(_sectionHeader(context, 'Buttons and links'));
       for (final c in _ctas) {
         children.add(const SizedBox(height: 8));
         children.add(_ctaCard(c));
@@ -925,7 +922,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
       ),
       child: Text(
-        count == 1 ? '1 CTA' : '$count CTAs',
+        '$count clickable',
         style: FuzzText.caption
             .copyWith(color: c.accentText, fontWeight: FontWeight.w500),
       ),
@@ -1058,9 +1055,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                   style: FuzzText.heading.copyWith(color: c.textPrimary),
                 ),
               ),
-              Text(
-                '${field.kind}${field.type != null ? "/${field.type}" : ""}',
-                style: FuzzText.caption.copyWith(color: c.textMuted),
+              Tooltip(
+                message: '${field.kind}${field.type != null ? "/${field.type}" : ""}',
+                child: Text(
+                  fieldKindLabel(field.kind, field.type),
+                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                ),
               ),
             ],
           ),
@@ -1081,11 +1081,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             _selectControl(field)
           else ...[
             TextField(
+              key: ValueKey('value-${field.selector}'),
               controller: controller,
               enabled: !_saving,
+              style: _valueStyle(context),
               decoration: InputDecoration(
                 isDense: true,
-                border: const OutlineInputBorder(),
                 hintText: field.validation.required ? 'required' : 'value',
                 suffixIcon: controller.text.isEmpty
                     ? null
@@ -1279,9 +1280,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         TextField(
           controller: v.value,
           enabled: !_saving,
+          style: _valueStyle(context),
           decoration: const InputDecoration(
             isDense: true,
-            border: OutlineInputBorder(),
             hintText: '(empty)',
           ),
           onChanged: (_) => setState(v.onValueEdited),
@@ -1451,9 +1452,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           DropdownButton<String>(
             value: check.check,
             isDense: true,
+            style: FuzzText.body.copyWith(color: c.textPrimary),
             items: [
               for (final kind in _checkInputLabel.keys)
-                DropdownMenuItem(value: kind, child: Text(kind)),
+                DropdownMenuItem(value: kind, child: Text(checkLabel(kind))),
             ],
             onChanged: _saving
                 ? null
@@ -1484,9 +1486,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                     : TextField(
                         controller: check.input,
                         enabled: !_saving,
+                        style: _valueStyle(context),
                         decoration: InputDecoration(
                           isDense: true,
-                          border: const OutlineInputBorder(),
                           hintText: hint,
                         ),
                       ),
@@ -1548,7 +1550,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         : _ctas.isEmpty
             ? '$filledCount of ${_fields.length} fields filled'
             : '$filledCount of ${_fields.length} fields · '
-                '$ctaCount of ${_ctas.length} CTAs';
+                '$ctaCount of ${_ctas.length} buttons and links';
     return Container(
       decoration: BoxDecoration(
         color: c.surface2,
@@ -1557,11 +1559,15 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
-          Text(
-            summary,
-            style: FuzzText.body.copyWith(color: c.textSecondary),
+          Expanded(
+            child: Text(
+              summary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: FuzzText.body.copyWith(color: c.textSecondary),
+            ),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
           Tooltip(
             message: 'Turns off the browser\'s own form checks so the value '
                 'reaches the server and its validation is tested.',
@@ -1602,6 +1608,24 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     );
   }
 }
+
+/// Typed values, selectors, and payloads: the monospaced face at body size,
+/// so they read exactly as they will be sent.
+TextStyle _valueStyle(BuildContext context) =>
+    FuzzText.mono.copyWith(fontSize: 13, color: context.fuzz.textPrimary);
+
+/// What kind of field this is, in words: `input/email` is an email field.
+String fieldKindLabel(String kind, String? type) => switch ((kind, type)) {
+      ('textarea', _) => 'text area',
+      ('select', _) => 'dropdown',
+      (_, 'checkbox') || ('checkbox', _) => 'checkbox',
+      (_, 'radio') || ('radio', _) => 'radio button',
+      ('input', null || 'text') => 'text field',
+      ('input', 'tel') => 'phone field',
+      ('input', 'url') => 'web address field',
+      ('input', final t?) => '$t field',
+      _ => type == null ? kind : '$kind $type',
+    };
 
 /// The input each expect-step check takes, or null when it takes none.
 const _checkInputLabel = <String, String?>{

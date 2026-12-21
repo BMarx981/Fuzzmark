@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../state/appearance.dart';
 import '../state/providers.dart';
 import '../state/scan_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
@@ -14,6 +15,7 @@ import 'login_panel.dart';
 import 'next_up_section.dart';
 import 'page_screen.dart';
 import 'pages_section.dart';
+import 'paths.dart';
 import 'report_screen.dart';
 import 'run_screen.dart';
 import 'scan_settings_dialog.dart';
@@ -47,6 +49,17 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
 
   /// Pending reread of the saved scan while a scan saves pages.
   Timer? _refresh;
+
+  /// Whether the Settings panel is open.
+  bool _settingsOpen = false;
+
+  /// Whether the login gets a card of its own: the project has a login or a
+  /// login page, or the scan found pages behind one. Otherwise it is a line
+  /// in Settings with its Log in button beside it.
+  bool get _loginCard =>
+      _project.hasLogin ||
+      _project.loginUrl != null ||
+      (ref.watch(savedScanProvider(_project.path)).valueOrNull?.loginRequiredCount ?? 0) > 0;
 
   ScanController get _scanner =>
       ref.read(scanControllerProvider(_project.path).notifier);
@@ -474,6 +487,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
           onPressed: widget.onClose,
         ),
         title: Text(_project.name, style: FuzzText.title.copyWith(color: c.textPrimary)),
+        actions: const [AppearanceMenu(), SizedBox(width: 8)],
       ),
       body: SingleChildScrollView(
         child: Center(
@@ -523,14 +537,17 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                   ),
                   ..._scanStatus(context, scanState),
                   const SizedBox(height: FuzzSpace.lg),
-                  LoginPanel(
-                    project: _project,
-                    enabled: !scanState.isBusy,
-                    onLogIn: _logIn,
-                    onRemove: _removeLogin,
-                  ),
-                  const SizedBox(height: FuzzSpace.md),
-                  _settingsPanel(context),
+                  if (_project.scan == null || _loginCard) ...[
+                    LoginPanel(
+                      project: _project,
+                      enabled: !scanState.isBusy,
+                      onLogIn: _logIn,
+                      onRemove: _removeLogin,
+                    ),
+                    const SizedBox(height: FuzzSpace.md),
+                  ],
+                  _settingsPanel(context, loginButton: _project.scan != null && !_loginCard,
+                      busy: scanState.isBusy),
                   const SizedBox(height: 24),
                   _main(context, [
                     if (scan == null) ...[
@@ -568,7 +585,12 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
   Widget _main(BuildContext context, List<Widget> left) {
     final next = ref.watch(nextUpProvider(_project.path));
     final right = [
-      NextUpSection(next: next.valueOrNull, loading: next.isLoading, onAction: _doNext),
+      NextUpSection(
+        next: next.valueOrNull,
+        loading: next.isLoading,
+        scanning: ref.watch(scanControllerProvider(_project.path)).isBusy,
+        onAction: _doNext,
+      ),
       if (_project.scan != null) ..._ideas(),
     ];
     return LayoutBuilder(builder: (context, box) {
@@ -724,14 +746,6 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                 ),
                 const SizedBox(height: FuzzSpace.md),
               ],
-              if (tests.isEmpty) ...[
-                Text(
-                  'No tests yet. Use "New test" to build one for a page.',
-                  style: FuzzText.body
-                      .copyWith(color: context.fuzz.textSecondary),
-                ),
-                const SizedBox(height: FuzzSpace.md),
-              ],
               if (pages.isEmpty && scanState.isBusy)
                 const FuzzStateCard(
                   kind: FuzzStateKind.loading,
@@ -748,6 +762,21 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                   onRestorePages: _restorePages,
                   onAddPage: scanState.isBusy ? null : _addPage,
                   marks: ref.watch(nextUpProvider(_project.path)).valueOrNull?.marks ?? const {},
+                ),
+              if (tests.isEmpty && pages.isNotEmpty)
+                Padding(
+                  key: const Key('no-tests'),
+                  padding: const EdgeInsets.only(top: FuzzSpace.md),
+                  child: Row(children: [
+                    Icon(Icons.info_outline, size: 16, color: context.fuzz.textMuted),
+                    const SizedBox(width: FuzzSpace.sm),
+                    Expanded(
+                      child: Text(
+                        'No tests yet. Open a page above, or use "New test", to build one.',
+                        style: FuzzText.body.copyWith(color: context.fuzz.textSecondary),
+                      ),
+                    ),
+                  ]),
                 ),
               ..._testsSection(
                 'Other tests',
@@ -774,7 +803,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     ];
   }
 
-  Widget _settingsPanel(BuildContext context) {
+  Widget _settingsPanel(BuildContext context, {required bool loginButton, required bool busy}) {
     final c = context.fuzz;
     final environment = _project.resolvedEnvironment?.environment ?? 'unknown';
     return Container(
@@ -790,6 +819,20 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
           tilePadding: const EdgeInsets.symmetric(horizontal: 16),
           collapsedIconColor: c.textSecondary,
           iconColor: c.textSecondary,
+          onExpansionChanged: (open) => setState(() => _settingsOpen = open),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (loginButton)
+                TextButton(
+                  key: const Key('settings-log-in'),
+                  onPressed: busy ? null : _logIn,
+                  child: const Text('Log in…'),
+                ),
+              const SizedBox(width: 4),
+              Icon(_settingsOpen ? Icons.expand_less : Icons.expand_more, color: c.textSecondary),
+            ],
+          ),
           title: Text('Settings',
               style: FuzzText.heading.copyWith(color: c.textPrimary)),
           subtitle: Padding(
@@ -846,7 +889,16 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
                   : '(none)',
             ),
             const SizedBox(height: FuzzSpace.md),
-            _row(context, 'Project file', _project.path),
+            Text('Project file', style: FuzzText.label.copyWith(color: c.textMuted)),
+            const SizedBox(height: 2),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: RevealPath(
+                key: const Key('reveal-project'),
+                path: _project.path,
+                label: _project.path.split('/').last,
+              ),
+            ),
             const SizedBox(height: FuzzSpace.md),
             _row(context, 'Scan file', _project.scan ?? '(not saved yet)'),
           ],

@@ -156,6 +156,9 @@ void main() {
         findsOneWidget);
     expect(find.text('no fields'), findsNothing);
     expect(find.textContaining('No tests yet'), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const Key('no-tests'))).dy,
+        greaterThan(tester.getTopLeft(find.text('Pages')).dy),
+        reason: 'the hint sits under the pages, where tests would be');
     expect(find.text('Other tests'), findsNothing);
   });
 

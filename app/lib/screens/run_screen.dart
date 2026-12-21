@@ -10,6 +10,7 @@ import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'page_strip.dart';
+import 'paths.dart';
 import 'report_screen.dart';
 import 'variant_grid.dart';
 
@@ -101,7 +102,7 @@ class _RunScreenState extends ConsumerState<RunScreen> {
           icon: const Icon(Icons.arrow_back),
           onPressed: busy ? null : widget.onClose,
         ),
-        title: Text('Run — ${widget.testPath}',
+        title: Text('Run: ${testNameOf(widget.testPath)}',
             style: FuzzText.title.copyWith(color: c.textPrimary)),
         actions: [
           if (busy)
@@ -130,13 +131,26 @@ class _RunScreenState extends ConsumerState<RunScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(widget.project.name,
+                          Text(testNameOf(widget.testPath),
                               style: FuzzText.title
                                   .copyWith(color: c.textPrimary)),
                           const SizedBox(height: 2),
-                          Text(widget.testPath,
-                              style: FuzzText.mono
-                                  .copyWith(color: c.textSecondary)),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(widget.project.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: FuzzText.caption
+                                        .copyWith(color: c.textSecondary)),
+                              ),
+                              const SizedBox(width: 4),
+                              RevealPath(
+                                key: const Key('reveal-test'),
+                                path: resolveInProject(widget.project.path, widget.testPath),
+                                label: 'Test file',
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -338,7 +352,7 @@ class _LiveResultView extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text('${captures.length} captures',
+            Text(captures.length == 1 ? '1 capture' : '${captures.length} captures',
                 style: FuzzText.body.copyWith(color: c.textPrimary)),
             const SizedBox(width: 16),
             if (security.isNotEmpty) ...[
@@ -354,7 +368,7 @@ class _LiveResultView extends StatelessWidget {
             if (_hasErrors)
               VerdictBadge.outcome(context, 'error', text: _errorSummary())
             else if (state.isTerminal)
-              _pill(context, 'no errors collected',
+              _pill(context, 'no errors',
                   bg: c.surface1, fg: c.textMuted),
             if (findings > 0) ...[
               const SizedBox(width: 8),
@@ -385,14 +399,7 @@ class _LiveResultView extends StatelessWidget {
             ],
             const Spacer(),
             if (result != null)
-              Flexible(
-                child: Text(
-                  result.runDir,
-                  style: FuzzText.mono.copyWith(color: c.textMuted),
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                ),
-              ),
+              RevealPath(key: const Key('reveal-run'), path: result.runDir, label: 'Run folder'),
           ],
         ),
         const SizedBox(height: FuzzSpace.md),
@@ -487,14 +494,9 @@ class _CaptureTile extends StatelessWidget {
                 whereLabel(capture.stepIndex, capture.viewport, capture.variant),
                 style: FuzzText.caption.copyWith(color: c.textMuted),
               ),
+              const Spacer(),
+              RevealPath(path: capture.screenshotPath),
             ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            capture.screenshotPath,
-            style: FuzzText.mono.copyWith(color: c.textMuted, fontSize: 11),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 8),
           ClipRRect(

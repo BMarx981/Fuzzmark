@@ -161,6 +161,23 @@ void main() {
     await _settle(tester);
     expect(find.text('needs a login'), findsOneWidget);
     expect(find.textContaining('1 page asked for a login. Log in above'), findsOneWidget);
+    expect(find.text('Not logged in'), findsOneWidget, reason: 'the card stays where a login is needed');
+    expect(find.byKey(const Key('settings-log-in')), findsNothing);
+  });
+
+  testWidgets('a scanned site with no login has Log in beside Settings, not a card', (tester) async {
+    final engine = _Engine()
+      ..siteMap = {
+        'base_url': _base,
+        'pages': [_page(''), _page('about')],
+      };
+    await _pumpScan(tester, engine, project: {..._anonymous, 'scan': 'scan.json'});
+    await _settle(tester);
+    expect(find.text('Not logged in'), findsNothing);
+    expect(find.textContaining('no login'), findsOneWidget);
+    expect(find.byKey(const Key('settings-log-in')), findsOneWidget);
+    await _openBrowser(tester, engine);
+    expect(engine.calls.firstWhere((c) => c.$1 == '/api/jobs/login').$2['login_url'], '${_base}login');
   });
 
   testWidgets('an expired login is called out', (tester) async {

@@ -230,7 +230,8 @@ void main() {
             tester.getTopLeft(find.text('sql-error')).dy,
         isTrue);
     expect(find.text('stored'), findsOneWidget);
-    expect(find.text('fired on https://site.test/contact'), findsOneWidget);
+    expect(find.text('fired on /contact'), findsOneWidget);
+    expect(find.byTooltip('https://site.test/contact'), findsWidgets);
     expect(find.text('[mariadb-syntax] You have an error in your SQL syntax'), findsOneWidget);
     expect(find.text('script tag'), findsNWidgets(2));
     expect(find.textContaining('not proven safe'), findsOneWidget);

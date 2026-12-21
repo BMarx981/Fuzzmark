@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/paths.dart';
 import 'package:fuzzmark_app/screens/report_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -91,13 +92,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No baselines yet: approving saves them in baselines/ beside the project.'),
         findsOneWidget);
+    expect(find.byKey(const Key('first-run-note')), findsOneWidget,
+        reason: 'a capture with no baseline says approving makes it one');
+    expect(find.text('Baseline'), findsNothing, reason: 'no empty baseline box beside it');
+    expect(find.text('Report: home'), findsOneWidget);
     final approve = find.widgetWithText(FilledButton, 'Approve 1');
     expect(tester.widget<FilledButton>(approve).onPressed, isNotNull);
 
     await tester.tap(approve);
     await tester.pumpAndSettle();
     expect(engine.approvals.single['captures'], ['home']);
-    expect(find.text('Approved 1 captures · saved in baselines/ beside the project'), findsOneWidget);
-    expect(find.text('Baselines: /work/site/baselines'), findsOneWidget);
+    expect(find.text('Approved 1 capture · saved in baselines/ beside the project'), findsOneWidget);
+    final reveal = tester.widget<RevealPath>(find.byKey(const Key('reveal-baselines')));
+    expect(reveal.path, '/work/site/baselines');
+    expect(find.text('/work/site/baselines'), findsNothing);
   });
 }

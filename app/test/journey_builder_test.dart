@@ -482,7 +482,7 @@ void main() {
     expect(find.text('Click "Read the posts"'), findsOneWidget);
     expect(find.text('capture: home-journey-2-posts'), findsOneWidget);
     expect(find.text('3  > you are here (/posts)'), findsOneWidget);
-    expect(find.text('item 1 of 3 in a list'), findsOneWidget);
+    expect(find.textContaining('item 1 of 3 in a list'), findsOneWidget);
   });
 
   testWidgets('a list item asks once: this item by default, or this position', (tester) async {
@@ -538,6 +538,21 @@ void main() {
     expect(find.text('Choose "bug" in "Topic"'), findsOneWidget);
     expect(find.text('Check "I agree"'), findsOneWidget);
     expect(find.textContaining('capture: '), findsOneWidget, reason: 'no new page, no new capture');
+  });
+
+  testWidgets('the add buttons sit two to a row, with Test this form across the pane', (tester) async {
+    await _open(tester);
+    final widths = [
+      for (final k in ['Scroll', 'Wait', 'Capture', 'Check text'])
+        tester.getSize(find.byKey(Key('add-$k'))).width,
+    ];
+    expect(widths.toSet().length, 1, reason: 'the four small buttons are one width');
+    expect(tester.getTopLeft(find.byKey(const Key('add-Scroll'))).dy,
+        tester.getTopLeft(find.byKey(const Key('add-Capture'))).dy);
+    expect(tester.getTopLeft(find.byKey(const Key('add-Wait'))).dy,
+        greaterThan(tester.getTopLeft(find.byKey(const Key('add-Scroll'))).dy));
+    expect(tester.getSize(find.byKey(const Key('add-Test this form'))).width,
+        greaterThan(widths.first * 2));
   });
 
   testWidgets('scroll and wait run in the walk; capture and check text are kept for the save', (tester) async {

@@ -256,9 +256,13 @@ class _SecurityRow extends StatelessWidget {
               ],
             ),
           ),
-          Text(
-            '${f.stored ? 'fired on ' : 'on '}${f.url}',
-            style: muted,
+          Tooltip(
+            key: const Key('security-url'),
+            message: _readableUrl(f.url),
+            child: Text(
+              '${f.stored ? 'fired on ' : 'on '}${shortPageUrl(f.url)}',
+              style: muted,
+            ),
           ),
           Text(
             '${f.rule != null ? '[${f.rule}] ' : ''}${f.evidence}',
@@ -549,6 +553,72 @@ String blockedLabel(int count) =>
 String sandboxLabel(int count) =>
     count == 1 ? '1 sent to sandbox' : '$count sent to sandbox';
 
+/// What each signal that decided an outcome means, in words. The engine's
+/// code stays in a tooltip.
+const _ruleText = {
+  '5xx': 'the server answered with an error',
+  'success-selector': 'the success element appeared',
+  'success-text': 'the success text appeared',
+  'native-invalid': 'the browser marked the field invalid',
+  'aria-invalid': 'the site marked the field invalid',
+  'scripted-invalid': 'the form\'s script refused the value',
+  'described-error': 'an error message appeared by the field',
+  'url-changed': 'the page moved on',
+  'form-gone': 'the form went away',
+  'drupal-fatal': 'Drupal showed its error page',
+  'wordpress-fatal': 'WordPress showed its error page',
+  'php-fatal': 'a PHP error was printed in the page',
+  'cf7-sent': 'Contact Form 7 said the message was sent',
+};
+
+/// A page address short enough for one line: its path, with `?…` when it
+/// carries a query, and only the file name of a local file. The full
+/// address goes in a tooltip.
+String shortPageUrl(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null || !u.hasScheme) return url;
+  final path = u.scheme == 'file'
+      ? '/${u.pathSegments.isEmpty ? '' : u.pathSegments.last}'
+      : (u.path.isEmpty ? '/' : u.path);
+  return u.hasQuery ? '$path?…' : path;
+}
+
+String _readableUrl(String url) {
+  try {
+    return Uri.decodeFull(url);
+  } on ArgumentError {
+    return url;
+  }
+}
+
+/// What each kind of check after the clicks looks for, in words.
+const checkLabels = {
+  'text_visible': 'Text is visible',
+  'url': 'URL contains',
+  'element_visible': 'Element is visible',
+  'element_hidden': 'Element is hidden',
+  'field_invalid': 'Field is marked invalid',
+  'response_status': 'Response status is',
+  'no_console_errors': 'No console errors',
+};
+
+/// A check kind in words; one the app doesn't know is shown as named.
+String checkLabel(String check) => checkLabels[check] ?? check;
+
+/// A signal in words; one the app doesn't know is shown as the engine
+/// named it.
+String ruleLabel(String rule) => _ruleText[rule] ?? rule;
+
+/// The line under an outcome: the engine's own reason when it gave one,
+/// else the signal in words and what it saw.
+String outcomeDetail({String? rule, String? reason, String? evidence}) {
+  if (reason != null) return evidence == null ? reason : '$reason: $evidence';
+  return [
+    if (rule != null) ruleLabel(rule),
+    ?evidence,
+  ].join(': ');
+}
+
 const _verdictText = {
   'pass': 'as expected',
   'accepted-invalid': 'accepted invalid input',
@@ -583,11 +653,7 @@ class _OutcomeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.fuzz;
     final o = outcome;
-    final detail = [
-      if (o.rule != null) '[${o.rule}]',
-      if (o.reason != null) o.reason!,
-      if (o.evidence != null) o.evidence!,
-    ].join(' ');
+    final detail = outcomeDetail(rule: o.rule, reason: o.reason, evidence: o.evidence);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
@@ -649,9 +715,12 @@ class _OutcomeRow extends StatelessWidget {
           if (detail.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                detail,
-                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              child: Tooltip(
+                message: o.rule == null ? detail : 'Signal: ${o.rule}',
+                child: Text(
+                  detail,
+                  style: FuzzText.caption.copyWith(color: c.textSecondary),
+                ),
               ),
             ),
         ],
@@ -680,13 +749,18 @@ class _AssertionRow extends StatelessWidget {
             'step ${a.stepIndex}${a.viewport != null ? " · ${a.viewport}" : ""}',
             style: FuzzText.caption.copyWith(color: c.textMuted),
           ),
-          Text(
-            a.check,
-            style: FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12),
+          Tooltip(
+            message: a.check,
+            child: Text(
+              checkLabel(a.check),
+              style: FuzzText.label.copyWith(color: c.textPrimary, fontWeight: FontWeight.w500),
+            ),
           ),
           outcomeBadge(context, a.verdict),
           Text(
-            a.message,
+            a.message.startsWith('${a.check}: ')
+                ? a.message.substring(a.check.length + 2)
+                : a.message,
             style: FuzzText.caption.copyWith(color: c.textSecondary),
           ),
         ],

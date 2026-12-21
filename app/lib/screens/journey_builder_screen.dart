@@ -10,6 +10,7 @@ import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'form_choice_dialog.dart';
+import 'page_picture.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
 
 /// Builds a journey by walking the site: the steps on the left, the page the
@@ -45,6 +46,30 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
 }
 
 class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
+  /// How far down each page picture its content goes, by screenshot path.
+  final _contentFractions = <String, double?>{};
+
+  /// The height of [page] worth showing, in page pixels. Reads the
+  /// screenshot the first time; until then the whole page shows.
+  double _shownHeight(WalkPage page) {
+    if (!_contentFractions.containsKey(page.screenshot)) {
+      _contentFractions[page.screenshot] = null;
+      contentFraction(page.screenshot).then((f) {
+        if (mounted && f != null) setState(() => _contentFractions[page.screenshot] = f);
+      });
+    }
+    return shownPageHeight(
+      pageHeight: page.height,
+      fraction: _contentFractions[page.screenshot],
+      elementBottoms: [
+        for (final cta in page.ctas)
+          if (cta.box case final b?) b.y + b.height,
+        for (final f in page.fields)
+          if (f.box case final b?) b.y + b.height,
+      ],
+    );
+  }
+
   late final FuzzmarkApi _api = ref.read(apiProvider);
   late final Journey _journey = switch (widget.idea) {
     final idea? => Journey.fromIdea(idea),
@@ -548,39 +573,39 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         const SizedBox(height: FuzzSpace.lg),
         Text('ADD', style: FuzzText.label.copyWith(color: c.textMuted)),
         const SizedBox(height: FuzzSpace.sm),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _canAdd
-                  ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'})
-                  : null,
-              icon: const Icon(Icons.vertical_align_bottom, size: 16),
-              label: const Text('Scroll'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _canAdd ? () => _addLocal(null) : null,
-              icon: const Icon(Icons.photo_camera_outlined, size: 16),
-              label: const Text('Capture'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _canAdd ? _addCheckText : null,
-              icon: const Icon(Icons.text_fields, size: 16),
-              label: const Text('Check text'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _canAdd ? _addWait : null,
-              icon: const Icon(Icons.hourglass_empty, size: 16),
-              label: const Text('Wait'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _canAdd && _page!.fields.isNotEmpty ? _testForm : null,
-              icon: const Icon(Icons.edit_note, size: 16),
-              label: const Text('Test this form'),
-            ),
-          ],
-        ),
+        LayoutBuilder(builder: (context, box) {
+          final half = (box.maxWidth - 8) / 2;
+          Widget add(String label, IconData icon, VoidCallback? onPressed) => SizedBox(
+                width: half,
+                child: OutlinedButton.icon(
+                  key: Key('add-$label'),
+                  style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft),
+                  onPressed: onPressed,
+                  icon: Icon(icon, size: 16),
+                  label: Text(label, overflow: TextOverflow.ellipsis),
+                ),
+              );
+          return Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              add('Scroll', Icons.vertical_align_bottom,
+                  _canAdd ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'}) : null),
+              add('Capture', Icons.photo_camera_outlined, _canAdd ? () => _addLocal(null) : null),
+              add('Check text', Icons.text_fields, _canAdd ? _addCheckText : null),
+              add('Wait', Icons.hourglass_empty, _canAdd ? _addWait : null),
+              SizedBox(
+                width: box.maxWidth,
+                child: OutlinedButton.icon(
+                  key: const Key('add-Test this form'),
+                  onPressed: _canAdd && _page!.fields.isNotEmpty ? _testForm : null,
+                  icon: const Icon(Icons.edit_note, size: 16),
+                  label: const Text('Test this form'),
+                ),
+              ),
+            ],
+          );
+        }),
         const SizedBox(height: FuzzSpace.lg),
         Align(
           alignment: Alignment.centerLeft,
@@ -708,14 +733,28 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             ],
           ),
         ),
-        Expanded(flex: 3, child: _picture(context, page)),
-        Divider(height: 1, thickness: 0.5, color: c.border),
-        Expanded(flex: 2, child: _elementLists(context, page)),
+        Expanded(
+          child: LayoutBuilder(builder: (context, box) {
+            final shown = _shownHeight(page);
+            final scale = page.width > 0 ? (box.maxWidth - 32) / page.width : 1.0;
+            final pane = (shown * scale + 16).clamp(0.0, box.maxHeight * 0.6);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(height: pane, child: _picture(context, page, shown)),
+                Divider(height: 1, thickness: 0.5, color: c.border),
+                Expanded(child: _elementLists(context, page)),
+              ],
+            );
+          }),
+        ),
       ],
     );
   }
 
-  Widget _picture(BuildContext context, WalkPage page) {
+  /// The page's picture down to [shown] page pixels, with an outline on
+  /// every element that can be clicked or filled.
+  Widget _picture(BuildContext context, WalkPage page, double shown) {
     final c = context.fuzz;
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth - 32;
@@ -729,11 +768,21 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             child: _Outline(key: ValueKey(key), label: label, enabled: _canAdd, onTap: onTap),
           );
       return SingleChildScrollView(
+        key: const Key('page-picture'),
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: SizedBox(
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: c.border, width: 0.5),
+            borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
+          ),
+          clipBehavior: Clip.antiAlias,
           width: width,
-          height: page.height * scale,
-          child: Stack(
+          height: shown * scale,
+          child: OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: page.height * scale,
+            maxHeight: page.height * scale,
+            child: Stack(
             children: [
               Positioned.fill(
                 child: Image.file(
@@ -750,6 +799,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
                   outline('outline-${field.selector}', box, _fieldName(field),
                       () => _useField(field)),
             ],
+            ),
           ),
         ),
       );
@@ -789,14 +839,18 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             dense: true,
             enabled: _canAdd && !cta.disabled,
             title: Text(_ctaName(cta)),
-            subtitle: Text(switch (cta.list) {
-              final list? => 'item ${list.index} of ${list.count} in a list',
-              _ when cta.disabled => '${cta.kind}, disabled',
-              _ => cta.kind,
-            }),
-            trailing: cta.href == null
-                ? null
-                : Text(cta.href!, style: FuzzText.caption.copyWith(color: c.textMuted)),
+            subtitle: Text(
+              [
+                switch (cta.list) {
+                  final list? => 'item ${list.index} of ${list.count} in a list',
+                  _ when cta.disabled => '${cta.kind}, disabled',
+                  _ => cta.kind,
+                },
+                ?cta.href,
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             onTap: () => _clickCta(cta),
           ),
         const SizedBox(height: FuzzSpace.md),

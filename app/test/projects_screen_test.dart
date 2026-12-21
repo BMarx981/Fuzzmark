@@ -92,6 +92,7 @@ Future<void> _pumpProjects(
   RecentProjects recents, {
   void Function(FuzzmarkProject, bool)? onStart,
   void Function(FuzzmarkProject)? onOpen,
+  String? root,
 }) async {
   tester.view.physicalSize = const Size(1200, 900);
   tester.view.devicePixelRatio = 1;
@@ -100,6 +101,7 @@ Future<void> _pumpProjects(
     overrides: [
       apiProvider.overrideWithValue(engine.api()),
       recentsProvider.overrideWithValue(recents),
+      if (root != null) projectsRootProvider.overrideWithValue(root),
     ],
     child: MaterialApp(
       theme: buildLightTheme(),
@@ -147,6 +149,17 @@ void main() {
     expect(find.textContaining('Creates ~/Fuzzmark/fuzzmark-drupal.ddev.site and scans it'),
         findsOneWidget);
     expect(find.textContaining('Name and folder can be changed later'), findsOneWidget);
+  });
+
+  testWidgets('a long projects folder is cut in the middle, with the whole path in a tooltip',
+      (tester) async {
+    const root = '/private/var/folders/xy/abcdefghijklmnopqrstuvwxyz/T/fuzzmark-it-6u8w5Y';
+    await _pumpProjects(tester, _Engine(), await _recents(const []), root: root);
+    final caption = tester.widget<Text>(find.byKey(const Key('start-caption'))).data!;
+    expect(caption, isNot(contains(root)));
+    expect(caption, contains('…/'));
+    expect(caption, contains('/fuzzmark-it-6u8w5Y'));
+    expect(find.byTooltip(root), findsOneWidget);
   });
 
   testWidgets('Start makes the project, remembers it, and asks for its first scan',

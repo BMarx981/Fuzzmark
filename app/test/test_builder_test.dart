@@ -10,6 +10,7 @@ import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
+import 'package:fuzzmark_app/theme/fuzzmark_tokens.dart';
 
 const _projectPath = '/work/site/project.json';
 const _pageUrl = 'https://site.test/contact';
@@ -317,6 +318,27 @@ void main() {
     final kinds = (test['flow'] as List).map((s) => (s as Map)['kind']).toList();
     expect(kinds, ['visit', 'fill', 'fill', 'interact', 'expect', 'capture']);
     expect((test['flow'] as List)[4], {'kind': 'expect', 'check': 'text_visible', 'text': 'Thanks'});
+  });
+
+  testWidgets('the builder names things in words and shows values in the code font', (tester) async {
+    await _open(tester);
+    expect(find.text('New test'), findsOneWidget);
+    expect(find.text('BUTTONS AND LINKS'), findsOneWidget);
+    expect(find.text('CTAS'), findsNothing);
+    expect(find.text('d0'), findsNothing);
+    expect(find.textContaining('clickable'), findsWidgets);
+    expect(find.text('email field'), findsOneWidget);
+    expect(find.text('text field'), findsWidgets);
+    expect(find.text('input/email'), findsNothing);
+
+    final value = tester.widget<TextField>(find.byKey(const ValueKey('value-#email')));
+    expect(value.style!.fontFamily, FuzzFonts.mono);
+    expect(value.style!.fontSize, 13);
+
+    await tester.tap(find.text('Add check'));
+    await tester.pump();
+    expect(find.text('Text is visible'), findsOneWidget);
+    expect(find.text('text_visible'), findsNothing);
   });
 
   testWidgets('typing a different value clears the expectation', (tester) async {

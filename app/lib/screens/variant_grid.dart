@@ -347,7 +347,7 @@ class VariantGrid extends StatelessWidget {
                   Text(r.status == 'ran' ? 'not judged' : '–',
                       style: FuzzText.caption.copyWith(color: c.textMuted)),
                 if (r.outcome != null)
-                  Text('${r.outcome}${r.rule != null ? ' [${r.rule}]' : ''}',
+                  Text('${r.outcome}${r.rule != null ? ': ${ruleLabel(r.rule!)}' : ''}',
                       style: FuzzText.caption.copyWith(color: c.textMuted)),
               ],
             ),

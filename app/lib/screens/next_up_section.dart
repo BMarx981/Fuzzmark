@@ -12,7 +12,11 @@ class NextUpSection extends StatelessWidget {
     required this.next,
     required this.onAction,
     this.loading = false,
+    this.scanning = false,
   });
+
+  /// Whether a scan is running, so an empty list only means it isn't done.
+  final bool scanning;
 
   /// Null while the first answer is loading or when it could not be read.
   final NextUp? next;
@@ -50,6 +54,15 @@ class NextUpSection extends StatelessWidget {
                           'Could not read what to do next.',
                           style: FuzzText.caption.copyWith(color: c.textMuted),
                         ),
+                )
+              : next.items.isEmpty && scanning
+              ? Padding(
+                  key: const Key('next-scanning'),
+                  padding: const EdgeInsets.all(FuzzSpace.md),
+                  child: Text(
+                    'Forms to test show up here as the scan finds them.',
+                    style: FuzzText.body.copyWith(color: c.textSecondary),
+                  ),
                 )
               : next.items.isEmpty
               ? Padding(

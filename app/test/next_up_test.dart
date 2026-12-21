@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/login_panel.dart';
+import 'package:fuzzmark_app/screens/next_up_section.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/report_screen.dart';
 import 'package:fuzzmark_app/screens/run_screen.dart';
@@ -234,6 +235,22 @@ void main() {
     await _pump(tester, engine);
     expect(find.byKey(const Key('next-empty')), findsOneWidget);
     expect(find.byKey(const Key('next-more')), findsNothing);
+  });
+
+  testWidgets('during a scan an empty list says forms show up as found', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildLightTheme(),
+      home: Scaffold(
+        body: NextUpSection(
+          next: NextUp.fromJson(const {'items': [], 'more': 0}),
+          scanning: true,
+          onAction: (_) {},
+        ),
+      ),
+    ));
+    expect(find.byKey(const Key('next-scanning')), findsOneWidget);
+    expect(find.byKey(const Key('next-empty')), findsNothing);
+    expect(find.textContaining('Nothing waiting'), findsNothing);
   });
 
   testWidgets('a list the engine cannot read leaves the rest of the screen', (tester) async {

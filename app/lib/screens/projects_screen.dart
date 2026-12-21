@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../state/appearance.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'paths.dart';
 
 /// Where "Start" makes projects; empty means the engine's `~/Fuzzmark`.
 const projectsRootOverride = String.fromEnvironment('FUZZMARK_PROJECTS_ROOT');
@@ -177,7 +179,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
 
   String _startCaption() {
     final override = ref.watch(projectsRootProvider);
-    final root = override.isEmpty ? '~/Fuzzmark' : override;
+    final root = override.isEmpty ? '~/Fuzzmark' : middleShort(homeShort(override), max: 40);
     final folder = startFolderFor(_url.text);
     if (folder == null) {
       return 'Type the address of a site you can test, such as '
@@ -222,6 +224,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2, color: c.accentFill),
               ),
             ),
+          const AppearanceMenu(),
+          const SizedBox(width: 8),
         ],
       ),
       body: Center(
@@ -265,10 +269,15 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: Text(
-                        _startCaption(),
-                        key: const Key('start-caption'),
-                        style: FuzzText.caption.copyWith(color: c.textSecondary),
+                      child: Tooltip(
+                        message: ref.watch(projectsRootProvider).isEmpty
+                            ? '~/Fuzzmark'
+                            : ref.watch(projectsRootProvider),
+                        child: Text(
+                          _startCaption(),
+                          key: const Key('start-caption'),
+                          style: FuzzText.caption.copyWith(color: c.textSecondary),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
