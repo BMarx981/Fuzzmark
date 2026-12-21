@@ -661,7 +661,7 @@ class _EntryCard extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: c.surface1,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
         ),
         child: Text(
           'no baseline',
@@ -674,7 +674,7 @@ class _EntryCard extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: c.surface1,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
         ),
         child: Text(
           'file missing',
@@ -683,7 +683,7 @@ class _EntryCard extends StatelessWidget {
       );
     } else {
       body = ClipRRect(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
         child: Image.file(File(path), fit: BoxFit.fitWidth),
       );
     }

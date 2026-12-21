@@ -160,6 +160,7 @@ Future<void> _pumpApp(WidgetTester tester, FuzzmarkApi api, String root) async {
 /// Types [url] into Start and waits for the scan it starts to finish.
 Future<void> _startAndScan(WidgetTester tester, String url) async {
   await _waitFor(tester, find.byKey(const Key('start-url')));
+  await _shot(tester, '0-home');
   await tester.enterText(find.byKey(const Key('start-url')), url);
   await tester.pump();
   await _tap(tester, find.byKey(const Key('start-go')));

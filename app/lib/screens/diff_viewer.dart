@@ -193,7 +193,7 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
               return Container(
                 decoration: BoxDecoration(
                   color: c.surface1,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
                   border: Border.all(color: c.border, width: 0.5),
                 ),
                 clipBehavior: Clip.antiAlias,
@@ -305,7 +305,7 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
           child: Container(
             decoration: BoxDecoration(
               color: c.surface1,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
               border: Border.all(color: c.border, width: 0.5),
             ),
             clipBehavior: Clip.antiAlias,
@@ -346,7 +346,7 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: c.surface1,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
         border: Border.all(color: c.border, width: 0.5),
       ),
       child: Text(message,

@@ -103,13 +103,13 @@ class _StripCard extends StatelessWidget {
           DecoratedBox(
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
               border: Border.all(
                 color: item.isStop ? c.dangerText : c.border,
                 width: item.isStop ? 2 : 0.5,
               ),
             ),
-            child: ClipRRect(borderRadius: BorderRadius.circular(4), child: picture),
+            child: ClipRRect(borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius), child: picture),
           ),
           const SizedBox(height: 4),
           if (item.isStop) ...[

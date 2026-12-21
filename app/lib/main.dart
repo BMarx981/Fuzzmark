@@ -90,7 +90,11 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
       },
       theme: buildLightTheme(),
       darkTheme: buildDarkTheme(),
-      themeMode: ThemeMode.system,
+      themeMode: switch (const String.fromEnvironment('FUZZMARK_THEME')) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      },
       home: boot.when(
         loading: () =>
             const _BootScreen(message: 'Starting fuzzmark engine…'),

@@ -501,7 +501,7 @@ class _CaptureTile extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
             child: Image.file(
               file,
               fit: BoxFit.fitWidth,

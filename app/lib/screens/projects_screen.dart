@@ -200,7 +200,18 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
-        title: Text('Fuzzmark', style: FuzzText.title.copyWith(color: c.textPrimary)),
+        title: Row(
+          key: const Key('home-brand'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset('assets/logo.png',
+                width: 28, height: 28, semanticLabel: 'Fuzzmark logo'),
+            const SizedBox(width: 10),
+            Text('Fuzzmark',
+                style: FuzzText.title.copyWith(
+                    color: c.textPrimary, fontSize: 18, fontWeight: FontWeight.w700)),
+          ],
+        ),
         actions: [
           if (_busy)
             Padding(

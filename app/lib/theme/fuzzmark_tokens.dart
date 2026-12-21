@@ -48,52 +48,56 @@ class FuzzColors extends ThemeExtension<FuzzColors> {
     required this.diff,
   });
 
+  /// The logo's own colors: its navy tile and its cyan mark.
+  static const logoNavy = Color(0xFF021442);
+  static const logoCyan = Color(0xFF38E1FD);
+
   static const light = FuzzColors(
-    surface0: Color(0xFFF0EDE6),
-    surface1: Color(0xFFF7F5F0),
+    surface0: Color(0xFFF2F4F7),
+    surface1: Color(0xFFF8F9FB),
     surface2: Color(0xFFFFFFFF),
-    border: Color(0xFFE6E3DB),
-    borderStrong: Color(0xFFD3D1C7),
-    textPrimary: Color(0xFF2C2C2A),
-    textSecondary: Color(0xFF5F5E5A),
-    textMuted: Color(0xFF888780),
-    accentBg: Color(0xFFE6F1FB),
-    accentText: Color(0xFF185FA5),
-    accentFill: Color(0xFF378ADD),
+    border: Color(0xFFE3E7ED),
+    borderStrong: Color(0xFFCDD3DC),
+    textPrimary: Color(0xFF141A26),
+    textSecondary: Color(0xFF4A5263),
+    textMuted: Color(0xFF646C7E),
+    accentBg: Color(0xFFE0F5F9),
+    accentText: Color(0xFF0B6A80),
+    accentFill: Color(0xFF0E7490),
     onAccent: Color(0xFFFFFFFF),
-    successBg: Color(0xFFEAF3DE),
-    successText: Color(0xFF3B6D11),
-    warningBg: Color(0xFFFAEEDA),
-    warningText: Color(0xFF854F0B),
-    dangerBg: Color(0xFFFCEBEB),
-    dangerText: Color(0xFFA32D2D),
-    dangerFill: Color(0xFFE24B4A),
+    successBg: Color(0xFFE3F4E1),
+    successText: Color(0xFF2B6A1C),
+    warningBg: Color(0xFFFBF0D6),
+    warningText: Color(0xFF734D00),
+    dangerBg: Color(0xFFFBE4E2),
+    dangerText: Color(0xFFA0241C),
+    dangerFill: Color(0xFFC0392B),
     onDanger: Color(0xFFFFFFFF),
     diff: Color(0xFFD4537E),
   );
 
   static const dark = FuzzColors(
-    surface0: Color(0xFF1A1A18),
-    surface1: Color(0xFF262624),
-    surface2: Color(0xFF2F2F2C),
-    border: Color(0xFF3A3A36),
-    borderStrong: Color(0xFF4B4B46),
-    textPrimary: Color(0xFFECEAE3),
-    textSecondary: Color(0xFFB4B2A9),
-    textMuted: Color(0xFF87867F),
-    accentBg: Color(0xFF0C447C),
-    accentText: Color(0xFF85B7EB),
-    accentFill: Color(0xFF378ADD),
-    onAccent: Color(0xFFFFFFFF),
-    successBg: Color(0xFF27500A),
-    successText: Color(0xFFC0DD97),
-    warningBg: Color(0xFF633806),
-    warningText: Color(0xFFFAC775),
-    dangerBg: Color(0xFF791F1F),
-    dangerText: Color(0xFFF7C1C1),
-    dangerFill: Color(0xFFE24B4A),
-    onDanger: Color(0xFFFFFFFF),
-    diff: Color(0xFFD4537E),
+    surface0: Color(0xFF0B1222),
+    surface1: Color(0xFF111A2E),
+    surface2: Color(0xFF172238),
+    border: Color(0xFF24304A),
+    borderStrong: Color(0xFF33405E),
+    textPrimary: Color(0xFFE8ECF4),
+    textSecondary: Color(0xFFB3BCCD),
+    textMuted: Color(0xFF8C96AA),
+    accentBg: Color(0xFF0B3B47),
+    accentText: Color(0xFF67E8F9),
+    accentFill: logoCyan,
+    onAccent: logoNavy,
+    successBg: Color(0xFF16391B),
+    successText: Color(0xFFA6E3A1),
+    warningBg: Color(0xFF463207),
+    warningText: Color(0xFFF5CF7A),
+    dangerBg: Color(0xFF561915),
+    dangerText: Color(0xFFF6B4AE),
+    dangerFill: Color(0xFFF2766B),
+    onDanger: Color(0xFF240806),
+    diff: Color(0xFFE06A93),
   );
 
   @override
@@ -181,31 +185,64 @@ class FuzzSpace {
   static const double md = 12;
   static const double lg = 16;
   static const double xl = 20;
-  static const double radius = 8;
-  static const double radiusCard = 12;
+  static const double radius = 10;
+  static const double radiusCard = 16;
+  static const double radiusBadge = 8;
   static const Radius cardRadius = Radius.circular(radiusCard);
   static const Radius controlRadius = Radius.circular(radius);
+  static const Radius badgeRadius = Radius.circular(radiusBadge);
+  static const Radius pillRadius = Radius.circular(999);
+}
+
+/// The typefaces: Geist for the interface, Geist Mono for values,
+/// selectors, and payloads. Both are bundled under `assets/fonts`.
+class FuzzFonts {
+  const FuzzFonts._();
+  static const String sans = 'Geist';
+  static const String mono = 'GeistMono';
+  static const List<String> monoFallback = ['SF Mono', 'Menlo', 'monospace'];
 }
 
 class FuzzText {
   const FuzzText._();
-  static const TextStyle title =
-      TextStyle(fontSize: 16, fontWeight: FontWeight.w500, height: 1.3);
-  static const TextStyle heading =
-      TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.4);
-  static const TextStyle body =
-      TextStyle(fontSize: 13, fontWeight: FontWeight.w400, height: 1.5);
-  static const TextStyle label =
-      TextStyle(fontSize: 12.5, fontWeight: FontWeight.w400, height: 1.4);
-  static const TextStyle caption =
-      TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400, height: 1.4);
-  static const TextStyle metric =
-      TextStyle(fontSize: 22, fontWeight: FontWeight.w500, height: 1.1);
+  static const TextStyle title = TextStyle(
+      fontFamily: FuzzFonts.sans,
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+      letterSpacing: -0.1);
+  static const TextStyle heading = TextStyle(
+      fontFamily: FuzzFonts.sans,
+      fontSize: 14,
+      fontWeight: FontWeight.w500,
+      height: 1.4);
+  static const TextStyle body = TextStyle(
+      fontFamily: FuzzFonts.sans,
+      fontSize: 13,
+      fontWeight: FontWeight.w400,
+      height: 1.5);
+  static const TextStyle label = TextStyle(
+      fontFamily: FuzzFonts.sans,
+      fontSize: 12.5,
+      fontWeight: FontWeight.w400,
+      height: 1.4);
+  static const TextStyle caption = TextStyle(
+      fontFamily: FuzzFonts.sans,
+      fontSize: 11.5,
+      fontWeight: FontWeight.w400,
+      height: 1.4);
+  static const TextStyle metric = TextStyle(
+      fontFamily: FuzzFonts.sans,
+      fontSize: 22,
+      fontWeight: FontWeight.w600,
+      height: 1.1,
+      letterSpacing: -0.3);
   static const TextStyle mono = TextStyle(
+    fontFamily: FuzzFonts.mono,
     fontSize: 12,
     fontWeight: FontWeight.w400,
     height: 1.4,
-    fontFamilyFallback: ['monospace'],
+    fontFamilyFallback: FuzzFonts.monoFallback,
   );
 }
 
@@ -213,11 +250,3 @@ extension FuzzTheme on BuildContext {
   FuzzColors get fuzz => Theme.of(this).extension<FuzzColors>()!;
 }
 
-ThemeData fuzzTheme(Brightness brightness) {
-  final colors = brightness == Brightness.dark ? FuzzColors.dark : FuzzColors.light;
-  return ThemeData(
-    brightness: brightness,
-    scaffoldBackgroundColor: colors.surface0,
-    extensions: [colors],
-  );
-}

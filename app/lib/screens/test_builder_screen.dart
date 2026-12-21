@@ -921,7 +921,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: c.accentBg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
       ),
       child: Text(
         count == 1 ? '1 CTA' : '$count CTAs',

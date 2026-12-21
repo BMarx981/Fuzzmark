@@ -46,7 +46,7 @@ class StatusBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+        borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -76,7 +76,7 @@ class SeverityBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+        borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
         border: bordered ? Border.all(color: c.border, width: 0.5) : null,
       ),
       child: Text(severity.label, style: FuzzText.caption.copyWith(color: fg, fontWeight: FontWeight.w500)),
@@ -97,7 +97,7 @@ class MetricCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: c.surface1,
-        borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

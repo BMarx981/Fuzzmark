@@ -124,6 +124,16 @@ void main() {
     });
   });
 
+  testWidgets('the logo and the name head the home screen', (tester) async {
+    await _pumpProjects(tester, _Engine(), await _recents(const []));
+    final brand = find.byKey(const Key('home-brand'));
+    expect(brand, findsOneWidget);
+    expect(find.descendant(of: brand, matching: find.text('Fuzzmark')), findsOneWidget);
+    final logo = tester.widget<Image>(find.descendant(of: brand, matching: find.byType(Image)));
+    expect((logo.image as AssetImage).assetName, 'assets/logo.png');
+    expect(find.bySemanticsLabel('Fuzzmark logo'), findsOneWidget);
+  });
+
   testWidgets('Start is off until an address is typed, and the caption names the folder',
       (tester) async {
     final engine = _Engine();

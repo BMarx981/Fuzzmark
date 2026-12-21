@@ -2,20 +2,33 @@ import 'package:flutter/material.dart';
 
 import 'theme/fuzzmark_tokens.dart';
 
-const _accent = Color(0xFF4A7CFF);
-const _monoFamily = 'monospace';
-
 ThemeData buildLightTheme() => _buildTheme(Brightness.light);
 
 ThemeData buildDarkTheme() => _buildTheme(Brightness.dark);
 
 ThemeData _buildTheme(Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: _accent,
-    brightness: brightness,
-  );
   final fuzz =
       brightness == Brightness.dark ? FuzzColors.dark : FuzzColors.light;
+  final scheme = ColorScheme.fromSeed(
+    seedColor: FuzzColors.logoCyan,
+    brightness: brightness,
+  ).copyWith(
+    primary: fuzz.accentFill,
+    onPrimary: fuzz.onAccent,
+    primaryContainer: fuzz.accentBg,
+    onPrimaryContainer: fuzz.accentText,
+    secondary: fuzz.accentText,
+    surface: fuzz.surface2,
+    onSurface: fuzz.textPrimary,
+    onSurfaceVariant: fuzz.textSecondary,
+    outline: fuzz.borderStrong,
+    outlineVariant: fuzz.border,
+    error: fuzz.dangerFill,
+    onError: fuzz.onDanger,
+  );
+  final base = brightness == Brightness.dark
+      ? Typography.material2021(platform: TargetPlatform.macOS).white
+      : Typography.material2021(platform: TargetPlatform.macOS).black;
 
   const controlShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(FuzzSpace.controlRadius),
@@ -28,16 +41,25 @@ ThemeData _buildTheme(Brightness brightness) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    fontFamily: FuzzFonts.sans,
     scaffoldBackgroundColor: fuzz.surface0,
     canvasColor: fuzz.surface0,
     dividerColor: fuzz.border,
     visualDensity: VisualDensity.adaptivePlatformDensity,
-    textTheme: Typography.material2021(platform: TargetPlatform.macOS)
-        .black
-        .apply(
-          bodyColor: fuzz.textPrimary,
-          displayColor: fuzz.textPrimary,
-        ),
+    textTheme: base.apply(
+      fontFamily: FuzzFonts.sans,
+      bodyColor: fuzz.textPrimary,
+      displayColor: fuzz.textPrimary,
+    ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: fuzz.surface2,
+      foregroundColor: fuzz.textPrimary,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      titleTextStyle: FuzzText.title.copyWith(color: fuzz.textPrimary),
+      shape: Border(bottom: BorderSide(color: fuzz.border, width: 0.5)),
+    ),
     iconTheme: IconThemeData(color: fuzz.textSecondary, size: 18),
     dividerTheme: DividerThemeData(
       color: fuzz.border,
@@ -119,9 +141,7 @@ ThemeData _buildTheme(Brightness brightness) {
       labelStyle: FuzzText.caption.copyWith(color: fuzz.textSecondary),
       secondaryLabelStyle: FuzzText.caption.copyWith(color: fuzz.accentText),
       side: BorderSide(color: fuzz.border, width: 0.5),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(FuzzSpace.controlRadius),
-      ),
+      shape: const StadiumBorder(),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       checkmarkColor: fuzz.accentText,
       showCheckmark: true,
@@ -152,7 +172,7 @@ ThemeData _buildTheme(Brightness brightness) {
       checkColor: WidgetStateProperty.all(fuzz.onAccent),
       side: BorderSide(color: fuzz.borderStrong, width: 1),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(4),
       ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -164,7 +184,9 @@ ThemeData _buildTheme(Brightness brightness) {
     snackBarTheme: SnackBarThemeData(
       backgroundColor: fuzz.textPrimary,
       contentTextStyle: FuzzText.body.copyWith(color: fuzz.surface0),
-      actionTextColor: fuzz.accentText,
+      actionTextColor: brightness == Brightness.dark
+          ? FuzzColors.light.accentText
+          : FuzzColors.dark.accentText,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.all(FuzzSpace.controlRadius),
       ),
@@ -186,23 +208,6 @@ ThemeData _buildTheme(Brightness brightness) {
       textStyle: FuzzText.caption.copyWith(color: fuzz.surface0),
       waitDuration: const Duration(milliseconds: 400),
     ),
-    extensions: [const FuzzmarkColors(mono: _monoFamily), fuzz],
+    extensions: [fuzz],
   );
-}
-
-@immutable
-class FuzzmarkColors extends ThemeExtension<FuzzmarkColors> {
-  const FuzzmarkColors({required this.mono});
-
-  final String mono;
-
-  @override
-  FuzzmarkColors copyWith({String? mono}) =>
-      FuzzmarkColors(mono: mono ?? this.mono);
-
-  @override
-  FuzzmarkColors lerp(ThemeExtension<FuzzmarkColors>? other, double t) {
-    if (other is! FuzzmarkColors) return this;
-    return FuzzmarkColors(mono: t < 0.5 ? mono : other.mono);
-  }
 }
