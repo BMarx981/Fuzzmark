@@ -81,11 +81,15 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: none; item 20 (UX) is next, to be planned
+## Scope guardrails — current phase: none; item 21 (a recorder) is next, to be planned
 
-- Next, in order, each planned when its turn comes: item 20 (UX: visual
-  identity, rough edges in flows, scan settings defaults), item 21 (a
-  recorder), item 22 (the user guide, with a Help button in the app).
+- Next, in order, each planned when its turn comes: item 21 (a recorder),
+  item 22 (the user guide, with a Help button in the app).
+- Done: UX, the spec's §11, item 20 (all 5 steps, acceptance included).
+  Colors, type, radii, and verdict hues come from `app/lib/theme/`; screens
+  don't pick their own. Geist and Geist Mono are bundled under the OFL.
+  The limits a scan starts with are saved as `scan_settings`; projects
+  without them scan as before.
 - Done: unique values each run, and polish, the spec's §11, item 19 (all 4
   steps, acceptance included). The mark on a `unique` fill is ` fz-` and 8
   digits, new on every run and variant, masked in every capture that shows
