@@ -86,6 +86,7 @@ from ..scanner import (
     normalize_url,
     same_origin,
 )
+from ..scanner.titles import page_title_suffix, short_title
 from ..sessions import (
     LoginResult,
     SessionError,
@@ -406,6 +407,7 @@ def _start_scan(
         removed=removed,
         start_pages=_start_urls(project),
         only=only,
+        project_file=Path(path) if only is not None else None,
     )
     if not save:
         job = _create_job("scan", payload, path, label=label or project.base_url)
@@ -484,7 +486,15 @@ def _scan_worker(
     removed: frozenset[str],
     start_pages: tuple[str, ...] = (),
     only: Optional[list[str]] = None,
+    project_file: Optional[Path] = None,
 ) -> dict:
+    """Crawl and save the site, or with `only` scan those pages alone and
+    merge them into the saved scan.
+
+    An added page that robots.txt or an exclude rule keeps the one-page scan
+    from leaves the project's `start_pages`, and the result's site map lists
+    it in `refused_pages` with the reason in plain words.
+    """
     old_pages: list[dict] = old_site.get("pages") or []
 
     def save_progress(site: SiteMap) -> None:
@@ -521,6 +531,13 @@ def _scan_worker(
     site_map = site.to_dict()
     if scan_file is not None:
         _write_scan_file(scan_file, _merge_found(old_site, site_map) if only is not None else site_map)
+    refused = _refused_added(site_map, only) if only is not None else []
+    if refused and project_file is not None:
+        try:
+            set_start_pages(project_file, drop=tuple(r["url"] for r in refused))
+        except ProjectError:
+            pass
+        site_map = {**site_map, "refused_pages": refused}
     return {"site_map": site_map}
 
 
@@ -588,7 +605,9 @@ def _projects_pages(payload: dict) -> dict:
 
     The Test builder uses this to populate its page picker without re-running
     the crawl, and the project screen to show the site as a tree. Each page
-    lists the project-relative paths of the `tests` that visit it. Its
+    lists the project-relative paths of the `tests` that visit it. Titles
+    come without the site name they share, which `title_suffix` gives (null
+    when they share none); the saved scan keeps them whole. Its
     `field_count` is null when the scan did not count fields, as in scans
     saved before counts were recorded. Returns 400 when the project has no scan saved or the file
     referenced by the project no longer exists.
@@ -596,6 +615,7 @@ def _projects_pages(payload: dict) -> dict:
     path = _require_str(payload, "path")
     project = _load_project(path)
     site_map = _load_scan(project)
+    suffix = page_title_suffix(site_map)
     pages = []
     for raw in site_map.get("pages") or ():
         if not isinstance(raw, dict):
@@ -607,7 +627,7 @@ def _projects_pages(payload: dict) -> dict:
             {
                 "url": raw.get("url"),
                 "depth": raw.get("depth"),
-                "title": raw.get("title"),
+                "title": short_title(raw.get("title"), suffix),
                 "parent_url": raw.get("parent_url"),
                 "field_count": raw.get("field_count"),
                 "link_count": len(raw_links) if isinstance(raw_links, list) else None,
@@ -627,6 +647,7 @@ def _projects_pages(payload: dict) -> dict:
         "incomplete": bool(site_map.get("incomplete")),
         "removed_pages": list(project.removed_pages),
         "start_pages": list(project.start_pages),
+        "title_suffix": suffix,
     }
 
 
@@ -741,8 +762,7 @@ def _projects_pages_add(payload: dict) -> dict:
         )
     rule = is_excluded(url, DEFAULT_EXCLUDE_RULES)
     if rule is not None:
-        about = next((r.description for r in DEFAULT_EXCLUDE_RULES if r.name == rule), rule)
-        raise RouteError(400, f"Scans never visit pages like this one: {about[:1].lower()}{about[1:]}.")
+        raise RouteError(400, f"{_never_visited(rule)}.")
     resolved = str(Path(path).resolve())
     if any(
         job.kind == "scan" and job.project == resolved and job.state not in TERMINAL_STATES
@@ -774,6 +794,32 @@ def _projects_pages_add(payload: dict) -> dict:
         "project": _project_payload(path, updated),
         **_job_handle(job),
     }
+
+
+def _never_visited(rule: str) -> str:
+    about = next((r.description for r in DEFAULT_EXCLUDE_RULES if r.name == rule), None)
+    if about is None:
+        return "Scans never visit pages like this one: it matches an exclude rule"
+    return f"Scans never visit pages like this one: {about[:1].lower()}{about[1:]}"
+
+
+def _refused_added(site_map: dict, only: list[str]) -> list[dict]:
+    """The pages a one-page scan was asked for that robots.txt or an
+    exclude rule kept it from, each with the reason in plain words."""
+    wanted = set(only)
+    out = []
+    for skip in site_map.get("skipped") or ():
+        reason = skip.get("reason") or ""
+        if skip.get("url") not in wanted:
+            continue
+        if reason == "robots":
+            message = "The site's robots.txt asks scanners not to visit this page, so it wasn't added"
+        elif reason.startswith("exclude:"):
+            message = f"{_never_visited(reason.split(':', 1)[1])}, so it wasn't added"
+        else:
+            continue
+        out.append({"url": skip["url"], "reason": reason, "message": f"{message}."})
+    return out
 
 
 def _written_removed(project: Project, url: str) -> list[str]:
@@ -1770,7 +1816,16 @@ def _walk_config(path: str, project: Project) -> WalkConfig:
         viewport=(viewport.width, viewport.height) if viewport else (1280, 800),
         session=_session_arg(project),
         guard=Guard.for_project(project, project_file=path),
+        title_suffix=_saved_title_suffix(project),
     )
+
+
+def _saved_title_suffix(project: Project) -> Optional[str]:
+    """The site name the saved scan's titles share, or None with no readable scan."""
+    try:
+        return page_title_suffix(_load_scan(project))
+    except RouteError:
+        return None
 
 
 def _walk_call(fn: Callable[[], dict]) -> dict:

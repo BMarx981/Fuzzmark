@@ -282,15 +282,43 @@ class TestAddRoute:
             _finish(handle)
         assert load_project(path).start_pages == ()
 
-    def test_a_page_robots_refuses_is_listed_as_skipped(self, tmp_path: Path, monkeypatch) -> None:
-        path = _project(tmp_path, scan="scan.json")
+    def test_a_page_robots_refuses_is_skipped_and_leaves_start_pages(self, tmp_path: Path, monkeypatch) -> None:
+        path = _project(tmp_path, scan="scan.json", start_pages=[f"{BASE}contact"])
         _scan_file(tmp_path, [_saved(BASE)], skipped=[{"url": f"{BASE}private", "reason": "max-pages"}])
         monkeypatch.setattr(server_routes, "_crawl",
                             StubCrawl(skipped=[SkippedUrl(url=f"{BASE}private", reason="robots")]))
-        _finish(_add(path, f"{BASE}private"))
+        done = _finish(_add(path, f"{BASE}private"))
         saved = json.loads((tmp_path / "scan.json").read_text(encoding="utf-8"))
         assert saved["skipped"] == [{"url": f"{BASE}private", "reason": "robots", "parent_url": None}]
         assert [p["url"] for p in saved["pages"]] == [BASE]
+        assert "refused_pages" not in saved
+        assert load_project(path).start_pages == (f"{BASE}contact",)
+        assert done["result"]["site_map"]["refused_pages"] == [{
+            "url": f"{BASE}private",
+            "reason": "robots",
+            "message": "The site's robots.txt asks scanners not to visit this page, so it wasn't added.",
+        }]
+
+    def test_a_page_an_exclude_rule_refuses_says_which_in_plain_words(self, tmp_path: Path, monkeypatch) -> None:
+        path = _project(tmp_path, scan="scan.json")
+        _scan_file(tmp_path, [_saved(BASE)])
+        monkeypatch.setattr(server_routes, "_crawl", StubCrawl(
+            skipped=[SkippedUrl(url=f"{BASE}cart", reason="exclude:custom-cart")]))
+        done = _finish(_add(path, f"{BASE}cart"))
+        assert load_project(path).start_pages == ()
+        refused = done["result"]["site_map"]["refused_pages"][0]
+        assert refused["message"] == (
+            "Scans never visit pages like this one: it matches an exclude rule, so it wasn't added."
+        )
+
+    def test_a_page_skipped_for_another_reason_stays_added(self, tmp_path: Path, monkeypatch) -> None:
+        path = _project(tmp_path, scan="scan.json")
+        _scan_file(tmp_path, [_saved(BASE)])
+        monkeypatch.setattr(server_routes, "_crawl", StubCrawl(
+            skipped=[SkippedUrl(url=f"{BASE}big", reason="max-pages")]))
+        done = _finish(_add(path, f"{BASE}big"))
+        assert load_project(path).start_pages == (f"{BASE}big",)
+        assert "refused_pages" not in done["result"]["site_map"]
 
 
 class TestScanJob:

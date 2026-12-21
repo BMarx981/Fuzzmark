@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional
 
 from ..report.grid import choice_text
+from ..scanner.titles import page_title_suffix, short_title
 from .values import is_long, preview
 
 LIST_LIMIT = 10
@@ -463,12 +464,14 @@ def _login_note(site_map: dict, pages: list[dict]) -> Optional[str]:
 
 
 def scan_summary(site_map: dict) -> dict:
-    """Summarize a finished scan's site map: every page, and skips grouped by reason."""
+    """Summarize a finished scan's site map: every page, its title without
+    the site name the titles share, and skips grouped by reason."""
+    suffix = page_title_suffix(site_map)
     pages = [
         _prune(
             {
                 "url": p.get("url"),
-                "title": p.get("title"),
+                "title": short_title(p.get("title"), suffix),
                 "depth": p.get("depth"),
                 "ctas": len(p.get("ctas") or []),
                 "error": p.get("error"),
@@ -491,6 +494,7 @@ def scan_summary(site_map: dict) -> dict:
             "logged_in": bool(site_map.get("logged_in")),
             "login_note": _login_note(site_map, pages),
             "sitemaps": site_map.get("sitemaps"),
+            "refused_pages": site_map.get("refused_pages"),
         },
         keep=("pages",),
     )

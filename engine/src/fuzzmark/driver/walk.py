@@ -72,6 +72,7 @@ from .runner import (
     matches_nothing,
 )
 from .unique import new_mark, with_mark
+from ..scanner.titles import short_title
 
 MAX_WALKS = 2
 IDLE_S = 15 * 60
@@ -111,6 +112,8 @@ class WalkConfig:
     session: Optional[str]
     guard: Guard
     headless: bool = True
+    title_suffix: Optional[str] = None
+    """The site name the saved scan's titles end with, left off page titles."""
 
 
 class Walk:
@@ -409,7 +412,7 @@ class Walk:
             item["box"] = _box(page, item["selector"], scroll_x, scroll_y)
         return {
             "url": page.url,
-            "title": page.title(),
+            "title": short_title(page.title(), self.config.title_suffix),
             "screenshot": str(shot),
             "size": {"width": width, "height": height},
             "ctas": ctas,

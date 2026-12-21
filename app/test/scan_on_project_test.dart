@@ -330,6 +330,64 @@ void main() {
     expect(find.byKey(const Key('scan-status')), findsNothing);
   });
 
+  testWidgets('a page robots.txt refuses says so in plain words and the project is read again',
+      (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
+    await _pump(tester, engine);
+    await tester.tap(find.byKey(const Key('add-page')));
+    await _pumpFor(tester);
+    await tester.enterText(find.byKey(const Key('add-page-url')), 'private');
+    await tester.tap(find.byKey(const Key('add-page-go')));
+    await _pumpFor(tester);
+    expect(engine.startPages, ['${_base}private']);
+
+    engine.startPages.clear();
+    const words = "The site's robots.txt asks scanners not to visit this page, so it wasn't added.";
+    engine.push({
+      'event': 'finished',
+      'result': {
+        'site_map': {
+          'base_url': _base,
+          'pages': <Object>[],
+          'skipped': [
+            {'url': '${_base}private', 'reason': 'robots'},
+          ],
+          'refused_pages': [
+            {'url': '${_base}private', 'reason': 'robots', 'message': words},
+          ],
+        },
+      },
+    });
+    await _pumpFor(tester, 20);
+    expect(find.text('/private: $words'), findsOneWidget);
+    expect(find.textContaining('(robots)'), findsNothing);
+    expect(engine.paths, contains('/api/projects/load'));
+  });
+
+  testWidgets('a page skipped at the page limit says so without the reason code', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
+    await _pump(tester, engine);
+    await tester.tap(find.byKey(const Key('add-page')));
+    await _pumpFor(tester);
+    await tester.enterText(find.byKey(const Key('add-page-url')), 'big');
+    await tester.tap(find.byKey(const Key('add-page-go')));
+    await _pumpFor(tester);
+    engine.push({
+      'event': 'finished',
+      'result': {
+        'site_map': {
+          'base_url': _base,
+          'pages': <Object>[],
+          'skipped': [
+            {'url': '${_base}big', 'reason': 'max-pages'},
+          ],
+        },
+      },
+    });
+    await _pumpFor(tester, 20);
+    expect(find.text('The scan stopped at its page limit before /big.'), findsOneWidget);
+  });
+
   testWidgets('a refused address says why in the dialog', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')])
       ..addRefusal = 'That page is on another site. Add pages on http://site.test.';

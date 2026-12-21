@@ -239,10 +239,31 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
       _showSnack('Added $path. Every scan visits it from now on.');
       return;
     }
+    final refused = (result.raw['refused_pages'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((r) => r['url'] == url)
+        .firstOrNull;
+    if (refused != null) {
+      _showSnack('$path: ${refused['message']}');
+      _reloadProject();
+      return;
+    }
     final skip = result.skipped.where((s) => s.url == url).firstOrNull;
-    _showSnack(skip == null
-        ? 'The scan didn\'t reach $path.'
-        : 'The scan skipped $path (${skip.reason}).');
+    _showSnack(switch (skip?.reason) {
+      null => 'The scan didn\'t reach $path.',
+      'max-pages' => 'The scan stopped at its page limit before $path.',
+      _ => 'The scan skipped $path.',
+    });
+  }
+
+  /// Reads the project file again, after the engine changed it on its own.
+  Future<void> _reloadProject() async {
+    try {
+      final fresh = await ref.read(apiProvider).loadProject(_project.path);
+      if (mounted) _contentUpdated(fresh);
+    } on EngineApiException catch (e) {
+      _showSnack(e.message);
+    }
   }
 
   static String _pathOf(String url) {

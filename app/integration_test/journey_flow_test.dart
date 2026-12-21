@@ -39,6 +39,17 @@ const _name = 'blog-journey';
 const _alpha = 'a[href="/journey/posts/alpha"]';
 const _firstRunLimit = Duration(minutes: 2);
 
+/// Each test fails after this, rather than hanging the run.
+const _testLimit = Timeout(Duration(minutes: 5));
+
+var _phaseClock = Stopwatch();
+
+/// Prints the phase the test reached and the time since it started, so a
+/// test that stops shows where.
+void _phase(String name) {
+  debugPrint('journey-flow: ${(_phaseClock.elapsedMilliseconds / 1000).toStringAsFixed(1)}s $name');
+}
+
 final _root = GlobalKey();
 
 Future<void> _shot(WidgetTester tester, String name) async {
@@ -167,7 +178,9 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('from a typed URL to a saved and run journey', skip: _site.isNotEmpty,
-      (tester) async {
+      timeout: _testLimit, (tester) async {
+    _phaseClock = Stopwatch()..start();
+    _phase('starting the fixture server and engine');
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -186,6 +199,7 @@ void main() {
 
     // Start: the project is made in the root, named after the host, and
     // its scan fills the page tree.
+    _phase('Start and scan');
     await _startAndScan(tester, '$base/journey/');
     final projectDir = Directory(root.path).listSync().whereType<Directory>().single;
     final projectPath = '${projectDir.path}/project.json';
@@ -198,6 +212,7 @@ void main() {
     // tagged "added" and the project's start pages, and a journey can
     // start on it.
     final contact = '$base/journey/contact';
+    _phase('Add a page');
     expect(find.text('/journey/contact'), findsNothing);
     await _tap(tester, find.byKey(const Key('add-page')));
     await _waitFor(tester, find.byKey(const Key('add-page-url')));
@@ -209,6 +224,7 @@ void main() {
     final withContact = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
     expect(withContact['start_pages'], [contact]);
     await _shot(tester, '1b-added-page');
+    _phase('a journey from the added page');
     await _tap(tester, find.text('/journey/contact'));
     await _waitFor(tester, find.text('Start a journey here'));
     await _tap(tester, find.text('Start a journey here'));
@@ -223,6 +239,7 @@ void main() {
     // The builder: home, the posts link, the whole list, the first post
     // as this item, and its comment form with a starter test. Each new
     // page gets its capture; one more keeps the list once it is all shown.
+    _phase('the journey builder');
     await _tap(tester, find.text('New journey'));
     await _at(tester, '/journey/');
     await tester.enterText(find.widgetWithText(TextField, 'Journey name'), _name);
@@ -237,6 +254,7 @@ void main() {
     await _waitFor(tester, find.text('This item, every run'));
     await _tap(tester, find.widgetWithText(FilledButton, 'Click'));
     await _at(tester, '/journey/posts/alpha');
+    _phase('Test this form');
     await _tap(tester, find.text('Test this form'));
     await _waitFor(tester, find.byKey(const Key('test-form-go')));
     await _shot(tester, '2-test-this-form');
@@ -244,6 +262,7 @@ void main() {
     await _at(tester, '/journey/posts/alpha/comment');
     await _shot(tester, '3-journey');
 
+    _phase('save');
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     await _waitFor(tester, find.text('Run now'));
     final test = jsonDecode(File('${projectDir.path}/tests/$_name.json').readAsStringSync())
@@ -263,11 +282,13 @@ void main() {
     expect(variants, isNotEmpty, reason: 'the starter test brings its variants');
 
     // Run now, then the report with the journey's pages.
+    _phase('run');
     await _tap(tester, find.text('Run now'));
     await _runToReport(tester);
     final firstRun = DateTime.now().difference(started);
     debugPrint('journey-flow: Start to a finished first run took ${firstRun.inSeconds}s');
     await _shot(tester, '4-run');
+    _phase('report');
     await _tap(tester, find.text('View report'));
     await _waitFor(tester, find.text('Pages'));
     for (final name in captures) {
@@ -275,13 +296,16 @@ void main() {
     }
     expect(find.textContaining('Stopped:'), findsNothing);
     await _shot(tester, '5-report');
+    _phase('done');
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
   });
 
   testWidgets('Start on FUZZMARK_SITE reaches a first run within two minutes',
-      skip: _site.isEmpty, (tester) async {
+      skip: _site.isEmpty, timeout: _testLimit, (tester) async {
+    _phaseClock = Stopwatch()..start();
+    _phase('starting the engine');
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -296,8 +320,10 @@ void main() {
     await _pumpApp(tester, api, root.path);
     final started = DateTime.now();
 
+    _phase('Start and scan');
     await _startAndScan(tester, _site);
     final scanned = DateTime.now().difference(started);
+    _phase('Next up');
     await _waitFor(tester, find.byKey(const Key('next-up')));
     final form = find.ancestor(
       of: find.textContaining('has no test'),
@@ -333,6 +359,7 @@ void main() {
       await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     }
     await _waitFor(tester, find.text('Run now'));
+    _phase('run');
     await _tap(tester, find.text('Run now'));
     await _runToReport(tester, seconds: 240);
     final firstRun = DateTime.now().difference(started);

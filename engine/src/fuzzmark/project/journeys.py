@@ -25,6 +25,9 @@ Every click names the link itself, a list item included, so its captures
 stay comparable from run to run; the builder offers the item's position
 (`list`) instead.
 
+Page titles lose the site name they all end with (`scanner.titles`), so
+`Home › Blog › Post A` carries no " | Site" on each part.
+
 Each step comes with what the builder shows: `target`, the link's text;
 `list` and `item_selector`, the link's list position and its own selector
 when it has a position; and `url`, the page the step leads to. Every step
@@ -39,6 +42,7 @@ from urllib.parse import urlsplit
 
 from ..scanner.access import is_login_url
 from ..scanner.normalize import absolutize, normalize_url, same_origin
+from ..scanner.titles import page_title_suffix, short_title
 
 MAX_IDEAS = 5
 MAX_LIST_IDEAS = 3
@@ -53,7 +57,12 @@ _LABEL_MAX = 40
 
 def journey_ideas(site_map: dict, *, limit: int = MAX_IDEAS) -> list[dict]:
     """Up to `limit` ideas from a saved scan: list pages first, then forms."""
-    pages = [p for p in site_map.get("pages") or () if isinstance(p, dict) and p.get("url")]
+    suffix = page_title_suffix(site_map)
+    pages = [
+        {**p, "title": short_title(p.get("title"), suffix)}
+        for p in site_map.get("pages") or ()
+        if isinstance(p, dict) and p.get("url")
+    ]
     by_key = {_key(p["url"]): p for p in pages}
     home = _key(site_map.get("base_url")) or None
     lists = _list_ideas(pages, by_key, home)
