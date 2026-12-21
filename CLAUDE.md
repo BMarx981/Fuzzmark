@@ -81,10 +81,14 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: none; item 21 (a recorder) is next, to be planned
+## Scope guardrails — current phase: item 21, a recorder (spec §11)
 
-- Next, in order, each planned when its turn comes: item 21 (a recorder),
-  item 22 (the user guide, with a Help button in the app).
+- Now: the recorder, the spec's §11, item 21, in its build order. A
+  recorded step is the step a walk writes, with a selector from
+  extraction; a password or file field is never read; a recording keeps a
+  walk's rules on every environment. The MCP tools never open a recording.
+- Next, planned when its turn comes: item 22 (the user guide, with a Help
+  button in the app).
 - Done: UX, the spec's §11, item 20 (all 5 steps, acceptance included).
   Colors, type, radii, and verdict hues come from `app/lib/theme/`; screens
   don't pick their own. Geist and Geist Mono are bundled under the OFL.

@@ -116,127 +116,48 @@ class WalkConfig:
     """The site name the saved scan's titles end with, left off page titles."""
 
 
-class Walk:
-    """One live browser and the steps it has run so far."""
+class WalkDriver:
+    """A walk's browser context and the code that runs one step in it.
 
-    def __init__(self, walk_id: str, config: WalkConfig) -> None:
-        self.id = walk_id
+    A walk and a recording share it, so a recording replays a journey
+    exactly as a walk does. `prepare` runs on each new context before its
+    page opens; `on_left` hears each navigation to another host, which is
+    answered with "204 No Content".
+    """
+
+    def __init__(
+        self,
+        config: WalkConfig,
+        *,
+        prepare: Optional[Callable[[Any], None]] = None,
+        on_left: Optional[Callable[[str], None]] = None,
+    ) -> None:
         self.config = config
-        self.steps: list[dict] = []
-        self.last_used = time.monotonic()
-        self.closed = False
-        self.out_dir = _walk_dir(config.project_file, walk_id)
-        self._shots = 0
-        self._queue: "queue.Queue[Optional[tuple[Callable[[], Any], concurrent.futures.Future]]]" = (
-            queue.Queue()
-        )
-        self._browser = None
-        self._context = None
-        self._page = None
-        self._tracker: Optional[_ActionRequestTracker] = None
-        self._left_for: Optional[str] = None
-        self._mark = new_mark()
-        self._thread = threading.Thread(target=self._serve, name=f"walk-{walk_id}", daemon=True)
-        self._thread.start()
+        self.browser = None
+        self.context = None
+        self.page = None
+        self.tracker: Optional[_ActionRequestTracker] = None
+        self.left_for: Optional[str] = None
+        self.mark = new_mark()
+        self._prepare = prepare
+        self._on_left = on_left
 
-    def start(self, url: str) -> dict:
-        """Open `url` in a fresh context and answer with its page."""
-        visit = _start_step(url, self.config.base_url)
-        return self._call(lambda: self._start(visit))
-
-    def step(self, raw: object) -> dict:
-        """Run one step after the steps so far, and answer with it and the new page."""
-        index = len(self.steps)
-        step = _parse(raw, index)
-        if step.kind not in WALK_STEP_KINDS:
-            raise WalkError(
-                400,
-                f"step {index}: a walk runs fill, interact, submit, scroll, and wait steps; "
-                f"add {step.kind} steps to the journey without the walk",
-            )
-        return self._call(lambda: self._step(step, index))
-
-    def rebuild(self, raw_steps: object) -> dict:
-        """Replay `raw_steps` in a fresh context, stopping at the first that fails."""
-        if not isinstance(raw_steps, list) or not raw_steps:
-            raise WalkError(400, "'steps' must be a non-empty list starting with a visit")
-        steps = [_parse(raw, i) for i, raw in enumerate(raw_steps)]
-        if steps[0].kind != VISIT:
-            raise WalkError(400, "step 0: a walk starts with a visit")
-        _check_on_site(steps[0].url, self.config.base_url)
-        for i, step in enumerate(steps[1:], start=1):
-            if step.kind not in WALK_STEP_KINDS + SKIPPED_KINDS:
-                raise WalkError(400, f"step {i}: a walk can't replay a {step.kind} step after the start")
-        return self._call(lambda: self._rebuild(steps))
-
-    def controls(self) -> tuple[str, list[Field], list[CTA]]:
-        """The URL, fields, and links and buttons of the page the walk is on, as extracted."""
-        return self._call(self._controls)
-
-    def close(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        self._queue.put(None)
-        self._thread.join(timeout=30)
-        shutil.rmtree(self.out_dir, ignore_errors=True)
-
-    def _call(self, fn: Callable[[], Any]) -> Any:
-        if self.closed:
-            raise WalkError(404, f"walk {self.id} is closed; rebuild it from its steps")
-        self.last_used = time.monotonic()
-        future: concurrent.futures.Future = concurrent.futures.Future()
-        self._queue.put((fn, future))
-        try:
-            return future.result(timeout=CALL_TIMEOUT_S)
-        except concurrent.futures.TimeoutError as exc:
-            raise WalkError(504, "the walk's browser did not answer in time") from exc
-        finally:
-            self.last_used = time.monotonic()
-
-    def _serve(self) -> None:
-        from playwright.sync_api import sync_playwright
-
-        try:
-            with sync_playwright() as pw:
-                self._browser = pw.chromium.launch(headless=self.config.headless)
-                try:
-                    while True:
-                        item = self._queue.get()
-                        if item is None:
-                            break
-                        fn, future = item
-                        try:
-                            future.set_result(fn())
-                        except BaseException as exc:  # noqa: BLE001
-                            future.set_exception(exc)
-                finally:
-                    self._close_context()
-                    self._browser.close()
-        except BaseException as exc:  # noqa: BLE001
-            self.closed = True
-            while True:
-                try:
-                    item = self._queue.get_nowait()
-                except queue.Empty:
-                    break
-                if item is not None:
-                    item[1].set_exception(WalkError(500, f"the walk's browser stopped: {exc}"))
-
-    def _new_context(self) -> None:
-        self._close_context()
-        self._mark = new_mark()
+    def new_context(self) -> None:
+        self.close_context()
+        self.mark = new_mark()
         width, height = self.config.viewport
         kwargs: dict = {"viewport": {"width": width, "height": height}}
         if self.config.session:
             kwargs["storage_state"] = self.config.session
-        context = self._browser.new_context(**kwargs)
+        context = self.browser.new_context(**kwargs)
         guard = self.config.guard
 
         def _on_navigation(route) -> None:
             request = route.request
             if _leaves_site(request, self.config.base_url):
-                self._left_for = request.url
+                self.left_for = request.url
+                if self._on_left is not None:
+                    self._on_left(request.url)
                 route.fulfill(status=204, body="")
                 return
             route.fallback()
@@ -250,81 +171,28 @@ class Walk:
         context.route("**/*", _on_navigation)
         if not guard.allow_vendor_submit:
             context.route(vendor_url_pattern(guard.vendor_rules), _on_vendor)
+        if self._prepare is not None:
+            self._prepare(context)
         page = context.new_page()
         tracker = _ActionRequestTracker()
         tracker.attach(page)
-        self._context, self._page, self._tracker = context, page, tracker
+        self.context, self.page, self.tracker = context, page, tracker
 
-    def _close_context(self) -> None:
-        if self._context is not None:
+    def close_context(self) -> None:
+        if self.context is not None:
             try:
-                self._context.close()
+                self.context.close()
             except Exception:  # noqa: BLE001
                 pass
-        self._context = self._page = self._tracker = None
+        self.context = self.page = self.tracker = None
 
-    def _start(self, visit: FlowStep) -> dict:
-        self._new_context()
-        self._run(visit, 0)
-        self.steps = [visit.to_dict()]
-        return {"walk_id": self.id, "steps": list(self.steps), "page": self._page_state()}
-
-    def _step(self, step: FlowStep, index: int) -> dict:
-        if self._page is None:
-            raise WalkError(409, f"walk {self.id} has no page; rebuild it from its steps")
-        self._run(step, index)
-        self.steps.append(step.to_dict())
-        return {"index": index, "step": step.to_dict(), "page": self._page_state()}
-
-    def _controls(self) -> tuple[str, list[Field], list[CTA]]:
-        page = self._page
-        if page is None:
-            raise WalkError(409, f"walk {self.id} has no page; rebuild it from its steps")
-        _settle(page, timeout_ms=STEP_TIMEOUT_MS)
-        fields = [_to_field(raw) for raw in page.evaluate(_EXTRACT_FIELDS_JS)]
-        ctas = [_to_cta(raw) for raw in page.evaluate(_EXTRACT_CTAS_JS)]
-        return page.url, fields, ctas
-
-    def _rebuild(self, steps: list[FlowStep]) -> dict:
-        self._new_context()
-        results: list[dict] = []
-        kept: list[dict] = []
-        failed_at: Optional[int] = None
-        for i, step in enumerate(steps):
-            entry: dict = {"step": step.to_dict()}
-            if failed_at is not None:
-                entry["status"] = STEP_NOT_RUN
-            elif step.kind in SKIPPED_KINDS:
-                entry["status"] = STEP_SKIPPED
-                kept.append(step.to_dict())
-            else:
-                try:
-                    self._run(step, i)
-                except WalkError as exc:
-                    if i == 0:
-                        raise
-                    failed_at = i
-                    entry["status"] = STEP_FAILED
-                    entry["error"] = exc.message
-                else:
-                    entry["status"] = STEP_OK
-                    kept.append(step.to_dict())
-            results.append(entry)
-        self.steps = kept
-        return {
-            "walk_id": self.id,
-            "steps": results,
-            "failed_at": failed_at,
-            "page": self._page_state(),
-        }
-
-    def _run(self, step: FlowStep, index: int) -> None:
-        """Run one step in the walk's page, raising `WalkError` when it can't."""
+    def run(self, step: FlowStep, index: int) -> None:
+        """Run one step in the page, raising `WalkError` when it can't."""
         from playwright.sync_api import Error as PlaywrightError
 
-        page, tracker = self._page, self._tracker
+        page, tracker = self.page, self.tracker
         guard = self.config.guard
-        self._left_for = None
+        self.left_for = None
         try:
             if step.kind == VISIT:
                 page.goto(step.url, wait_until="domcontentloaded", timeout=STEP_TIMEOUT_MS * 3)
@@ -342,7 +210,7 @@ class Walk:
                     )
                 value = step.value or ""
                 if step.unique:
-                    value = with_mark(value, self._mark, _max_length(locator, STEP_TIMEOUT_MS))
+                    value = with_mark(value, self.mark, _max_length(locator, STEP_TIMEOUT_MS))
                 _perform_action(
                     page, tracker, lambda: locator.fill(value, timeout=STEP_TIMEOUT_MS),
                     timeout_ms=STEP_TIMEOUT_MS, cancel=None,
@@ -379,26 +247,186 @@ class Walk:
             elif step.kind == WAIT:
                 page.wait_for_timeout(int((step.seconds or 0) * 1000))
         except PlaywrightError as exc:
-            if self._left_for is not None:
+            if self.left_for is not None:
                 raise self._left_error(index) from exc
             if step.selector is not None and matches_nothing(page, step.selector):
                 raise WalkError(
                     422, f"step {index} could not run: nothing on the page matches {step.selector}"
                 ) from exc
             raise WalkError(422, f"step {index} could not run: {_first_line(exc)}") from exc
-        if self._left_for is not None:
+        if self.left_for is not None:
             raise self._left_error(index)
+
+    def replay(self, steps: list[FlowStep]) -> tuple[list[dict], list[dict], Optional[int]]:
+        """Run `steps` in a fresh context, stopping at the first that fails.
+
+        Answers with an entry per step (its status, and the error for the one
+        that failed), the steps kept, and the index of the failed step.
+        """
+        self.new_context()
+        results: list[dict] = []
+        kept: list[dict] = []
+        failed_at: Optional[int] = None
+        for i, step in enumerate(steps):
+            entry: dict = {"step": step.to_dict()}
+            if failed_at is not None:
+                entry["status"] = STEP_NOT_RUN
+            elif step.kind in SKIPPED_KINDS:
+                entry["status"] = STEP_SKIPPED
+                kept.append(step.to_dict())
+            else:
+                try:
+                    self.run(step, i)
+                except WalkError as exc:
+                    if i == 0:
+                        raise
+                    failed_at = i
+                    entry["status"] = STEP_FAILED
+                    entry["error"] = exc.message
+                else:
+                    entry["status"] = STEP_OK
+                    kept.append(step.to_dict())
+            results.append(entry)
+        return results, kept, failed_at
 
     def _left_error(self, index: int) -> WalkError:
         return WalkError(
             422,
-            f"step {index} leads off the project's site, to {self._left_for}; "
+            f"step {index} leads off the project's site, to {self.left_for}; "
             f"a journey stays on {self.config.base_url}",
         )
 
+
+class Walk:
+    """One live browser and the steps it has run so far."""
+
+    def __init__(self, walk_id: str, config: WalkConfig) -> None:
+        self.id = walk_id
+        self.config = config
+        self.steps: list[dict] = []
+        self.last_used = time.monotonic()
+        self.closed = False
+        self.out_dir = _walk_dir(config.project_file, walk_id)
+        self._shots = 0
+        self._queue: "queue.Queue[Optional[tuple[Callable[[], Any], concurrent.futures.Future]]]" = (
+            queue.Queue()
+        )
+        self._driver = WalkDriver(config)
+        self._thread = threading.Thread(target=self._serve, name=f"walk-{walk_id}", daemon=True)
+        self._thread.start()
+
+    def start(self, url: str) -> dict:
+        """Open `url` in a fresh context and answer with its page."""
+        visit = _start_step(url, self.config.base_url)
+        return self._call(lambda: self._start(visit))
+
+    def step(self, raw: object) -> dict:
+        """Run one step after the steps so far, and answer with it and the new page."""
+        index = len(self.steps)
+        step = _parse(raw, index)
+        if step.kind not in WALK_STEP_KINDS:
+            raise WalkError(
+                400,
+                f"step {index}: a walk runs fill, interact, submit, scroll, and wait steps; "
+                f"add {step.kind} steps to the journey without the walk",
+            )
+        return self._call(lambda: self._step(step, index))
+
+    def rebuild(self, raw_steps: object) -> dict:
+        """Replay `raw_steps` in a fresh context, stopping at the first that fails."""
+        steps = parse_replay(raw_steps, self.config.base_url)
+        return self._call(lambda: self._rebuild(steps))
+
+    def controls(self) -> tuple[str, list[Field], list[CTA]]:
+        """The URL, fields, and links and buttons of the page the walk is on, as extracted."""
+        return self._call(self._controls)
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        self._queue.put(None)
+        self._thread.join(timeout=30)
+        shutil.rmtree(self.out_dir, ignore_errors=True)
+
+    def _call(self, fn: Callable[[], Any]) -> Any:
+        if self.closed:
+            raise WalkError(404, f"walk {self.id} is closed; rebuild it from its steps")
+        self.last_used = time.monotonic()
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        self._queue.put((fn, future))
+        try:
+            return future.result(timeout=CALL_TIMEOUT_S)
+        except concurrent.futures.TimeoutError as exc:
+            raise WalkError(504, "the walk's browser did not answer in time") from exc
+        finally:
+            self.last_used = time.monotonic()
+
+    def _serve(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=self.config.headless)
+                self._driver.browser = browser
+                try:
+                    while True:
+                        item = self._queue.get()
+                        if item is None:
+                            break
+                        fn, future = item
+                        try:
+                            future.set_result(fn())
+                        except BaseException as exc:  # noqa: BLE001
+                            future.set_exception(exc)
+                finally:
+                    self._driver.close_context()
+                    browser.close()
+        except BaseException as exc:  # noqa: BLE001
+            self.closed = True
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    item[1].set_exception(WalkError(500, f"the walk's browser stopped: {exc}"))
+
+    def _start(self, visit: FlowStep) -> dict:
+        self._driver.new_context()
+        self._driver.run(visit, 0)
+        self.steps = [visit.to_dict()]
+        return {"walk_id": self.id, "steps": list(self.steps), "page": self._page_state()}
+
+    def _step(self, step: FlowStep, index: int) -> dict:
+        if self._driver.page is None:
+            raise WalkError(409, f"walk {self.id} has no page; rebuild it from its steps")
+        self._driver.run(step, index)
+        self.steps.append(step.to_dict())
+        return {"index": index, "step": step.to_dict(), "page": self._page_state()}
+
+    def _controls(self) -> tuple[str, list[Field], list[CTA]]:
+        page = self._driver.page
+        if page is None:
+            raise WalkError(409, f"walk {self.id} has no page; rebuild it from its steps")
+        _settle(page, timeout_ms=STEP_TIMEOUT_MS)
+        fields = [_to_field(raw) for raw in page.evaluate(_EXTRACT_FIELDS_JS)]
+        ctas = [_to_cta(raw) for raw in page.evaluate(_EXTRACT_CTAS_JS)]
+        return page.url, fields, ctas
+
+    def _rebuild(self, steps: list[FlowStep]) -> dict:
+        results, kept, failed_at = self._driver.replay(steps)
+        self.steps = kept
+        return {
+            "walk_id": self.id,
+            "steps": results,
+            "failed_at": failed_at,
+            "page": self._page_state(),
+        }
+
     def _page_state(self) -> dict:
         """The page the walk is on: URL, title, screenshot, and what can be clicked or filled."""
-        page = self._page
+        page = self._driver.page
         _settle(page, timeout_ms=STEP_TIMEOUT_MS)
         self._shots += 1
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -425,6 +453,20 @@ def _start_step(url: str, base_url: str) -> FlowStep:
     visit = _parse({"kind": VISIT, "url": url}, 0)
     _check_on_site(visit.url, base_url)
     return visit
+
+
+def parse_replay(raw_steps: object, base_url: str) -> list[FlowStep]:
+    """A journey's steps to replay: a visit on the site, then walk, capture, and expect steps."""
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise WalkError(400, "'steps' must be a non-empty list starting with a visit")
+    steps = [_parse(raw, i) for i, raw in enumerate(raw_steps)]
+    if steps[0].kind != VISIT:
+        raise WalkError(400, "step 0: a walk starts with a visit")
+    _check_on_site(steps[0].url, base_url)
+    for i, step in enumerate(steps[1:], start=1):
+        if step.kind not in WALK_STEP_KINDS + SKIPPED_KINDS:
+            raise WalkError(400, f"step {i}: a walk can't replay a {step.kind} step after the start")
+    return steps
 
 
 def _check_on_site(url: str, base_url: str) -> None:
