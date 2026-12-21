@@ -136,6 +136,15 @@ class TestScanSite:
         pages = toolset.call("list_pages", {})
         assert [p["url"] for p in pages["pages"]] == ["http://x/", "http://x/about", "http://x/contact"]
 
+    def test_a_scan_without_limits_uses_the_project_s_saved_ones(
+        self, toolset: Toolset, crawl: FakeCrawl, project: Path
+    ) -> None:
+        toolset.call("scan_site", {"max_pages": 10, "max_depth": 1})
+        saved = json.loads(project.read_text(encoding="utf-8"))["scan_settings"]
+        assert (saved["max_pages"], saved["max_depth"]) == (10, 1)
+        toolset.call("scan_site", {"save": True})
+        assert crawl.calls[-1] == {"max_pages": 10, "max_depth": 1, "headless": True}
+
     def test_existing_scan_is_kept_unless_save_true(
         self, toolset: Toolset, crawl: FakeCrawl, project: Path
     ) -> None:

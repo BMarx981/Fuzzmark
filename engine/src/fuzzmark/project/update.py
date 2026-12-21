@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from .load import ProjectError, parse_project
-from .models import Project
+from .models import Project, ScanSettings
 
 DEFAULT_BASELINES_DIR = "baselines"
 """Where approved captures go when a project names no folder: beside the project file."""
@@ -211,6 +211,15 @@ def set_start_pages(
         raw["start_pages"] = kept
     else:
         raw.pop("start_pages", None)
+    return _write(path, raw)
+
+
+def set_scan_settings(project_file: str | Path, settings: ScanSettings) -> Project:
+    """Save the limits a scan started with as `scan_settings` and rewrite the
+    file, so the next scan that names no limits starts with them."""
+    path = Path(project_file)
+    raw = _read_raw(path)
+    raw["scan_settings"] = settings.to_dict()
     return _write(path, raw)
 
 

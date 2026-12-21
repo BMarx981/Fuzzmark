@@ -56,6 +56,7 @@ from ..project import (
     Project,
     ProjectError,
     ProjectViewport,
+    ScanSettings,
     add_test_path,
     clear_login,
     init_project,
@@ -65,6 +66,7 @@ from ..project import (
     set_login,
     set_removed_pages,
     set_scan_path,
+    set_scan_settings,
     set_settings,
     set_start_pages,
 )
@@ -351,18 +353,30 @@ def _jobs_scan_start(payload: dict) -> dict:
     `save: false` only looks: nothing is written and the result carries the
     pages, as before.
 
+    A limit the request leaves out comes from the project's `scan_settings`,
+    else its default (item 20). A saving scan of the whole site stores the
+    limits it started with as `scan_settings`, so the next scan, Start on the
+    home screen, and the agent's `scan_site` start with them; a project
+    without them that scans with the defaults is left as it was.
+
     The project's `start_pages` are visited as well (item 18). `only: [url,
     ...]` scans just those pages, on the base URL's origin, and merges them
     into the saved scan, keeping every other page.
     """
     path = _require_str(payload, "path")
     project = _load_project(path)
-    bounds = _parse_bounds(payload)
+    settings = _parse_scan_settings(payload, project.scan_settings)
+    bounds = _bounds_from(settings)
     headed = bool(payload.get("headed", False))
     save = payload.get("save", True)
     if not isinstance(save, bool):
         raise RouteError(400, "'save' must be true or false")
     only = _parse_only(payload.get("only"), project)
+    if save and only is None and settings != (project.scan_settings or ScanSettings()):
+        try:
+            project = set_scan_settings(path, settings)
+        except ProjectError as exc:
+            raise RouteError(400, str(exc)) from exc
     return _job_handle(
         _start_scan(payload, path, project, bounds, headed=headed, save=save, only=only)
     )
@@ -1580,12 +1594,14 @@ def _opt_str(value: object) -> str | None:
     return value
 
 
-def _parse_bounds(payload: dict) -> CrawlBounds:
-    defaults = CrawlBounds()
+def _parse_scan_settings(payload: dict, saved: Optional[ScanSettings]) -> ScanSettings:
+    """The limits a scan starts with: each one the request names, else the
+    project's saved one, else the default."""
+    base = saved or ScanSettings()
     try:
-        max_depth = int(payload.get("max_depth", defaults.max_depth))
-        max_pages = int(payload.get("max_pages", defaults.max_pages))
-        rate_limit = float(payload.get("rate_limit", defaults.rate_limit_seconds))
+        max_depth = int(payload.get("max_depth", base.max_depth))
+        max_pages = int(payload.get("max_pages", base.max_pages))
+        rate_limit = float(payload.get("rate_limit", base.rate_limit))
     except (TypeError, ValueError) as exc:
         raise RouteError(400, f"invalid crawl bound: {exc}") from exc
     if max_depth < 0:
@@ -1594,17 +1610,28 @@ def _parse_bounds(payload: dict) -> CrawlBounds:
         raise RouteError(400, "'max_pages' must be > 0")
     if rate_limit < 0:
         raise RouteError(400, "'rate_limit' must be >= 0")
-    use_sitemap = payload.get("use_sitemap", defaults.use_sitemap)
+    use_sitemap = payload.get("use_sitemap", base.use_sitemap)
     if not isinstance(use_sitemap, bool):
         raise RouteError(400, "'use_sitemap' must be true or false")
-    return CrawlBounds(
+    return ScanSettings(
         max_depth=max_depth,
         max_pages=max_pages,
-        same_origin=not bool(payload.get("allow_cross_origin", False)),
-        respect_robots=not bool(payload.get("ignore_robots", False)),
-        rate_limit_seconds=rate_limit,
-        user_agent=defaults.user_agent,
+        rate_limit=rate_limit,
+        ignore_robots=bool(payload.get("ignore_robots", base.ignore_robots)),
+        allow_cross_origin=bool(payload.get("allow_cross_origin", base.allow_cross_origin)),
         use_sitemap=use_sitemap,
+    )
+
+
+def _bounds_from(settings: ScanSettings) -> CrawlBounds:
+    return CrawlBounds(
+        max_depth=settings.max_depth,
+        max_pages=settings.max_pages,
+        same_origin=not settings.allow_cross_origin,
+        respect_robots=not settings.ignore_robots,
+        rate_limit_seconds=settings.rate_limit,
+        user_agent=CrawlBounds().user_agent,
+        use_sitemap=settings.use_sitemap,
     )
 
 

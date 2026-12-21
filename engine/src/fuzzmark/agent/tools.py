@@ -447,24 +447,42 @@ class Toolset:
                 "(same-origin, robots.txt respected, trap-aware limits). Waits up to "
                 "wait_s, then returns progress or the pages found. Saves the result as "
                 "the project's scan when the project has none yet; pass save=true to "
-                "replace an existing scan, or save=false to only look.",
+                "replace an existing scan, or save=false to only look. A limit left out "
+                "comes from the project's saved scan settings, else its default; a "
+                "saving scan stores the limits it used as the project's scan settings, "
+                "so leave them out unless the user asked for different ones.",
                 _schema(
                     {
                         "project": _PROJECT_ARG,
-                        "max_depth": {"type": "integer", "minimum": 0, "description": "Default 3."},
-                        "max_pages": {"type": "integer", "minimum": 1, "description": "Default 50."},
+                        "max_depth": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Default: the project's saved setting, else 3.",
+                        },
+                        "max_pages": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Default: the project's saved setting, else 50.",
+                        },
                         "rate_limit": {
                             "type": "number",
                             "minimum": 0,
-                            "description": "Seconds between page visits.",
+                            "description": "Seconds between page visits. Default: the "
+                            "project's saved setting, else 0.",
                         },
-                        "ignore_robots": {"type": "boolean", "default": False},
-                        "allow_cross_origin": {"type": "boolean", "default": False},
+                        "ignore_robots": {
+                            "type": "boolean",
+                            "description": "Default: the project's saved setting, else false.",
+                        },
+                        "allow_cross_origin": {
+                            "type": "boolean",
+                            "description": "Default: the project's saved setting, else false.",
+                        },
                         "use_sitemap": {
                             "type": "boolean",
-                            "default": True,
                             "description": "After following links, visit pages the site's "
-                            "sitemap lists that no link reached, at most 3 per URL pattern.",
+                            "sitemap lists that no link reached, at most 3 per URL pattern. "
+                            "Default: the project's saved setting, else true.",
                         },
                         "headed": {"type": "boolean", "default": False},
                         "save": {"type": "boolean"},

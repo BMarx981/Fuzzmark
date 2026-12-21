@@ -111,6 +111,10 @@ Future<void> _scan(WidgetTester tester) async {
   await _waitFor(tester, find.byKey(const Key('scan-open')));
   await tester.tap(find.byKey(const Key('scan-open')));
   await _waitFor(tester, find.byKey(const Key('scan-go')));
+  await _shot(tester, '0-scan-settings');
+  await tester.tap(find.byKey(const Key('scan-more')));
+  await tester.pump();
+  await _shot(tester, '0b-scan-more-settings');
   await tester.tap(find.byKey(const Key('scan-go')));
   await tester.pump();
 }
@@ -145,6 +149,8 @@ void main() {
         overrides: [apiProvider.overrideWithValue(api)],
         child: MaterialApp(
           theme: buildLightTheme(),
+          darkTheme: buildDarkTheme(),
+          themeMode: themeModeFromEnvironment(),
           home: ProjectScreen(project: project, onClose: () {}),
         ),
       ),

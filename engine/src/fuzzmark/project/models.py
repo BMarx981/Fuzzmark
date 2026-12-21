@@ -35,6 +35,34 @@ class ProjectViewport:
 
 
 @dataclass(frozen=True)
+class ScanSettings:
+    """The limits a project's scans start with (item 20).
+
+    The keys are the scan request's: `rate_limit` is seconds between pages,
+    and `ignore_robots` and `allow_cross_origin` are off by default. The
+    defaults match `scanner.CrawlBounds`, so a project without saved
+    settings scans as it always has.
+    """
+
+    max_depth: int = 3
+    max_pages: int = 50
+    rate_limit: float = 0.0
+    ignore_robots: bool = False
+    allow_cross_origin: bool = False
+    use_sitemap: bool = True
+
+    def to_dict(self) -> dict:
+        return {
+            "max_depth": self.max_depth,
+            "max_pages": self.max_pages,
+            "rate_limit": self.rate_limit,
+            "ignore_robots": self.ignore_robots,
+            "allow_cross_origin": self.allow_cross_origin,
+            "use_sitemap": self.use_sitemap,
+        }
+
+
+@dataclass(frozen=True)
 class Project:
     """A Fuzzmark project loaded from disk."""
 
@@ -55,6 +83,7 @@ class Project:
     vendor_sandboxes: tuple[str, ...] = ()
     removed_pages: tuple[str, ...] = ()
     start_pages: tuple[str, ...] = ()
+    scan_settings: Optional[ScanSettings] = None
 
     @property
     def environment_resolved(self) -> HostEnvironment:
@@ -124,4 +153,6 @@ class Project:
             out["removed_pages"] = list(self.removed_pages)
         if self.start_pages:
             out["start_pages"] = list(self.start_pages)
+        if self.scan_settings is not None:
+            out["scan_settings"] = self.scan_settings.to_dict()
         return out

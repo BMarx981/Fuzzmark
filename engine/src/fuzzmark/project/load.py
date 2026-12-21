@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from .environment import ENVIRONMENTS
-from .models import Project, ProjectViewport
+from .models import Project, ProjectViewport, ScanSettings
 from .vendors import SandboxError, parse_sandbox
 
 
@@ -73,6 +73,7 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
     vendor_sandboxes = parse_vendor_sandboxes(raw.get("vendor_sandboxes"))
     removed_pages = parse_removed_pages(raw.get("removed_pages"))
     start_pages = parse_start_pages(raw.get("start_pages"))
+    scan_settings = parse_scan_settings(raw.get("scan_settings"))
 
     return Project(
         name=name.strip(),
@@ -84,8 +85,39 @@ def parse_project(raw: object, source_dir: str | Path) -> Project:
         vendor_sandboxes=vendor_sandboxes,
         removed_pages=removed_pages,
         start_pages=start_pages,
+        scan_settings=scan_settings,
         **optional,
     )
+
+
+def parse_scan_settings(raw: object) -> ScanSettings | None:
+    """Validate optional `scan_settings`: the limits the last scan started
+    with. A key left out takes its default."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ProjectError("'scan_settings' must be a JSON object when present")
+    defaults = ScanSettings()
+    values: dict = {}
+    for key in ("max_depth", "max_pages"):
+        v = raw.get(key, getattr(defaults, key))
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ProjectError(f"'scan_settings.{key}' must be a whole number")
+        values[key] = v
+    if values["max_depth"] < 0:
+        raise ProjectError("'scan_settings.max_depth' must be 0 or more")
+    if values["max_pages"] < 1:
+        raise ProjectError("'scan_settings.max_pages' must be 1 or more")
+    rate = raw.get("rate_limit", defaults.rate_limit)
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
+        raise ProjectError("'scan_settings.rate_limit' must be a number of seconds, 0 or more")
+    values["rate_limit"] = float(rate)
+    for key in ("ignore_robots", "allow_cross_origin", "use_sitemap"):
+        v = raw.get(key, getattr(defaults, key))
+        if not isinstance(v, bool):
+            raise ProjectError(f"'scan_settings.{key}' must be true or false")
+        values[key] = v
+    return ScanSettings(**values)
 
 
 def parse_start_pages(raw: object) -> tuple[str, ...]:

@@ -17,7 +17,7 @@ from .environment import (
 )
 from .init import init_project
 from .load import ProjectError, load_project, parse_project
-from .models import Project, ProjectViewport
+from .models import Project, ProjectViewport, ScanSettings
 from .update import (
     add_test_path,
     clear_login,
@@ -27,6 +27,7 @@ from .update import (
     set_login,
     set_scan_path,
     set_removed_pages,
+    set_scan_settings,
     set_settings,
     set_start_pages,
 )
@@ -44,6 +45,8 @@ __all__ = [
     "Project",
     "ProjectError",
     "ProjectViewport",
+    "ScanSettings",
+    "set_scan_settings",
     "add_test_path",
     "clear_login",
     "init_project",

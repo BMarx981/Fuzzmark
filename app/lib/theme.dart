@@ -2,6 +2,14 @@ import 'package:flutter/material.dart';
 
 import 'theme/fuzzmark_tokens.dart';
 
+/// The theme a test run asked for with `--dart-define=FUZZMARK_THEME=light`
+/// or `dark`; otherwise the app follows macOS.
+ThemeMode themeModeFromEnvironment() => switch (const String.fromEnvironment('FUZZMARK_THEME')) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+
 ThemeData buildLightTheme() => _buildTheme(Brightness.light);
 
 ThemeData buildDarkTheme() => _buildTheme(Brightness.dark);

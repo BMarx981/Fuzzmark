@@ -46,6 +46,13 @@ class FuzzmarkProject {
     return v.whereType<String>().toList(growable: false);
   }
 
+  /// The limits the project's last scan started with, or null for a project
+  /// that has always scanned with the defaults.
+  CrawlBoundsRequest? get scanSettings {
+    final v = raw['scan_settings'];
+    return v is Map<String, dynamic> ? CrawlBoundsRequest.fromJson(v) : null;
+  }
+
   /// Page URLs the user took out of the tree.
   List<String> get removedPages {
     final v = raw['removed_pages'];
@@ -162,6 +169,35 @@ class CrawlBoundsRequest {
 
   /// Whether the scan reads the site's sitemaps for pages no link reaches.
   final bool useSitemap;
+
+  /// The limits a project saved as `scan_settings`; a key left out takes
+  /// its default, as the engine reads it.
+  factory CrawlBoundsRequest.fromJson(Map<String, dynamic> json) {
+    const d = CrawlBoundsRequest();
+    return CrawlBoundsRequest(
+      maxDepth: (json['max_depth'] as num?)?.toInt() ?? d.maxDepth,
+      maxPages: (json['max_pages'] as num?)?.toInt() ?? d.maxPages,
+      rateLimit: (json['rate_limit'] as num?)?.toDouble() ?? d.rateLimit,
+      ignoreRobots: json['ignore_robots'] as bool? ?? d.ignoreRobots,
+      allowCrossOrigin: json['allow_cross_origin'] as bool? ?? d.allowCrossOrigin,
+      useSitemap: json['use_sitemap'] as bool? ?? d.useSitemap,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CrawlBoundsRequest &&
+      other.maxDepth == maxDepth &&
+      other.maxPages == maxPages &&
+      other.ignoreRobots == ignoreRobots &&
+      other.allowCrossOrigin == allowCrossOrigin &&
+      other.rateLimit == rateLimit &&
+      other.headed == headed &&
+      other.useSitemap == useSitemap;
+
+  @override
+  int get hashCode => Object.hash(
+      maxDepth, maxPages, ignoreRobots, allowCrossOrigin, rateLimit, headed, useSitemap);
 
   Map<String, dynamic> toJson() => {
         'max_depth': maxDepth,

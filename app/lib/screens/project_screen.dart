@@ -41,8 +41,9 @@ class ProjectScreen extends ConsumerStatefulWidget {
 class _ProjectScreenState extends ConsumerState<ProjectScreen> {
   late FuzzmarkProject _project = widget.project;
 
-  /// The limits of the last scan started here, offered again next time.
-  CrawlBoundsRequest _bounds = const CrawlBoundsRequest();
+  /// The limits the next scan starts with: the project's saved scan
+  /// settings, else the defaults.
+  late CrawlBoundsRequest _bounds = widget.project.scanSettings ?? const CrawlBoundsRequest();
 
   /// Pending reread of the saved scan while a scan saves pages.
   Timer? _refresh;
@@ -55,7 +56,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
     super.initState();
     if (widget.startScan) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _startScan(ScanRequest(baseUrl: _project.baseUrl));
+        if (mounted) _startScan(ScanRequest(baseUrl: _project.baseUrl, bounds: _bounds));
       });
     }
   }
@@ -68,7 +69,10 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
 
   /// A scan or a test was saved, so the pages need reading again.
   void _contentUpdated(FuzzmarkProject project) {
-    setState(() => _project = project);
+    setState(() {
+      _project = project;
+      _bounds = project.scanSettings ?? _bounds;
+    });
     ref.invalidate(savedScanProvider(project.path));
     ref.invalidate(scannedPagesProvider(project.path));
     ref.invalidate(journeyIdeasProvider(project.path));

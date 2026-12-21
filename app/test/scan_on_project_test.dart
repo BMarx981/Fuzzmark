@@ -41,6 +41,9 @@ class _Engine {
   final removed = <String>[];
   final startPages = <String>[];
 
+  /// The project's saved `scan_settings`, when it has them.
+  Map<String, dynamic>? scanSettings;
+
   /// The engine's refusal of the next page added, when set.
   String? addRefusal;
   bool incomplete = false;
@@ -68,6 +71,7 @@ class _Engine {
         if (scan != null) 'scan': scan,
         if (removed.isNotEmpty) 'removed_pages': removed,
         if (startPages.isNotEmpty) 'start_pages': startPages,
+        if (scanSettings != null) 'scan_settings': scanSettings,
       };
 
   FuzzmarkApi api() => FuzzmarkApi(
@@ -154,10 +158,17 @@ Future<void> _pump(WidgetTester tester, _Engine engine, {bool startScan = false}
   await _pumpFor(tester);
 }
 
-Future<void> _openSettings(WidgetTester tester) async {
+Future<void> _openSettings(WidgetTester tester, {bool more = false}) async {
   await tester.tap(find.byKey(const Key('scan-open')));
   await _pumpFor(tester);
+  if (more) {
+    await tester.tap(find.byKey(const Key('scan-more')));
+    await _pumpFor(tester, 2);
+  }
 }
+
+String _summary(WidgetTester tester) =>
+    tester.widget<Text>(find.byKey(const Key('scan-more-summary'))).data!;
 
 void main() {
   testWidgets('scan settings start the scan with their limits and a changed address',
@@ -165,7 +176,7 @@ void main() {
     final engine = _Engine();
     await _pump(tester, engine);
     expect(find.text('No pages yet'), findsOneWidget);
-    await _openSettings(tester);
+    await _openSettings(tester, more: true);
     expect(find.text('Scan the site'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('scan-base-url')), 'http://site.test/shop/');
     await tester.enterText(find.byKey(const Key('scan-depth')), '2');
@@ -184,8 +195,90 @@ void main() {
     engine.push({'event': 'cancelled'});
     await _pumpFor(tester);
     await _openSettings(tester);
-    expect(tester.widget<TextField>(find.byKey(const Key('scan-depth'))).controller!.text, '2',
+    expect(_summary(tester), '2 links deep · follows other hosts',
         reason: 'the next scan offers the last limits');
+    await tester.tap(find.byKey(const Key('scan-more')));
+    await _pumpFor(tester, 2);
+    expect(tester.widget<TextField>(find.byKey(const Key('scan-depth'))).controller!.text, '2');
+  });
+
+  testWidgets('the dialog shows the address and page limit, and folds the rest', (tester) async {
+    final engine = _Engine();
+    await _pump(tester, engine);
+    await _openSettings(tester);
+    expect(find.byKey(const Key('scan-base-url')), findsOneWidget);
+    expect(find.byKey(const Key('scan-pages')), findsOneWidget);
+    for (final key in ['scan-depth', 'scan-delay', 'scan-ignore-robots', 'scan-other-hosts', 'scan-sitemap']) {
+      expect(find.byKey(Key(key)), findsNothing, reason: key);
+    }
+    expect(_summary(tester), 'all at their defaults');
+
+    await tester.tap(find.byKey(const Key('scan-more')));
+    await _pumpFor(tester, 2);
+    expect(find.byKey(const Key('scan-depth')), findsOneWidget);
+    expect(find.byKey(const Key('scan-use-defaults')), findsNothing);
+    await tester.enterText(find.byKey(const Key('scan-depth')), '0');
+    await tester.enterText(find.byKey(const Key('scan-delay')), '1.5');
+    await tester.tap(find.byKey(const Key('scan-ignore-robots')));
+    await tester.tap(find.byKey(const Key('scan-sitemap')));
+    await _pumpFor(tester, 2);
+    expect(_summary(tester), 'start page only · 1.5 s between pages · ignores robots.txt · no sitemap');
+
+    await tester.tap(find.byKey(const Key('scan-use-defaults')));
+    await _pumpFor(tester, 2);
+    expect(_summary(tester), 'all at their defaults');
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    final scan = engine.body('/api/jobs/scan');
+    expect((scan['max_depth'], scan['rate_limit'], scan['ignore_robots'], scan['use_sitemap']),
+        (3, 0.0, false, true));
+  });
+
+  testWidgets('a project\'s saved settings fill the dialog and start the next scan', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')])
+      ..scanSettings = {'max_depth': 1, 'max_pages': 12, 'rate_limit': 2, 'use_sitemap': false};
+    await _pump(tester, engine);
+    await _openSettings(tester);
+    expect(tester.widget<TextField>(find.byKey(const Key('scan-pages'))).controller!.text, '12');
+    expect(_summary(tester), '1 link deep · 2 s between pages · no sitemap');
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    final scan = engine.body('/api/jobs/scan');
+    expect((scan['max_depth'], scan['max_pages'], scan['rate_limit'], scan['use_sitemap']),
+        (1, 12, 2.0, false));
+  });
+
+  testWidgets('Start on the home screen scans with the project\'s saved settings', (tester) async {
+    final engine = _Engine()..scanSettings = {'max_pages': 8, 'ignore_robots': true};
+    await _pump(tester, engine, startScan: true);
+    final scan = engine.body('/api/jobs/scan');
+    expect((scan['max_depth'], scan['max_pages'], scan['ignore_robots']), (3, 8, true));
+  });
+
+  testWidgets('a bad setting under More settings opens it to show the error', (tester) async {
+    final engine = _Engine()..scanSettings = {'max_depth': 2};
+    await _pump(tester, engine);
+    await _openSettings(tester, more: true);
+    await tester.enterText(find.byKey(const Key('scan-depth')), '-1');
+    await tester.tap(find.byKey(const Key('scan-more')));
+    await _pumpFor(tester, 2);
+    expect(find.byKey(const Key('scan-depth')), findsNothing);
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    expect(find.text('Link depth must be 0 or more.'), findsOneWidget);
+    expect(find.byKey(const Key('scan-depth')), findsOneWidget);
+    expect(engine.paths, isNot(contains('/api/jobs/scan')));
+  });
+
+  test('a project without scan_settings has none, and a partial one takes defaults', () {
+    expect(FuzzmarkProject.fromJson({'path': _path, 'name': 's', 'base_url': _base}).scanSettings, isNull);
+    final partial = FuzzmarkProject.fromJson({
+      'path': _path,
+      'name': 's',
+      'base_url': _base,
+      'scan_settings': {'max_pages': 9},
+    }).scanSettings!;
+    expect(partial, const CrawlBoundsRequest(maxPages: 9));
   });
 
   testWidgets('bad limits are refused in the dialog', (tester) async {
@@ -434,14 +527,14 @@ void main() {
   testWidgets('the scan dialog reads the sitemap unless unticked', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
     await _pump(tester, engine);
-    await _openSettings(tester);
+    await _openSettings(tester, more: true);
     expect(find.text('Read the sitemap'), findsOneWidget);
     await tester.tap(find.byKey(const Key('scan-go')));
     await _pumpFor(tester);
     expect(engine.body('/api/jobs/scan')['use_sitemap'], isTrue);
     engine.push({'event': 'cancelled'});
     await _pumpFor(tester);
-    await _openSettings(tester);
+    await _openSettings(tester, more: true);
     await tester.tap(find.byKey(const Key('scan-sitemap')));
     await tester.tap(find.byKey(const Key('scan-go')));
     await _pumpFor(tester);
