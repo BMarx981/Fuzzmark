@@ -107,6 +107,9 @@ class _Engine {
   /// Whether the starter test fills the password field too.
   var starterFillsPassword = false;
 
+  /// Whether the starter test makes the name new each run.
+  var starterUnique = false;
+
   Map<String, dynamic> _starter() => {
         'form': '#comment-form',
         'name': 'alpha-form',
@@ -115,7 +118,7 @@ class _Engine {
           'name': 'alpha-form',
           'flow': [
             {'kind': 'visit', 'url': '$_site$path'},
-            {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace'},
+            {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace', if (starterUnique) 'unique': true},
             if (starterFillsPassword) {'kind': 'fill', 'selector': '#comment-pass', 'value': 'Fuzzmark-Test-2026!'},
             {'kind': 'interact', 'selector': '#topic', 'action': 'select_option', 'value': 'praise'},
             {'kind': 'interact', 'selector': '#comment-submit', 'action': 'click'},
@@ -349,6 +352,17 @@ void main() {
       {'id': 'topic-option-bug', 'interact': {'#topic': {'value': 'bug', 'expect': 'accepted'}}},
     ]);
     expect((engine.saved!['flow'] as List).length, 6);
+  });
+
+  testWidgets('Test this form keeps a value that is new each run', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha')..starterUnique = true;
+    await _tapAndSettle(tester, find.text('Test this form'));
+    await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
+    final name = {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace', 'unique': true};
+    expect(engine.stepsSent().first, name);
+    expect(find.text('Fill "Your name" with "Ada Lovelace", new each run'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Save'));
+    expect((engine.saved!['flow'] as List).where((s) => (s as Map)['kind'] == 'fill'), [name]);
   });
 
   testWidgets('undoing the form takes its variants with it', (tester) async {

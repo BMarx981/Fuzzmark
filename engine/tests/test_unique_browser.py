@@ -127,3 +127,31 @@ def test_a_variant_of_the_marked_field_sends_its_own_value_unmarked(tmp_path: Pa
     comments = [c["comment"] for c in _seen(fixture_http_url, key)]
     assert len(comments) == 2 and has_mark(comments[0])
     assert comments[1] == "Another view."
+
+
+def test_a_walk_marks_a_unique_fill_and_a_rebuild_marks_it_anew(tmp_path: Path, fixture_http_url: str) -> None:
+    from fuzzmark.driver.walk import close_all_walks
+    from fuzzmark.project import init_project
+    from fuzzmark.server.routes import dispatch
+
+    url, key = _post(fixture_http_url)
+    project = tmp_path / "project.json"
+    init_project(project, "walks", f"{fixture_http_url}/outcome/")
+    steps = [
+        {"kind": "fill", "selector": "#comment", "value": TEXT, "unique": True},
+        {"kind": "fill", "selector": "#author", "value": "Ada Lovelace"},
+        {"kind": "fill", "selector": "#email", "value": "user@example.com"},
+        {"kind": "submit", "selector": "#submit"},
+    ]
+    try:
+        wid = dispatch("POST", "/api/walks", {"path": str(project), "url": url})["walk_id"]
+        answers = [dispatch("POST", f"/api/walks/{wid}/steps", {"step": s}) for s in steps]
+        assert answers[0]["step"] == steps[0]
+        assert "unapproved=1" in answers[-1]["page"]["url"]
+        rebuilt = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": [{"kind": "visit", "url": url}, *steps]})
+        assert rebuilt["failed_at"] is None
+    finally:
+        close_all_walks()
+    seen = _seen(fixture_http_url, key)
+    assert [c["duplicate"] for c in seen] == [False, False]
+    assert all(has_mark(c["comment"]) and strip_marks(c["comment"]) == TEXT for c in seen)

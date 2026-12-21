@@ -273,7 +273,8 @@ String describeStep(JourneyStep s, {String Function(JourneyStep)? captureName}) 
       final path = uri == null || uri.path.isEmpty ? '/' : uri.path;
       return 'Start at $path';
     case 'fill':
-      return 'Fill $target with "${_short(step['value'] as String? ?? '')}"';
+      final fresh = step['unique'] == true ? ', new each run' : '';
+      return 'Fill $target with "${_short(step['value'] as String? ?? '')}"$fresh';
     case 'interact':
       return switch (step['action']) {
         'click' when s.followsPosition =>

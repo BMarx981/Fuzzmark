@@ -81,8 +81,30 @@ final _starterDraft = {
   'left_out': {'needs_novalidate': 1},
 };
 
+const _message = {
+  'selector': '#message',
+  'kind': 'textarea',
+  'type': null,
+  'name': 'message',
+  'label': 'message',
+  'validation': {'required': true},
+};
+
+/// The starter draft with a textarea whose control value is new each run.
+Map<String, dynamic> _withMessage(Map<String, dynamic> draft) {
+  final test = draft['test'] as Map<String, dynamic>;
+  final flow = [...(test['flow'] as List)];
+  flow.insert(3, {'kind': 'fill', 'selector': '#message', 'value': 'Testing this form with Fuzzmark.', 'unique': true});
+  return {...draft, 'test': {...test, 'flow': flow}};
+}
+
 /// Answers the builder's calls and keeps the saved test.
 class _Engine {
+  _Engine({this.message = false});
+
+  /// Whether the page has a textarea as well.
+  final bool message;
+
   Map<String, dynamic>? saved;
   String? saveRefusal;
   final ran = <String>[];
@@ -99,7 +121,10 @@ class _Engine {
           final path = request.url.path;
           if (path.endsWith('/events')) {
             final kind = path.split('/')[3];
-            final event = {'event': 'finished', 'result': _jobResults[kind]};
+            final result = kind == 'extract' && message
+                ? {'fields': [...(_jobResults['extract']!['fields'] as List), _message]}
+                : _jobResults[kind];
+            final event = {'event': 'finished', 'result': result};
             return http.StreamedResponse(
                 Stream.value(utf8.encode('data: ${jsonEncode(event)}\n\n')), 200,
                 headers: {'content-type': 'text/event-stream'});
@@ -114,7 +139,7 @@ class _Engine {
           if (path == '/api/starter-test') {
             starterRequests.add(payload);
             reply = payload.containsKey('form')
-                ? _starterDraft
+                ? (message ? _withMessage(_starterDraft) : _starterDraft)
                 : {
                     'forms': [
                       {'form': '#search', 'fields': ['Search'], 'field_count': 1, 'submit': 'Search'},
@@ -156,11 +181,12 @@ Future<_Engine> _open(
   bool canRun = true,
   bool fromForm = false,
   String? startForm,
+  bool message = false,
 }) async {
   tester.view.physicalSize = const Size(1600, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
-  final engine = _Engine();
+  final engine = _Engine(message: message);
   await tester.pumpWidget(ProviderScope(
     overrides: [apiProvider.overrideWithValue(engine.api())],
     child: MaterialApp(
@@ -542,6 +568,59 @@ void main() {
     });
     expect(engine.closed, isTrue);
     expect(engine.ran, ['tests/contact-form.json']);
+  });
+
+  testWidgets('New each run is on where the starter set it and is saved with the fill',
+      (tester) async {
+    final engine = await _open(tester, fromForm: true, startForm: '#contact', message: true);
+    await _pumpFor(tester);
+    await tester.pumpAndSettle();
+    expect(_text(tester, '#message'), 'Testing this form with Fuzzmark.');
+    Checkbox box(String selector) =>
+        tester.widget<Checkbox>(find.byKey(ValueKey('unique-$selector')));
+    expect(box('#message').value, isTrue);
+    expect(box('#name').value, isFalse);
+    expect(find.byKey(const ValueKey('unique-#email')), findsNothing,
+        reason: 'a mark would make an email invalid');
+    expect(find.text('New each run'), findsNWidgets(2));
+    await _save(tester);
+    expect(_step(engine.saved!, '#message'), {
+      'kind': 'fill',
+      'selector': '#message',
+      'value': 'Testing this form with Fuzzmark.',
+      'unique': true,
+    });
+    expect(_step(engine.saved!, '#name').containsKey('unique'), isFalse);
+  });
+
+  testWidgets('New each run can be turned on and off by hand', (tester) async {
+    final engine = await _open(tester, message: true);
+    await _type(tester, '#name', 'Ada');
+    await _type(tester, '#message', 'Hello');
+    await tester.tap(find.byKey(const ValueKey('unique-#name')));
+    await tester.pump();
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    await _save(tester);
+    expect(_step(engine.saved!, '#name')['unique'], isTrue);
+    expect(_step(engine.saved!, '#message').containsKey('unique'), isFalse,
+        reason: 'off unless the starter set it');
+  });
+
+  testWidgets('a value with an expected outcome is sent as written', (tester) async {
+    final engine = await _open(tester, message: true);
+    await _type(tester, '#name', 'Ada');
+    await tester.tap(find.byKey(const ValueKey('unique-#name')));
+    await tester.pump();
+    await _expect(tester, '#name', 'accepted');
+    final box = tester.widget<Checkbox>(find.byKey(const ValueKey('unique-#name')));
+    expect(box.value, isFalse);
+    expect(box.onChanged, isNull);
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    await _save(tester);
+    expect(_step(engine.saved!, '#name'),
+        {'kind': 'fill', 'selector': '#name', 'value': 'Ada', 'expect': 'accepted'});
   });
 
   testWidgets('a starter test for a named form does not ask which form', (tester) async {

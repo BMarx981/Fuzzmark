@@ -65,11 +65,13 @@ from .payloads import has_placeholder
 from .runner import (
     _ActionRequestTracker,
     _is_submit_control,
+    _max_length,
     _perform_action,
     _scroll_to_bottom,
     _settle,
     matches_nothing,
 )
+from .unique import new_mark, with_mark
 
 MAX_WALKS = 2
 IDLE_S = 15 * 60
@@ -130,6 +132,7 @@ class Walk:
         self._page = None
         self._tracker: Optional[_ActionRequestTracker] = None
         self._left_for: Optional[str] = None
+        self._mark = new_mark()
         self._thread = threading.Thread(target=self._serve, name=f"walk-{walk_id}", daemon=True)
         self._thread.start()
 
@@ -219,6 +222,7 @@ class Walk:
 
     def _new_context(self) -> None:
         self._close_context()
+        self._mark = new_mark()
         width, height = self.config.viewport
         kwargs: dict = {"viewport": {"width": width, "height": height}}
         if self.config.session:
@@ -333,8 +337,11 @@ class Walk:
                         f"step {index}: {step.selector} is a password field; "
                         "logins come from the project's saved login, not from a walk",
                     )
+                value = step.value or ""
+                if step.unique:
+                    value = with_mark(value, self._mark, _max_length(locator, STEP_TIMEOUT_MS))
                 _perform_action(
-                    page, tracker, lambda: locator.fill(step.value, timeout=STEP_TIMEOUT_MS),
+                    page, tracker, lambda: locator.fill(value, timeout=STEP_TIMEOUT_MS),
                     timeout_ms=STEP_TIMEOUT_MS, cancel=None,
                 )
             elif step.kind == INTERACT:

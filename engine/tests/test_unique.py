@@ -153,3 +153,8 @@ def test_starter_tests_mark_textarea_control_values_only() -> None:
         for step in resolve_variant(test, v["id"]):
             if step.selector == "#comment" and "#comment" in v.get("fill", {}):
                 assert not step.unique
+
+
+def test_an_empty_value_stays_empty() -> None:
+    assert with_mark("", new_mark()) == ""
+    assert with_mark("", new_mark(), max_length=100) == ""

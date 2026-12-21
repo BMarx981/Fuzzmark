@@ -110,7 +110,7 @@ Some sites refuse a submission they have already seen: WordPress turns down
 a comment whose text and author match one on the post. A known-good value
 marked `unique` gets a mark on every run (the control, each variant, and each
 viewport alike): zero-width characters spelling a short random code,
-appended at the end, so the site sees new text while the page and its
+appended at the end (an empty value stays empty), so the site sees new text while the page and its
 captures look the same. When the field's `maxlength` has no room for the
 mark, the value is cut short to make room. Only the browser sees the mark:
 the saved test, results, reports, and the agent show the value as written,

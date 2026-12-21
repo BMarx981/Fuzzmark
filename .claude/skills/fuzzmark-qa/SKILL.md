@@ -140,6 +140,14 @@ one per variant), and say that every submit is real. Fix a control value
 the user says won't pass. Then `save_test` with the draft's `test` and
 `run_test`. A value shown as a `value_ref` stays a `value_ref`.
 
+A textarea's control value comes with `"unique": true`: each run adds an
+invisible mark to it, new every time, so a site that refuses text it has
+seen (WordPress turns down a repeated comment) judges each variant on its
+own value instead of coming back `duplicate`. Keep it when you save the
+draft or walk its steps. Add it yourself to another known-good text value
+a site may refuse twice, never with `expect`. Reports show the value
+without the mark.
+
 ## Journeys
 
 A journey is a test whose flow crosses pages; it is saved, run, and reported

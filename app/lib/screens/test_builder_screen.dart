@@ -68,6 +68,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   /// Selects to set, by selector: the value of the option to choose.
   final Map<String, String> _selects = {};
 
+  /// Text fields whose known-good value gets an invisible mark, new on every
+  /// run, so a site that refuses text it has already seen judges each run
+  /// on its own value.
+  final Set<String> _unique = {};
+
   /// Turns off the browser's own form checks, so values reach the server.
   bool _novalidate = false;
 
@@ -389,6 +394,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       _selectedCtas.clear();
       _toggles.clear();
       _selects.clear();
+      _unique.clear();
       _expectSelector = null;
       _error = null;
       for (final c in _values.values) {
@@ -479,6 +485,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       if (selector == null) continue;
       if (step['kind'] == 'fill' && bySelector.containsKey(selector)) {
         _values[selector]?.text = '${step['value'] ?? ''}';
+        if (step['unique'] == true) _unique.add(selector);
       } else if (step['kind'] == 'interact') {
         switch (step['action']) {
           case 'select_option' when bySelector.containsKey(selector):
@@ -590,7 +597,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               'selector': f.selector,
               'value': value,
               if (_variants.isEmpty && f.selector == _expectSelector)
-                'expect': _expectOutcome,
+                'expect': _expectOutcome
+              else if (value.isNotEmpty && _canBeUnique(f) && _unique.contains(f.selector))
+                'unique': true,
             },
         if (draft.waitSeconds != null)
           {'kind': 'wait', 'seconds': draft.waitSeconds},
@@ -1090,6 +1099,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               const SizedBox(height: 6),
               _expectSelectorRow(field),
             ],
+            if (_canBeUnique(field)) _uniqueRow(field),
           ],
           if (!_isFile(field)) ...[
             if (suggestions.any((s) => s.expect != null)) ...[
@@ -1139,6 +1149,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       f.kind == 'input' && _toggleTypes.contains(f.type);
 
   bool _isFile(ExtractedField f) => f.kind == 'input' && f.type == 'file';
+
+  /// Text inputs and textareas: a mark in an email, number, or URL would
+  /// make the value invalid.
+  bool _canBeUnique(ExtractedField f) =>
+      f.kind == 'textarea' || (f.kind == 'input' && (f.type == null || f.type == 'text'));
 
   bool _isSelect(ExtractedField f) => f.kind == 'select' && f.options.isNotEmpty;
 
@@ -1354,6 +1369,41 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             onPressed: _saving ? null : () => setState(() => _removeVariant(v)),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _uniqueRow(ExtractedField field) {
+    final c = context.fuzz;
+    final underTest = _variants.isEmpty && _expectSelector == field.selector;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Tooltip(
+        message: underTest
+            ? 'A value with an expected outcome is the one under test, so it is sent as written.'
+            : 'Adds an invisible mark, new on every run, so a site that refuses text it '
+                'has already seen (a WordPress comment) judges each run on its own value. '
+                'Results show the value as written.',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              key: ValueKey('unique-${field.selector}'),
+              value: !underTest && _unique.contains(field.selector),
+              visualDensity: VisualDensity.compact,
+              onChanged: _saving || underTest
+                  ? null
+                  : (v) => setState(() => v == true
+                      ? _unique.add(field.selector)
+                      : _unique.remove(field.selector)),
+            ),
+            Text(
+              'New each run',
+              style: FuzzText.caption
+                  .copyWith(color: underTest ? c.textMuted : c.textPrimary),
+            ),
+          ],
+        ),
       ),
     );
   }

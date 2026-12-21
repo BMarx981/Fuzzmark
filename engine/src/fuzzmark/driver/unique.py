@@ -27,11 +27,14 @@ def new_mark() -> str:
 
 def with_mark(value: str, mark: str, max_length: int | None = None) -> str:
     """`value` with `mark` at its end, cut short first when the field's
-    `max_length` would otherwise cut the mark off.
+    `max_length` would otherwise cut the mark off. An empty value stays
+    empty, so a field left blank on purpose is still blank.
 
     `max_length` counts UTF-16 code units, as a browser's `maxlength` does;
     each mark character is one.
     """
+    if not value:
+        return value
     if max_length is not None and max_length >= 0:
         room = max_length - len(mark)
         if room <= 0:
