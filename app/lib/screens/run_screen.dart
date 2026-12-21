@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'page_strip.dart';
@@ -341,35 +342,31 @@ class _LiveResultView extends StatelessWidget {
                 style: FuzzText.body.copyWith(color: c.textPrimary)),
             const SizedBox(width: 16),
             if (security.isNotEmpty) ...[
-              _pill(context, securityCountLabel(security.length),
-                  bg: c.dangerBg, fg: c.dangerText),
+              VerdictBadge.outcome(context, 'script-executed',
+                  text: securityCountLabel(security.length)),
               const SizedBox(width: 8),
             ],
             if (stop != null) ...[
-              _pill(context, 'stopped at step ${stop.stepIndex}',
-                  bg: c.dangerBg, fg: c.dangerText),
+              VerdictBadge.outcome(context, 'stopped',
+                  text: 'stopped at step ${stop.stepIndex}'),
               const SizedBox(width: 8),
             ],
             if (_hasErrors)
-              _pill(context, _errorSummary(),
-                  bg: c.dangerBg, fg: c.dangerText)
+              VerdictBadge.outcome(context, 'error', text: _errorSummary())
             else if (state.isTerminal)
               _pill(context, 'no errors collected',
                   bg: c.surface1, fg: c.textMuted),
             if (findings > 0) ...[
               const SizedBox(width: 8),
-              _pill(context, findings == 1 ? '1 finding' : '$findings findings',
-                  bg: c.dangerBg, fg: c.dangerText),
+              VerdictBadge.outcome(context, 'accepted-invalid',
+                  text: findings == 1 ? '1 finding' : '$findings findings'),
             ],
             if (failedChecks > 0) ...[
               const SizedBox(width: 8),
-              _pill(
-                  context,
-                  failedChecks == 1
+              VerdictBadge.outcome(context, 'assertion-failed',
+                  text: failedChecks == 1
                       ? '1 check failed'
-                      : '$failedChecks checks failed',
-                  bg: c.dangerBg,
-                  fg: c.dangerText),
+                      : '$failedChecks checks failed'),
             ],
             if (blocked.isNotEmpty) ...[
               const SizedBox(width: 8),
@@ -453,7 +450,7 @@ Widget _pill(BuildContext context, String text,
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     decoration: BoxDecoration(
       color: bg,
-      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+      borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
     ),
     child: Text(text,
         style: FuzzText.caption

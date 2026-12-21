@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
 import 'findings_panel.dart';
 
 /// A flow that crossed pages, as its captures in step order with their
@@ -142,20 +143,8 @@ class _StripCard extends StatelessWidget {
   }
 }
 
-Widget _verdictBadge(BuildContext context, String verdict) {
-  final c = context.fuzz;
-  final (bg, fg) = switch (verdict) {
-    'pass' => (c.successBg, c.successText),
-    'size-shift' || 'content-change' => (c.warningBg, c.warningText),
-    'layout-break' || 'error' => (c.dangerBg, c.dangerText),
-    _ => (c.surface1, c.textMuted),
-  };
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-    decoration: BoxDecoration(color: bg, borderRadius: const BorderRadius.all(FuzzSpace.controlRadius)),
-    child: Text(verdict, style: FuzzText.caption.copyWith(color: fg, fontWeight: FontWeight.w500)),
-  );
-}
+Widget _verdictBadge(BuildContext context, String verdict) =>
+    VerdictBadge.visual(context, verdict, dense: true);
 
 /// Shows the page a run stopped on. It is never compared or approved.
 Future<void> showStoppedPage(BuildContext context, String path, {required String title}) =>

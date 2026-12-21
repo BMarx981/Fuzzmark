@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'form_choice_dialog.dart';
 
@@ -1219,7 +1220,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   }
 
   Widget _chip(FieldSuggestion s, ExtractedField field) {
-    final color = _categoryColor(s.category);
+    final color = context.categories.style(s.category);
     final off = s.needsNovalidate && !_novalidate;
     final lines = [
       s.category,
@@ -1235,11 +1236,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       key: ValueKey('chip-${field.selector}-${s.label}'),
       visualDensity: VisualDensity.compact,
       tooltip: lines.join('\n'),
-      backgroundColor: color.background,
+      backgroundColor: color.bg,
       side: BorderSide(color: color.border),
+      avatar: color.icon == null ? null : Icon(color.icon, size: 13, color: color.iconColor),
       label: Text(
         s.label,
-        style: FuzzText.caption.copyWith(color: color.foreground),
+        style: FuzzText.caption.copyWith(color: color.fg),
       ),
       onPressed: _saving || off ? null : () => setState(() => _addVariant(field, s)),
     );
@@ -1599,66 +1601,6 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       ),
     );
   }
-
-  _ChipColors _categoryColor(String category) {
-    final c = context.fuzz;
-    switch (category) {
-      case 'security':
-        return _ChipColors(
-          background: c.dangerBg,
-          foreground: c.dangerText,
-          border: c.dangerFill,
-        );
-      case 'boundary':
-        return _ChipColors(
-          background: c.warningBg,
-          foreground: c.warningText,
-          border: c.warningText,
-        );
-      case 'empty':
-        return _ChipColors(
-          background: c.surface1,
-          foreground: c.textSecondary,
-          border: c.border,
-        );
-      case 'format-invalid':
-        return _ChipColors(
-          background: c.dangerBg,
-          foreground: c.dangerText,
-          border: c.border,
-        );
-      case 'format-valid':
-        return _ChipColors(
-          background: c.accentBg,
-          foreground: c.accentText,
-          border: c.accentFill,
-        );
-      case 'i18n':
-        return _ChipColors(
-          background: c.warningBg,
-          foreground: c.warningText,
-          border: c.border,
-        );
-      default:
-        return _ChipColors(
-          background: c.surface1,
-          foreground: c.textSecondary,
-          border: c.border,
-        );
-    }
-  }
-}
-
-class _ChipColors {
-  _ChipColors({
-    required this.background,
-    required this.foreground,
-    required this.border,
-  });
-
-  final Color background;
-  final Color foreground;
-  final Color border;
 }
 
 /// The input each expect-step check takes, or null when it takes none.

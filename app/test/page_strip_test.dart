@@ -12,6 +12,7 @@ import 'package:fuzzmark_app/screens/report_screen.dart';
 import 'package:fuzzmark_app/screens/variant_grid.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
+import 'package:fuzzmark_app/theme/fuzzmark_verdicts.dart';
 
 const _site = 'http://site.test';
 
@@ -127,6 +128,13 @@ void main() {
     expect(find.text('step 3  /blog'), findsOneWidget);
     expect(find.text('pass'), findsOneWidget);
     expect(find.text('content-change'), findsOneWidget);
+    final verdicts = FuzzVerdicts.light;
+    for (final v in ['pass', 'content-change']) {
+      final badge = find.ancestor(of: find.text(v), matching: find.byType(VerdictBadge));
+      final icon = tester.widget<Icon>(find.descendant(of: badge, matching: find.byType(Icon)));
+      expect(icon.icon, verdicts.visual(v).icon);
+      expect(icon.color, verdicts.visual(v).fg);
+    }
     expect(find.text('Stopped: nothing on the page matches a[href="/blog/a"]'), findsOneWidget);
     await tester.tap(find.text('See the page it stopped on'));
     await tester.pumpAndSettle();

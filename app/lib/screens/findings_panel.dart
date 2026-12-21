@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
 
 /// Expected outcomes and expect-step results for one run, shared by the
 /// run screen (live, from events) and the report screen.
@@ -559,45 +560,12 @@ const _verdictText = {
 /// Badge colours for an outcome (`accepted`, `rejected`, `undetermined`,
 /// `error`) or an outcome verdict.
 ({Color bg, Color fg}) outcomePalette(BuildContext context, String value) {
-  final c = context.fuzz;
-  switch (value) {
-    case 'pass':
-    case 'accepted':
-      return (bg: c.successBg, fg: c.successText);
-    case 'rejected':
-      return (bg: c.accentBg, fg: c.accentText);
-    case 'accepted-invalid':
-    case 'rejected-valid':
-    case 'error':
-    case 'assertion-failed':
-    case 'script-executed':
-    case 'markup-injected':
-    case 'sql-error':
-      return (bg: c.dangerBg, fg: c.dangerText);
-    case 'stored':
-      return (bg: c.warningBg, fg: c.warningText);
-    default:
-      return (bg: c.surface1, fg: c.textMuted);
-  }
+  final s = context.verdicts.outcome(value);
+  return (bg: s.bg, fg: s.fg);
 }
 
-Widget outcomeBadge(BuildContext context, String value, {String? text}) {
-  final p = outcomePalette(context, value);
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-    decoration: BoxDecoration(
-      color: p.bg,
-      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
-    ),
-    child: Text(
-      text ?? value,
-      style: FuzzText.caption.copyWith(
-        color: p.fg,
-        fontWeight: FontWeight.w500,
-      ),
-    ),
-  );
-}
+Widget outcomeBadge(BuildContext context, String value, {String? text}) =>
+    VerdictBadge.outcome(context, value, text: text);
 
 String _clip(String text, int max) => text.length > max
     ? '${text.substring(0, max - 1)}… (${text.length} chars)'

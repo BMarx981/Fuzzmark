@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart';
 import 'diff_viewer.dart';
@@ -458,38 +459,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
 Widget _errorBanner(BuildContext context, String message) =>
     FuzzErrorBanner(message: message);
 
-({Color bg, Color fg}) _verdictPalette(BuildContext context, String verdict) {
-  final c = context.fuzz;
-  switch (verdict) {
-    case 'pass':
-      return (bg: c.successBg, fg: c.successText);
-    case 'size-shift':
-    case 'content-change':
-      return (bg: c.warningBg, fg: c.warningText);
-    case 'layout-break':
-    case 'error':
-      return (bg: c.dangerBg, fg: c.dangerText);
-    case 'no-baseline':
-    default:
-      return (bg: c.surface1, fg: c.textMuted);
-  }
-}
-
-Widget _verdictChip(BuildContext context, String verdict, int count) {
-  final p = _verdictPalette(context, verdict);
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-    decoration: BoxDecoration(
-      color: p.bg,
-      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
-    ),
-    child: Text(
-      '$verdict $count',
-      style: FuzzText.caption
-          .copyWith(color: p.fg, fontWeight: FontWeight.w500),
-    ),
-  );
-}
+Widget _verdictChip(BuildContext context, String verdict, int count) =>
+    VerdictBadge.visual(context, verdict, text: '$verdict $count');
 
 Widget _verdictToggleChip(
   BuildContext context,
@@ -500,29 +471,34 @@ Widget _verdictToggleChip(
   required VoidCallback onToggle,
 }) {
   final c = context.fuzz;
-  final p = _verdictPalette(context, verdict);
+  final p = context.verdicts.visual(verdict);
   final dimmed = anyFilterActive && !selected;
+  final fg = dimmed ? c.textMuted : p.fg;
   return Material(
     color: Colors.transparent,
-    borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+    borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
     child: InkWell(
       onTap: onToggle,
-      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+      borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         decoration: BoxDecoration(
           color: dimmed ? c.surface1 : p.bg,
-          borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+          borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
           border: selected
               ? Border.all(color: p.fg, width: 1.2)
               : Border.all(color: Colors.transparent, width: 1.2),
         ),
-        child: Text(
-          '$verdict $count',
-          style: FuzzText.caption.copyWith(
-            color: dimmed ? c.textMuted : p.fg,
-            fontWeight: FontWeight.w500,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(p.icon, size: 12, color: fg),
+            const SizedBox(width: 4),
+            Text(
+              '$verdict $count',
+              style: FuzzText.caption.copyWith(color: fg, fontWeight: FontWeight.w500),
+            ),
+          ],
         ),
       ),
     ),

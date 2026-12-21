@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/client.dart';
 import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
 import 'findings_panel.dart';
 import 'page_strip.dart';
 
@@ -412,21 +413,5 @@ class VariantGrid extends StatelessWidget {
       };
 }
 
-Widget _visualBadge(BuildContext context, String verdict) {
-  final c = context.fuzz;
-  final (bg, fg) = switch (verdict) {
-    'pass' => (c.successBg, c.successText),
-    'size-shift' || 'content-change' => (c.warningBg, c.warningText),
-    'layout-break' || 'error' => (c.dangerBg, c.dangerText),
-    _ => (c.surface1, c.textMuted),
-  };
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-    decoration: BoxDecoration(
-      color: bg,
-      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
-    ),
-    child: Text(verdict,
-        style: FuzzText.caption.copyWith(color: fg, fontWeight: FontWeight.w500)),
-  );
-}
+Widget _visualBadge(BuildContext context, String verdict) =>
+    VerdictBadge.visual(context, verdict);
