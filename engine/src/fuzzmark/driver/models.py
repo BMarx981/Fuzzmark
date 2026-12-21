@@ -169,6 +169,7 @@ class FlowStep:
     expect: Optional[str] = None
     replaces: Optional[str] = None
     to: Optional[str] = None
+    unique: bool = False
 
     def to_dict(self) -> dict:
         out: dict = {"kind": self.kind}
@@ -188,6 +189,8 @@ class FlowStep:
             out["mask_selectors"] = list(self.mask_selectors)
         if self.mask_regions:
             out["mask_regions"] = [r.to_dict() for r in self.mask_regions]
+        if self.unique:
+            out["unique"] = True
         return out
 
 

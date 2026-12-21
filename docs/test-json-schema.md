@@ -98,11 +98,25 @@ Type a literal string into an input, textarea, or contenteditable element.
 | `selector` | string | yes | A CSS selector. The driver waits for it before filling. |
 | `value` | string | yes | Empty string is allowed and means "leave it blank deliberately." |
 | `expect` | string | no | `"accepted"` or `"rejected"`: what a correct form does with this value. Judged after the next submit; see below. |
+| `unique` | boolean | no | `true` makes the value new on every run; see below. Not with `expect`. |
 
 ```json
 { "kind": "fill", "selector": "#email", "value": "ada@example.com" }
 { "kind": "fill", "selector": "#email", "value": "not-an-email", "expect": "rejected" }
+{ "kind": "fill", "selector": "#comment", "value": "Testing this form with Fuzzmark.", "unique": true }
 ```
+
+Some sites refuse a submission they have already seen: WordPress turns down
+a comment whose text and author match one on the post. A known-good value
+marked `unique` gets a mark on every run (the control, each variant, and each
+viewport alike): zero-width characters spelling a short random code,
+appended at the end, so the site sees new text while the page and its
+captures look the same. When the field's `maxlength` has no room for the
+mark, the value is cut short to make room. Only the browser sees the mark:
+the saved test, results, reports, and the agent show the value as written,
+and page text echoed back into evidence has the mark removed. A variant that
+overrides the field fills its own value with no mark. Starter tests set
+`unique` on a textarea's control value.
 
 Suggestions carry an `expect` where the field's type or validation makes the
 answer certain; copy it onto the step. After the submit settles, the runner
@@ -378,7 +392,8 @@ The loader holds variants to these rules:
   fills; it cannot add a step.
 - **An override replaces the value and the expectation together.** One
   without `expect` leaves that step with none, since an expectation belongs
-  to a value.
+  to a value. It also drops the step's `unique`: the variant's own value is
+  filled as written.
 - **Each variant's flow passes the flow rules.** With its overrides applied,
   every variant must satisfy the rules above, so at most one override per
   submit carries `expect`. Other overrides in the same variant may change

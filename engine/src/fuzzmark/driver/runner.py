@@ -30,6 +30,7 @@ from ..project.vendors import vendor_url_pattern
 from .flow import resolve_variant
 from .guard import Guard, GuardRefused
 from .payloads import fill_value, has_placeholder, payload_token
+from .unique import new_mark, strip_marks, with_mark
 from .oracles import (
     BINDING_NAME,
     MARKUP_INJECTED,
@@ -953,6 +954,7 @@ class _ViewportState:
         self.step_index = 0
         self.vendor_blocked = False
         self.loaded_at = time.monotonic()
+        self.unique_mark = new_mark()
 
     def mark_visit(self) -> None:
         self.console_mark = len(self.console_errors)
@@ -1679,6 +1681,8 @@ def _execute_step(
         if state.novalidate:
             locator.evaluate(_DROP_MAXLENGTH_JS, timeout=timeout_ms)
         value = state.fill_value(step, idx)
+        if step.unique:
+            value = with_mark(value, state.unique_mark, _max_length(locator, timeout_ms))
         locator.fill(value, timeout=timeout_ms)
         if guard.is_security_value(step.value):
             token = (
@@ -1953,6 +1957,17 @@ def _bypass_validation(page) -> None:
     or an AJAX response put on the page are covered too.
     """
     page.evaluate(_NOVALIDATE_JS)
+
+
+def _max_length(locator, timeout_ms: int) -> Optional[int]:
+    """The field's `maxlength`, or None when it has none or can't be read."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        limit = locator.evaluate("el => (typeof el.maxLength === 'number' ? el.maxLength : -1)", timeout=timeout_ms)
+    except PlaywrightError:
+        return None
+    return limit if isinstance(limit, int) and limit >= 0 else None
 
 
 def _pending_fill(locator, step: FlowStep, idx: int, *, timeout_ms: int) -> _Pending:
@@ -2311,6 +2326,7 @@ _PROBES: dict[str, Callable[..., tuple[bool, str]]] = {
 
 
 def _clip(text: str) -> str:
+    text = strip_marks(text)
     return text if len(text) <= _EXPECT_ACTUAL_MAX else text[: _EXPECT_ACTUAL_MAX - 3] + "..."
 
 

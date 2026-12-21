@@ -86,7 +86,7 @@ def test_one_form_gives_a_draft_with_control_values_submit_and_capture() -> None
         {"kind": "interact", "selector": "#topic", "action": "select_option", "value": "praise"},
         {"kind": "interact", "selector": "#reply-email", "action": "check"},
         {"kind": "interact", "selector": "#agree", "action": "check"},
-        {"kind": "fill", "selector": "#message", "value": "Testing this form with Fuzzmark."},
+        {"kind": "fill", "selector": "#message", "value": "Testing this form with Fuzzmark.", "unique": True},
         {"kind": "interact", "selector": "#send", "action": "click"},
         {"kind": "capture", "name": "contact-form-after-submit"},
     ]

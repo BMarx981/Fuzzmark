@@ -31,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from .unique import strip_marks
 from .models import (
     ACCEPTED,
     OUTCOME_ERROR,
@@ -430,6 +431,7 @@ DOM_QUIET_JS = r"""([quietMs, capMs]) => new Promise((resolve) => {
 
 
 def _clip(text: str) -> str:
+    text = strip_marks(text)
     return text if len(text) <= _EVIDENCE_MAX else text[: _EVIDENCE_MAX - 3] + "..."
 
 

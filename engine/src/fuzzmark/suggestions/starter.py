@@ -166,7 +166,10 @@ def starter_test(
                     variants.append(("interact", f.selector, {"select": value, "expect": s.expect}, s.label))
         else:
             value = control_value(f, sugg)
-            flow.append({"kind": "fill", "selector": f.selector, "value": value})
+            fill = {"kind": "fill", "selector": f.selector, "value": value}
+            if f.kind == "textarea":
+                fill["unique"] = True
+            flow.append(fill)
             control = value
             for s in with_expect:
                 if s.value != value:

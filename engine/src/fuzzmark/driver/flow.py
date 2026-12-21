@@ -183,7 +183,7 @@ def _apply_variant(steps: list[FlowStep], variant: Variant) -> list[FlowStep]:
     for step in steps:
         if step.kind == FILL and step.selector in variant.fill:
             override = variant.fill[step.selector]
-            step = replace(step, value=override.value, expect=override.expect)
+            step = replace(step, value=override.value, expect=override.expect, unique=False)
         elif step.kind == INTERACT and step.selector in variant.interact:
             step = _apply_interact(step, variant.interact[step.selector])
         out.append(step)
@@ -501,6 +501,17 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
                 f"step {idx} (fill): 'expect' must be one of {list(EXPECTATIONS)}"
             )
 
+    unique = raw.get("unique", False)
+    if not isinstance(unique, bool):
+        raise ValueError(f"step {idx}: 'unique' must be true or false")
+    if unique and kind != FILL:
+        raise ValueError(f"step {idx} ({kind}): 'unique' is only valid on fill steps")
+    if unique and expect is not None:
+        raise ValueError(
+            f"step {idx} (fill): 'unique' marks a known-good value, so it can't carry an "
+            "'expect'; put the value under test in a variant"
+        )
+
     if kind == EXPECT:
         return _parse_expect(raw, idx)
     if kind == SCROLL:
@@ -518,6 +529,7 @@ def _parse_step(raw: object, idx: int) -> FlowStep:
         mask_selectors=mask_selectors,
         mask_regions=mask_regions,
         expect=expect,
+        unique=unique,
     )
 
 

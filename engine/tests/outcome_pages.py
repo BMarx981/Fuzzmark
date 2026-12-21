@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import json
+import threading
 from urllib.parse import parse_qs
 
 _BANNER = '<div role="alert" class="cookie-banner">We use cookies.</div>'
@@ -250,9 +251,76 @@ def _vendor_form(action: str = "", xhr_target: str = _VENDOR_SUBMIT) -> bytes:
     )
 
 
+_COMMENTS: dict[str, list[dict]] = {}
+_COMMENTS_LOCK = threading.Lock()
+
+
+def _comment_form(post: str, notice: str = "") -> bytes:
+    """A post's comment form, shaped as WordPress renders it."""
+    action = f"/outcome/comments?post={html.escape(post)}"
+    return _page(
+        f"""<article><h1>Hello world</h1><p>Welcome.</p></article>
+{notice}
+<div id="respond" class="comment-respond">
+<form action="{action}" method="post" id="commentform" class="comment-form" novalidate>
+  <p class="comment-form-comment"><label for="comment">Comment</label>
+  <textarea id="comment" name="comment" cols="45" rows="8" maxlength="65525"></textarea></p>
+  <p class="comment-form-author"><label for="author">Name</label>
+  <input id="author" name="author" type="text" maxlength="245"></p>
+  <p class="comment-form-email"><label for="email">Email</label>
+  <input id="email" name="email" type="email" maxlength="100"></p>
+  <p class="form-submit"><input name="submit" type="submit" id="submit" class="submit" value="Post Comment"></p>
+</form>
+</div>"""
+    )
+
+
+def _wp_die(message: str) -> bytes:
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Comment Submission Failure</title></head>"
+        f'<body id="error-page"><div class="wp-die-message"><p>{message}</p></div></body></html>'
+    ).encode()
+
+
+def _comment_post(post: str, form: dict) -> tuple[int, str, bytes, dict]:
+    """WordPress's checks on a new comment, in its order: text, email, duplicate.
+
+    A comment whose text and author match one already on the post is refused
+    with a 409, as `wp_allow_comment` does.
+    """
+    text, author, mail = form.get("comment", ""), form.get("author", ""), form.get("email", "")
+    if not text.strip():
+        return 200, "text/html; charset=utf-8", _wp_die("<strong>Error:</strong> Please type your comment text."), {}
+    if "@" not in mail:
+        message = "<strong>Error:</strong> Please enter a valid email address."
+        return 200, "text/html; charset=utf-8", _wp_die(message), {}
+    with _COMMENTS_LOCK:
+        seen = _COMMENTS.setdefault(post, [])
+        duplicate = any(c["comment"] == text and c["author"] == author for c in seen)
+        seen.append({"comment": text, "author": author, "email": mail, "duplicate": duplicate})
+    if duplicate:
+        message = "Duplicate comment detected; it looks as though you&#8217;ve already said that!"
+        return 409, "text/html; charset=utf-8", _wp_die(message), {}
+    return 302, "text/plain", b"", {"Location": f"/outcome/comments?post={post}&unapproved=1"}
+
+
 def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
     """Answer a GET under `/outcome/`, or None when the path is not one of ours."""
     q = f"?{query}" if query else ""
+    if path == "/outcome/comments":
+        params = parse_qs(query)
+        post = params.get("post", [""])[0]
+        notice = (
+            '<p class="comment-awaiting-moderation">Your comment is awaiting moderation.</p>'
+            if params.get("unapproved") == ["1"]
+            else ""
+        )
+        return 200, "text/html; charset=utf-8", _comment_form(post, notice), {}
+    if path == "/outcome/comments-seen":
+        post = parse_qs(query).get("post", [""])[0]
+        with _COMMENTS_LOCK:
+            seen = list(_COMMENTS.get(post, []))
+        return 200, "application/json", json.dumps(seen).encode(), {}
     if path == "/outcome/vendor-xhr":
         return 200, "text/html; charset=utf-8", _vendor_form(), {}
     if path == "/outcome/vendor-post":
@@ -290,6 +358,8 @@ def handle_post(path: str, query: str, body: bytes) -> tuple[int, str, bytes, di
     q = f"?{query}" if query else ""
     if path.startswith("/outcome/vendor-sink/"):
         return 200, "text/plain; charset=utf-8", b"ok", {}
+    if path == "/outcome/comments":
+        return _comment_post(params.get("post", [""])[0], form)
     if path == "/outcome/drupal":
         if params.get("crash") == ["1"]:
             return 500, "text/html; charset=utf-8", _page(f"<p>{_DRUPAL_FATAL}</p>"), {}

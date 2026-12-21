@@ -32,6 +32,7 @@ from typing import Mapping, Optional
 from .flow import resolve_variant
 from .models import DEFAULT_VARIANT, FILL, Test
 from .payloads import has_placeholder, payload_token
+from .unique import strip_marks
 
 
 SCRIPT_EXECUTED = "script-executed"
@@ -160,7 +161,7 @@ def page_url(url: str) -> str:
 
 
 def clip(text: str) -> str:
-    text = " ".join(str(text).split())
+    text = " ".join(strip_marks(str(text)).split())
     return text if len(text) <= _EVIDENCE_MAX else text[: _EVIDENCE_MAX - 3] + "..."
 
 
