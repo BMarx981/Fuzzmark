@@ -68,9 +68,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   /// Selects to set, by selector: the value of the option to choose.
   final Map<String, String> _selects = {};
 
-  /// Text fields whose known-good value gets an invisible mark, new on every
-  /// run, so a site that refuses text it has already seen judges each run
-  /// on its own value.
+  /// Text fields whose known-good value gets a mark, new on every run and
+  /// masked in captures, so a site that refuses text it has already seen
+  /// judges each run on its own value.
   final Set<String> _unique = {};
 
   /// Turns off the browser's own form checks, so values reach the server.
@@ -1381,9 +1381,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       child: Tooltip(
         message: underTest
             ? 'A value with an expected outcome is the one under test, so it is sent as written.'
-            : 'Adds an invisible mark, new on every run, so a site that refuses text it '
-                'has already seen (a WordPress comment) judges each run on its own value. '
-                'Results show the value as written.',
+            : 'Adds a short code (" fz-" and 8 digits), new on every run, so a site that '
+                'refuses text it has already seen (a WordPress comment) judges each run on '
+                'its own value. Captures mask the code; results show the value as written.',
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

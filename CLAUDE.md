@@ -81,17 +81,18 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: item 19, unique values each run and polish
+## Scope guardrails — current phase: none; item 20 (UX) is next, to be planned
 
-- Current: unique values each run, and polish, the spec's §11, item 19 (4
-  steps). The mark on a `unique` fill is invisible (zero-width characters),
-  new on every run and variant, and never shown in results, reports, or
-  agent output; a variant's own value carries none. Saved tests without
-  `unique` run and report exactly as before. Comments posted on the
-  WordPress site at acceptance are deleted afterwards.
 - Next, in order, each planned when its turn comes: item 20 (UX: visual
   identity, rough edges in flows, scan settings defaults), item 21 (a
   recorder), item 22 (the user guide, with a Help button in the app).
+- Done: unique values each run, and polish, the spec's §11, item 19 (all 4
+  steps, acceptance included). The mark on a `unique` fill is ` fz-` and 8
+  digits, new on every run and variant, masked in every capture that shows
+  it, and never shown in results, reports, or agent output; a variant's
+  own value carries none. (An invisible zero-width mark failed at
+  acceptance: MariaDB's collation ignores it.) Saved tests without
+  `unique` run and report exactly as before.
 - Done: pages the scan can't reach, the spec's §11, item 18 (all 5 steps,
   acceptance included). Added pages (`start_pages`) and sitemap pages carry a `source`; a link
   crawl's pages have none. Sitemap files are read with plain GETs, never

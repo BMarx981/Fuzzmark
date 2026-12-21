@@ -109,10 +109,14 @@ Type a literal string into an input, textarea, or contenteditable element.
 Some sites refuse a submission they have already seen: WordPress turns down
 a comment whose text and author match one on the post. A known-good value
 marked `unique` gets a mark on every run (the control, each variant, and each
-viewport alike): zero-width characters spelling a short random code,
-appended at the end (an empty value stays empty), so the site sees new text while the page and its
-captures look the same. When the field's `maxlength` has no room for the
-mark, the value is cut short to make room. Only the browser sees the mark:
+viewport alike): ` fz-` and 8 random digits, appended at the end (an empty
+value stays empty), so the site sees new text. Wherever a capture shows the
+mark, as text on the page or in a field, the runner masks it (source
+`unique`), so captures stay comparable from run to run. When the field's
+`maxlength` has no room for the mark, the value is cut short to make room.
+The mark is visible rather than zero-width because MySQL's and MariaDB's
+Unicode collations ignore zero-width characters, so WordPress would still
+see a duplicate. Only the browser sees the mark:
 the saved test, results, reports, and the agent show the value as written,
 and page text echoed back into evidence has the mark removed. A variant that
 overrides the field fills its own value with no mark. Starter tests set

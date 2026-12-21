@@ -30,7 +30,7 @@ from ..project.vendors import vendor_url_pattern
 from .flow import resolve_variant
 from .guard import Guard, GuardRefused
 from .payloads import fill_value, has_placeholder, payload_token
-from .unique import new_mark, strip_marks, with_mark
+from .unique import MARK_BOXES_JS, new_mark, strip_marks, with_mark
 from .oracles import (
     BINDING_NAME,
     MARKUP_INJECTED,
@@ -955,6 +955,7 @@ class _ViewportState:
         self.vendor_blocked = False
         self.loaded_at = time.monotonic()
         self.unique_mark = new_mark()
+        self.marked = False
 
     def mark_visit(self) -> None:
         self.console_mark = len(self.console_errors)
@@ -1683,6 +1684,7 @@ def _execute_step(
         value = state.fill_value(step, idx)
         if step.unique:
             value = with_mark(value, state.unique_mark, _max_length(locator, timeout_ms))
+            state.marked = state.marked or value != (step.value or "")
         locator.fill(value, timeout=timeout_ms)
         if guard.is_security_value(step.value):
             token = (
@@ -1826,6 +1828,8 @@ def _execute_step(
         masks = tuple(step.mask_regions) + tuple(
             _resolve_selector_masks(page, step.mask_selectors, timeout_ms=timeout_ms)
         )
+        if state.marked:
+            masks += tuple(_mark_masks(page, state.unique_mark, full_page=step.full_page))
         captures.append(
             CaptureArtifact(
                 name=step.name,
@@ -2328,6 +2332,25 @@ _PROBES: dict[str, Callable[..., tuple[bool, str]]] = {
 def _clip(text: str) -> str:
     text = strip_marks(text)
     return text if len(text) <= _EXPECT_ACTUAL_MAX else text[: _EXPECT_ACTUAL_MAX - 3] + "..."
+
+
+def _mark_masks(page, mark: str, *, full_page: bool) -> list[MaskRegion]:
+    """Masks over each place the page shows this run's `unique` mark, which
+    differs from run to run; none when the page can't be read."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        boxes = page.evaluate(MARK_BOXES_JS, [mark, full_page])
+    except PlaywrightError:
+        return []
+    regions = []
+    for box in boxes or ():
+        x, y = int(box["x"]), int(box["y"])
+        width = int(round(box["x"] + box["width"])) - x
+        height = int(round(box["y"] + box["height"])) - y
+        if width > 0 and height > 0:
+            regions.append(MaskRegion(x=max(x, 0), y=max(y, 0), width=width, height=height, source="unique"))
+    return regions
 
 
 def _resolve_selector_masks(

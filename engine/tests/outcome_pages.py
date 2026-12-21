@@ -269,6 +269,8 @@ def _comment_form(post: str, notice: str = "") -> bytes:
   <input id="author" name="author" type="text" maxlength="245"></p>
   <p class="comment-form-email"><label for="email">Email</label>
   <input id="email" name="email" type="email" maxlength="100"></p>
+  <p class="comment-form-url"><label for="url">Website</label>
+  <input id="url" name="url" type="url" maxlength="200"></p>
   <p class="form-submit"><input name="submit" type="submit" id="submit" class="submit" value="Post Comment"></p>
 </form>
 </div>"""
@@ -285,8 +287,9 @@ def _wp_die(message: str) -> bytes:
 def _comment_post(post: str, form: dict) -> tuple[int, str, bytes, dict]:
     """WordPress's checks on a new comment, in its order: text, email, duplicate.
 
-    A comment whose text and author match one already on the post is refused
-    with a 409, as `wp_allow_comment` does.
+    A comment whose text, author, and email match one already on the post is
+    refused with a 409, as `wp_allow_comment` does; the website field isn't
+    compared.
     """
     text, author, mail = form.get("comment", ""), form.get("author", ""), form.get("email", "")
     if not text.strip():
@@ -296,12 +299,15 @@ def _comment_post(post: str, form: dict) -> tuple[int, str, bytes, dict]:
         return 200, "text/html; charset=utf-8", _wp_die(message), {}
     with _COMMENTS_LOCK:
         seen = _COMMENTS.setdefault(post, [])
-        duplicate = any(c["comment"] == text and c["author"] == author for c in seen)
+        duplicate = any(
+            c["comment"] == text and c["author"] == author and c["email"] == mail for c in seen
+        )
         seen.append({"comment": text, "author": author, "email": mail, "duplicate": duplicate})
+        index = len(seen) - 1
     if duplicate:
         message = "Duplicate comment detected; it looks as though you&#8217;ve already said that!"
         return 409, "text/html; charset=utf-8", _wp_die(message), {}
-    return 302, "text/plain", b"", {"Location": f"/outcome/comments?post={post}&unapproved=1"}
+    return 302, "text/plain", b"", {"Location": f"/outcome/comments?post={post}&unapproved={index}"}
 
 
 def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
@@ -310,11 +316,18 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
     if path == "/outcome/comments":
         params = parse_qs(query)
         post = params.get("post", [""])[0]
-        notice = (
-            '<p class="comment-awaiting-moderation">Your comment is awaiting moderation.</p>'
-            if params.get("unapproved") == ["1"]
-            else ""
-        )
+        notice = ""
+        unapproved = params.get("unapproved", [""])[0]
+        if unapproved.isdigit():
+            with _COMMENTS_LOCK:
+                seen = _COMMENTS.get(post, [])
+                comment = seen[int(unapproved)] if int(unapproved) < len(seen) else None
+            if comment is not None:
+                notice = (
+                    '<article class="comment"><p class="comment-awaiting-moderation">'
+                    "Your comment is awaiting moderation.</p>"
+                    f'<div class="comment-content"><p>{html.escape(comment["comment"])}</p></div></article>'
+                )
         return 200, "text/html; charset=utf-8", _comment_form(post, notice), {}
     if path == "/outcome/comments-seen":
         post = parse_qs(query).get("post", [""])[0]

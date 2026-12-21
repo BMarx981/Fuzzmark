@@ -8,7 +8,6 @@ from fuzzmark.driver.flow import parse_test, resolve_variant
 from fuzzmark.driver.oracles import clip
 from fuzzmark.driver.outcomes import _clip as outcome_clip
 from fuzzmark.driver.unique import (
-    MARK_CHARS,
     MARK_LENGTH,
     has_mark,
     new_mark,
@@ -17,7 +16,6 @@ from fuzzmark.driver.unique import (
 )
 from fuzzmark.extractor import CTA, Field, Validation
 from fuzzmark.suggestions.starter import starter_test
-from fuzzmark.suggestions.tables import _LAYOUT
 
 
 _SUBMIT = {"kind": "interact", "selector": "#go", "action": "click"}
@@ -34,11 +32,10 @@ _EMAIL = {"kind": "fill", "selector": "#email", "value": "user@example.com"}
 
 
 class TestMark:
-    def test_a_mark_is_zero_width_characters_only(self) -> None:
+    def test_a_mark_is_a_space_fz_and_eight_digits(self) -> None:
         mark = new_mark()
-        assert len(mark) == MARK_LENGTH
-        assert set(mark) <= set(MARK_CHARS)
-        assert mark.strip() == mark and not mark.isprintable()
+        assert len(mark) == MARK_LENGTH == 12
+        assert mark.startswith(" fz-") and mark[4:].isdigit()
 
     def test_marks_differ_from_run_to_run(self) -> None:
         marks = {new_mark() for _ in range(200)}
@@ -70,11 +67,12 @@ class TestMark:
     def test_strip_removes_whole_marks(self) -> None:
         assert strip_marks(f"Thanks for: Nice post.{new_mark()} (pending)") == "Thanks for: Nice post. (pending)"
 
-    def test_strip_leaves_the_zero_width_layout_payloads_alone(self) -> None:
-        payloads = [s.value for s in _LAYOUT if any(c in MARK_CHARS for c in s.value)]
-        assert payloads
-        for value in payloads:
-            assert strip_marks(value) == value
+    def test_strip_leaves_other_numbers_alone(self) -> None:
+        for text in ("Order #20261221 confirmed", "fz-1234567 is short", "fz-123456789 is long", "call 555 0100"):
+            assert strip_marks(text) == text
+
+    def test_a_mark_inside_echoed_text_is_stripped_too(self) -> None:
+        assert strip_marks(f"You said “Nice post.{new_mark()}”.") == "You said “Nice post.”."
 
     def test_evidence_clips_drop_marks(self) -> None:
         mark = new_mark()
