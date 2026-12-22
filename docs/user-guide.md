@@ -1,0 +1,417 @@
+# Fuzzmark user guide
+
+Fuzzmark tests the forms and pages of a website you are building or looking after. You give it the address of the site. It finds the pages and the form fields on them, suggests values to try in each field, and runs tests that fill the forms in a real browser, submit them, and take screenshots. Each run's screenshots are compared with the ones you approved, so a change you didn't mean to make shows up. Each value is checked against what the site should have done with it, so a form that takes a bad email address, or refuses a good one, shows up as well.
+
+Nothing is installed on the site. Fuzzmark visits it the way a person does, through a browser on your Mac.
+
+This guide follows the app from the first screen to a reviewed run, then covers a few things that apply everywhere, using Fuzzmark from Claude Code, and the command line. Every screen has a Help button (the question mark at the top right) that opens this guide beside the screen at the part about it.
+
+## Words Fuzzmark uses
+
+- **Project**: one site you test, kept in a folder with a `project.json` file. Its tests, saved scan, baselines, and runs live in the same folder.
+- **Scan**: Fuzzmark following the links on your site to find its pages and the form fields on each.
+- **Test**: a saved list of steps that visits a page, fills its form, clicks, and takes screenshots. A **journey** is a test that moves through several pages.
+- **Control**: the values in a test that the form should accept. Each run fills them first.
+- **Variant**: the same test run again with one value changed, such as an email address with no `@`. A test can have up to 100.
+- **Capture**: a screenshot a test takes at a step you choose.
+- **Baseline**: a capture you approved. Later runs are compared with it.
+- **Verdict**: what a comparison or a check found. `pass` means the capture matched its baseline, or the site did what it should have with a value.
+- **Finding**: something that looks like a bug: the site took a value it should have refused, refused one it should have taken, failed with an error, or let a security value do something in the page.
+
+## Projects
+
+The projects screen is the first thing Fuzzmark shows. While it starts, it says "Starting fuzzmark engine…"; if that fails, it says why and offers **Retry**.
+
+![The projects screen with a site's address typed under Test a site](images/guide/start.png)
+
+### Test a site
+
+Type the address of a site you can test under **Test a site**, such as `http://localhost:8000`, and press **Start** (or Enter). Fuzzmark makes a project for it in a folder under `~/Fuzzmark` named after the site, and starts scanning it straight away. If you already have a project for that site, Start opens it instead.
+
+> **Tip:** Start with a copy of the site on your own machine or a staging server. On a site Fuzzmark counts as production, tests that submit forms are refused: see [The environment guard](#the-environment-guard).
+
+### Recent projects
+
+Projects you have opened are listed under **Recent projects**, with their environment and how many tests they have. Click one to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
+
+![Recent projects, with the bakery site's project](images/guide/projects.png)
+
+### A project by hand
+
+**More options** opens **New project**, for when you want to choose the name and folder yourself. Give it a **Name** and a **Base URL**, choose a parent folder with **Choose folder**, and press **Create**. Fuzzmark makes a folder named after the project inside the one you chose. A project made this way doesn't scan until you press **Scan**.
+
+### Appearance
+
+The appearance button at the top of the projects and project screens chooses **Match macOS**, **Light**, or **Dark**. Fuzzmark remembers the choice, and the size and place of its window, from one launch to the next.
+
+## A project
+
+A project's screen shows the site's pages, its tests, and what to do next.
+
+![A project after its first scan: the page tree on the left, Next up and Journey ideas on the right](images/guide/project.png)
+
+Across the top are the site's address, **New journey**, **New test**, and **Scan** (**Re-scan** once the site has been scanned). In a wide window, the pages and tests are on the left and **Next up** and **Journey ideas** are on the right.
+
+### Scanning the site
+
+A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear as they are found, and **Stop** ends the scan early, keeping what it found. Scan again whenever the site has changed.
+
+A scan only visits pages on the site's own host, follows the site's `robots.txt`, and stops after a number of pages. It doesn't submit forms.
+
+### Scan settings
+
+**Scan** and **Re-scan** open **Scan the site** first.
+
+![Scan the site, with More settings open](images/guide/scan-settings.png)
+
+- **Start address** is where the scan begins. Changing it changes the project's address.
+- **Most pages** stops the scan after that many pages. It starts at 50.
+- **More settings** shows the rest: **Link depth** (how many clicks from the start address to follow, 3 to start with), **Seconds between pages** (to go easy on a slow server), **Ignore robots.txt**, **Follow links to other hosts**, and **Read the sitemap**.
+
+The settings are saved with the project, so the next scan starts with them. **Use the defaults** puts the hidden ones back.
+
+### The page tree
+
+**Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
+
+The tests that visit a page are listed under it, each with a play button to run it. Tests that visit no page in the scan are under **Other tests**.
+
+To leave a page out, use the **⋮** menu beside it and **Remove from the tree**. Later scans skip it and the links on it. **Restore…** in the header brings removed pages back.
+
+### Adding a page
+
+A scan only finds pages that something links to. For a page nothing links to, like an email landing page or a form in a menu the theme hides, press **Add a page** and type its address or its path on the site.
+
+![Add a page, with the path of a landing page](images/guide/add-page.png)
+
+Fuzzmark visits it at once and adds it to the tree with the tag **added**, and every later scan visits it too. A page found in the site's sitemap, and not through a link, is tagged **sitemap**. Adding a page never reaches another host or a login page.
+
+### Next up
+
+**Next up** lists what is waiting, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. Each item has a button that takes you there: **Review**, **Open report**, **Test it**, **Log in**, or **Run…**.
+
+> **Tip:** After the first scan, Next up usually offers **Test it** on a form. That's the quickest way to a first test: it opens the test builder with a test already drafted.
+
+### Journey ideas
+
+**Journey ideas** suggests a few paths through the site from what the scan found, such as a list and one of its items, or a page with a form. Click one to open it in the journey builder, already walked.
+
+### Logging in
+
+Some pages only show to someone logged in. Press **Log in…** and give the address of the site's login page, then **Open browser**. A browser window opens: log in as you normally would, two-factor step included, and once you can see your account, press **I'm logged in** in Fuzzmark. Fuzzmark checks that the login works and saves it with the project. Scans, tests, and journeys then open the site logged in. Re-scan to reach the pages behind the login.
+
+![Log in to the site](images/guide/login.png)
+
+Fuzzmark never asks for or saves your password: it keeps the site's cookies in a private file that git ignores. Use a test account with few permissions, because scans follow links and tests submit forms as that account. When a login stops working, the project screen says so; press **Log in again…**.
+
+### Project settings
+
+Open **Settings** on the project screen to see the project's environment, its success signal, its vendor sandboxes, its login, and its files. **Edit** opens **Project settings**.
+
+![Project settings](images/guide/project-settings.png)
+
+- **Name**: the project's name. To move a project, move its folder and open its `project.json` from the new place.
+- **Environment**: **Auto** lets the host decide; otherwise choose **local**, **staging**, or **production**. See [The environment guard](#the-environment-guard).
+- **Success selector** and **Success text**: something only a successful submit shows, such as `.contact-thanks` or "Your message has been sent". Fuzzmark knows the usual signs of WordPress and Drupal forms; on other sites, setting one tells an accepted value apart from a refused one.
+
+### Vendor sandboxes
+
+Forms that send to a vendor such as HubSpot or Marketo reach the vendor's real account from every copy of a site, so test runs block those requests. If your vendor gives you a sandbox account, **Edit sandboxes** lists it, one pattern per line without `https://`, for example `*.hsforms.com/submissions/*/12345678/*`. The pattern has to name your own sandbox, such as its portal or form id, because vendors share their hosts across accounts.
+
+## A page
+
+Clicking a page in the tree opens it: its address, how many form fields it has, and the tests that visit it.
+
+![A page with a contact form](images/guide/page.png)
+
+- **Open in browser** opens the page in your own browser.
+- **Start a journey here** opens the journey builder on this page.
+- **Test this form** opens the test builder with a test drafted for the page's form. It is there when the page has form fields.
+- **New test** opens the test builder on this page with nothing filled in.
+
+## The test builder
+
+The test builder makes a test for one page's form: the values to fill, the variants to try, the button that submits it, and the checks to make after.
+
+![The test builder with a drafted test for the contact form](images/guide/test-builder.png)
+
+The pages from the scan are on the left; pick one to read its fields, buttons, and links. Picking another page starts again. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
+
+When a page has more than one form, **Which form?** asks which one to test.
+
+### Fields and their values
+
+Each field under **FIELDS** has its label, its kind, its selector, and a box for its value. The values here are the control: what a real person would type, which the form should accept. A checkbox can be left, checked, or unchecked, a radio button selected, and a dropdown set to one of its options. Tests don't set file inputs.
+
+**New each run**, on text fields and text areas, adds a short code to the value (` fz-` and 8 digits), new on every run. Some sites refuse text they have already seen, as WordPress does with a repeated comment; the code makes each run's text new. Captures cover the code, and results show the value without it.
+
+### Suggestion chips
+
+Under each field are suggestion chips: values worth trying in that kind of field. Their colours say what kind of value they are:
+
+- **Teal**: values the field should accept, in other formats or languages.
+- **Violet**: values the field should refuse, such as an email address with no `@`.
+- **Olive**: edges, such as the longest value allowed or one long enough to break the layout.
+- **Grey**: empty values and choices.
+- **Navy, with a shield**: security values (see [Security checks](#security-checks)).
+
+Hover over a chip to see its value and what the site is expected to do with it. Click a chip to add it as a variant. **Add all with an expectation** adds every chip that has one.
+
+A chip that tries an option a dropdown doesn't offer stays off until you turn on **Bypass browser validation** at the bottom, because a browser can only choose the options a list offers.
+
+### Variants
+
+Each variant runs the test again with one field changed, so a refusal can only be blamed on that field. **VARIANTS** lists them: the field, the variant's name, its value, which you can edit, and what the site should do with it: **accepted**, **rejected**, or **no expectation**. The cross removes a variant.
+
+![Variants: each row changes one field, with the value to try and what the site should do with it](images/guide/test-builder-variants.png)
+
+> **Tip:** Every variant submits the form once more. The run button at the bottom shows how many submits a run makes.
+
+Without variants, a field's **Expected outcome** can say whether the site should accept or reject its value. Only one field at a time can have one.
+
+### Buttons and links
+
+**BUTTONS AND LINKS** lists what can be clicked on the page. Tick the button that submits the form. Variants and expected outcomes need it, because they are judged after the submit.
+
+### Checks after the clicks
+
+**Add check** adds something to check once the clicks are done: **Text is visible**, **URL contains**, **Element is visible**, **Element is hidden**, **Field is marked invalid**, **Response status is**, or **No console errors**. A check that fails is reported, and the run goes on.
+
+### Saving and running
+
+**Bypass browser validation** turns off the browser's own form checks, so a value reaches the server and the server's checks are tested too.
+
+**Save test** asks for a **Test name** and a **Capture name**, the name of the screenshot taken after the submit. Two tests in a project can't share a capture name. **Wait after filling** adds a pause before the submit, for forms with a time-based spam check, such as Drupal's Honeypot (5 seconds).
+
+![Save test](images/guide/save-test.png)
+
+After saving, **Run now** runs the test. **Run: N submits** at the bottom asks for the same names, then saves and runs the test in one go.
+
+## The journey builder
+
+A journey is a test that goes through the site the way a visitor does: open a list, choose an item, scroll, fill in a form at the end. You build one by walking the site in the journey builder, so every step is something Fuzzmark has already seen work.
+
+![The journey builder: the steps on the left, the page on the right](images/guide/journey-builder.png)
+
+**New journey** on the project screen starts at the site's address; **Start a journey here** on a page starts there; a journey idea opens with its steps already walked. Give the journey a name at the top left: it names the test and its captures.
+
+### Walking the site
+
+The right side shows the page the journey is on, with an outline around everything you can click or fill. Below it are **LINKS AND BUTTONS** and **FIELDS**, with a **Filter** box. Click an outline or a row to take that step. A link that opens a new page adds a capture of it.
+
+When the link is one item in a list, Fuzzmark asks which you mean: **This item, every run**, which keeps the captures comparable, or **The 1st item of the list, every run** (2nd, 3rd, and so on), which follows whatever is in that place.
+
+The steps so far are on the left, with "> you are here" after the last. **ADD** has more:
+
+- **Scroll** scrolls to the bottom, for a list that loads more as you scroll.
+- **Capture** takes a screenshot of the page as it is now.
+- **Check text** checks, on every run, that the page shows some text.
+- **Wait** pauses, for spam checks that time how long a form took.
+- **Test this form** fills the page's form with values it should accept, submits it, and adds a variant for each value worth trying, as the test builder's draft does.
+- **Record in a browser**: see below.
+
+Fields are filled with values a form should accept; variants try the others. A journey never fills a password field, because the project's login handles that, and can't upload files.
+
+### Recording in a browser
+
+**Record in a browser** opens a browser window that replays the journey so far, then records what you do there. Each link or button you click, field you fill, and choice you make joins the steps as you go, and so does a scroll that loads more. Each new page gets a capture.
+
+![Recording in the browser window](images/guide/recording.png)
+
+**Capture**, **Check text**, and **Wait** still work while recording; they add a step at the page the window is on. When you are done, press **Stop recording** or close the window. The whole journey then replays, and any step that didn't work is marked. **Discard what it recorded** throws away everything since recording began.
+
+A recording keeps the same rules as walking: a link to another site isn't followed, password and file fields are never recorded, and something Fuzzmark can't repeat, such as typing an address or pressing Back, is noted beside the steps instead of recorded.
+
+### Editing steps
+
+Click a step to change its value, its wait, or the text it checks, or to remove it. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, it turns red, and the journey can't go on until you edit it, remove it, or undo.
+
+### Saving a journey
+
+**Save** saves the journey as a test. It needs at least one capture or check. Saved journeys run, report, and are reviewed like any other test.
+
+## Running a test
+
+The run screen shows a test running. Tests are run from the project screen's play buttons, from **Run now** after saving, or from Next up's **Run…**.
+
+![A finished run of the contact form test with its variants](images/guide/run.png)
+
+- **Run test** (or **Re-run**) starts a run, and **Cancel** stops one.
+- **Watch run** opens a browser window so you can follow along, with clicks slowed a little. Turn it off for faster runs out of sight.
+- While it runs, the bar and "Step 3/5 · variants 2/12" show how far it has got.
+
+The screen fills in as the run goes: a strip of the pages it visited, the **Variants** grid, expected outcomes and checks, spam protection it met, vendor requests it blocked, each capture, and the errors the page logged. Chips at the top count captures, findings, failed checks, and errors.
+
+The **Variants** grid has one row for the control and one for each variant: the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. A variant can be **skipped** when the site's spam limit or flood control ran out, or **stopped** when it couldn't finish its steps, often because a refused value never reached the next page; **Page it stopped on** shows where.
+
+When the run finishes, **View report** opens its report.
+
+> **Tip:** A Drupal form with Honeypot refuses a submit that comes too quickly after the page opened. Fuzzmark waits and tries again, and says so under **Spam protection**. Adding a wait before the submit avoids the retry.
+
+## The report
+
+The report compares a run's captures with their baselines and puts what needs a look first.
+
+![A report after the site changed: two security findings, the variants grid, and a layout-break on every capture](images/guide/report.png)
+
+The top line shows the environment and host, the counts of findings, and a chip for each visual verdict. Click chips to show only those captures, and **Clear filter** to show all. Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, and then a card for each capture, the ones that changed first.
+
+### Verdicts
+
+Each capture gets one visual verdict:
+
+- **pass**: it matches its baseline.
+- **size-shift**: the whole page moved or scaled a little, but lines up once aligned. Usually harmless, such as a font rendering a pixel differently; still worth a look.
+- **content-change**: the layout is the same, but something inside it changed, such as text or a colour.
+- **layout-break**: blocks moved, appeared, or disappeared. Usually the most serious.
+- **no-baseline**: nothing has been approved for this capture yet. This isn't a failure: it is new.
+- **error**: the capture couldn't be compared.
+
+Each value a test tried also gets an outcome verdict:
+
+- **as expected**: the site did what it should have.
+- **accepted invalid input**: the site took a value it should have refused. A finding.
+- **rejected valid input**: the site refused a value a real person could enter, such as a plus-addressed email or an international phone number. A finding: real messages and sign-ups get lost.
+- **error**: the server answered with an error, or the CMS showed its error page, after the submit. A finding, whatever was expected.
+- **undetermined**: Fuzzmark couldn't tell what the site did, and doesn't guess. The reason is shown. If it says there was no signal, set a success selector or success text in [Project settings](#project-settings).
+
+![Expected outcomes: what each value should have done, and what the site did](images/guide/expected-outcomes.png)
+
+When the control itself is refused, the variants can't be judged: check the control's values before calling it a bug.
+
+### Comparing a capture
+
+**Open viewer** on a capture card, or a click on its pictures, opens the viewer:
+
+- **Side-by-side** shows the baseline, the capture, and the difference next to each other. Pinch or use the mouse wheel to zoom, and drag to pan.
+- **Slider** lays the capture over the baseline: drag the divider to compare.
+- **Diff** shows only the difference, with the changed parts highlighted.
+
+![The slider: the baseline on the left, and on the right the capture after the site added a notice bar](images/guide/capture-slider.png)
+
+![The difference on its own](images/guide/capture-diff.png)
+
+### Approving baselines
+
+A capture that changed on purpose, or a new one, becomes the baseline when you approve it. When a report opens, every capture that isn't a pass is selected; the **Approve** chip on each card adds it or takes it out, and **Approve N** approves the ones selected. Ticking rows in the variants grid narrows the report, and the approval, to those rows.
+
+The first run of a test has nothing to compare with, so every capture is **no-baseline**. Look at them, approve the ones that look right, and later runs are compared with those.
+
+![The first run's report: no baselines yet](images/guide/report-first-run.png)
+
+Baselines are kept in the `baselines` folder beside the project, so they can go into version control with the tests.
+
+### Findings
+
+Findings are counted at the top of the run and report screens and on the project screen's pages. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". **screenshot** shows the page after the submit.
+
+### Security checks
+
+The navy chips with a shield are security values: a script tag, an attribute that breaks out of its quotes, a quote that breaks a database query. Each one carries a token naming the test, variant, and field, and calls a function that only Fuzzmark's own browser has. It never opens a dialog or reaches another site. If the value does something in the page, **Security findings** says what:
+
+- **script-executed**: the value's script ran.
+- **markup-injected**: the value reached the page as markup, even if nothing ran.
+- **sql-error**: a database error showed after the value was sent.
+
+![A security finding: the name the form was sent appeared on the thanks page as markup](images/guide/security-findings.png)
+
+A finding marked **stored** fired on a later page, such as a list of comments. "clean: no oracle fired" means none of the checks found anything; it doesn't prove the field is safe.
+
+> **Tip:** Copy security values from the chips as they are. A value you write or edit yourself isn't judged or guarded.
+
+## The environment guard
+
+Fuzzmark sorts every site into **local**, **staging**, or **production** by its host, and refuses anything risky on production:
+
+- **local**: `localhost` and `127.0.0.1`, `*.localhost`, DDEV sites (`*.ddev.site`), `.test` and `.local` addresses, and files on your Mac.
+- **staging**: hosts starting `staging.`, `stage.`, or `dev.`, and the staging addresses of hosts such as Pantheon and Flywheel.
+- **production**: everything else.
+
+On production, scans and journeys still visit pages and follow links, but tests and journeys don't submit forms, and security values are never sent. If a site Fuzzmark counts as production is really a test copy, set its **Environment** to **staging** or **local** in [Project settings](#project-settings). That covers the project's own host only; any other host a test reaches is judged by the list above.
+
+Requests to form vendors such as HubSpot and Marketo are blocked on every environment unless the project lists a sandbox for them (see [Vendor sandboxes](#vendor-sandboxes)). The report lists what was blocked.
+
+## Help
+
+The Help button at the top right of each screen opens this guide beside the screen, at the part about that screen. The guide stays open as you move between screens; press Help again, or the cross, to close it. The contents button at the top of the panel jumps to any part of the guide.
+
+![Help open beside the project screen](images/guide/help.png)
+
+## Using Fuzzmark from Claude Code
+
+Claude Code can use Fuzzmark for you: scan a site, read a page's fields, write and run tests, walk journeys, look at captures, and tell you what changed. It works through the same engine as the app, so when the app is open, what Claude starts shows up there too. A strip at the top of the window says what Claude is doing, such as "Claude is running contact-form", with **Watch** to follow a run live.
+
+### Connecting Claude Code
+
+Fuzzmark's engine command, `fuzzmark`, has an MCP server built in. Add it to Claude Code once:
+
+```
+claude mcp add --scope user fuzzmark -- fuzzmark mcp
+```
+
+If `fuzzmark` isn't on your `PATH`, use its full path. Fuzzmark also comes with a Claude Code skill, `fuzzmark-qa`, that tells Claude the order to use the tools in and the rules to keep; put its folder in `~/.claude/skills/`. Then start `claude` and ask, for example:
+
+- "Open my Fernhill project and run the contact form test."
+- "Scan http://localhost:8000 and test the newsletter form."
+- "Build a journey from the home page to a post's comment form."
+- "What changed in the last run? Show me the diff."
+- "Approve the captures I selected in the app."
+
+### What Claude can do
+
+- Open a project, list its tests and pages, and add a page the scan missed.
+- Scan a site, read a page's fields, buttons, and links, and suggest values.
+- Draft a starter test for a form, save tests, and run them.
+- Walk a journey step by step and save it.
+- Read a run's report and look at its captures, baselines, and differences.
+- See which report and captures you have open in the app.
+- Approve baselines.
+
+### What stays with you
+
+- Approving baselines changes what later runs are compared with, so leave Claude Code asking you before `approve_baseline` each time, and let Claude approve only captures you have seen.
+- Logging in and recording are yours: Claude can't open the login or recording windows.
+- Only you change a project's environment or vendor sandboxes, and the production guard applies to Claude as it does to the app.
+- A submit is real. Claude should tell you how many times a run submits a form, and ask before submitting to a site that isn't on your own machine.
+
+## The command line
+
+The engine behind the app is also a command, `fuzzmark`, for scripts and continuous integration. Its commands take flags and never stop to ask a question. Add `--help` to any of them to see all its flags.
+
+### Commands
+
+- `fuzzmark scan <url>` follows a site's links and prints the pages it found. `--project` scans a project's site with its settings and login.
+- `fuzzmark extract <url>` prints a page's form fields, and `fuzzmark ctas <url>` its buttons and links.
+- `fuzzmark suggest <url>` prints the suggested values for each field.
+- `fuzzmark run <test.json> --out <folder>` runs a test, writes its captures in the folder, and prints the result, which `report` and `approve` read: `fuzzmark run tests/contact-form.json --project project.json --out runs/1 > runs/1/result.json`.
+- `fuzzmark report <result.json> --out <folder>` writes an HTML report of a run, compared with `--baselines`.
+- `fuzzmark approve <result.json>` makes a run's captures the baselines; `--captures` and `--variants` narrow it, and `--dry-run` shows what it would do.
+- `fuzzmark check <test.json> --out <folder>` runs a test, writes its HTML report, prints the report's results, and exits with 1 if any capture isn't a pass. This is the one for continuous integration.
+- `fuzzmark capture <url> <out.png>` takes a single screenshot.
+- `fuzzmark compare <baseline.png> <capture.png>` compares two screenshots and exits with 1 if they differ.
+- `fuzzmark project init <path> --name <name> --base-url <url>` writes a new `project.json`, and `fuzzmark project show <path>` prints one.
+- `fuzzmark session --project <project.json>` opens a browser to log in and saves the login to the project, as **Log in…** does.
+- `fuzzmark serve` runs the engine for the app, and `fuzzmark mcp` for Claude Code. You don't need to start either yourself.
+
+### In continuous integration
+
+Run `check` with the project, so the test gets the project's viewports, login, environment, and baselines:
+
+```
+fuzzmark check tests/contact-form.json --project project.json --out runs/ci
+```
+
+It exits with 0 when every capture passes, 1 when one doesn't (a capture with no baseline counts as a failure), and 2 when the environment guard refuses the test. The HTML report is in `runs/ci/report`. A project made in the app keeps its baselines in its `baselines` folder; for one made with `project init`, add `--baselines baselines` to `approve` and `check`.
+
+The guard's refusals can only be lifted on the command line, for one run: `--allow-submit` lets a test submit forms on production, `--allow-security` lets it send security values there, and `--allow-vendor-submit` lets requests through to form vendors. Use them only on a site you are sure about.
+
+## When something goes wrong
+
+- **"Engine failed to start"**: the app couldn't start its engine. The message says why; press **Retry**.
+- **A page says "needs a login"**: log in from the project screen, then re-scan.
+- **The saved login no longer works**: the project screen says so. Press **Log in again…**, then re-scan.
+- **An outcome is undetermined with no signal**: set a success selector or success text in [Project settings](#project-settings).
+- **A test is refused on production**: the site's host counts as production. If it's a test copy, set its environment in [Project settings](#project-settings).
+- **Variants were skipped**: the site's spam limit or flood control ran out. Wait a few minutes and run again, or add a wait before the submit.
+- **A journey step turned red**: the page changed since the journey was built. Click the step to change it, or remove it.
+- **Copy an error**: every red error message has a copy button, for pasting into a bug report.

@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../state/journey.dart';
 import '../state/providers.dart';
+import '../help/help.dart';
+import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'form_choice_dialog.dart';
@@ -660,13 +662,15 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             style: FuzzText.title.copyWith(color: c.textPrimary)),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 16),
+            padding: const EdgeInsets.only(right: 8),
             child: FilledButton.icon(
               onPressed: _busy != null || _saving || _isRecording || _page == null ? null : _save,
               icon: const Icon(Icons.save_outlined, size: 18),
               label: const Text('Save'),
             ),
           ),
+          const HelpButton(HelpTopic.journeyBuilder),
+          const SizedBox(width: 8),
         ],
         bottom: _busy != null || _saving
             ? const PreferredSize(

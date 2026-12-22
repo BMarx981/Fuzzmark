@@ -1,72 +1,80 @@
 # Fuzzmark
 
-A scan-first QA tool: point it at any local or live site, let it discover the
-pages and form fields, get rule-based fuzzing suggestions per field, then run
-repeatable tests that combine form-input fuzzing with visual-regression
-checking. No agent runs inside the site under test.
+Fuzzmark tests the forms and pages of a website. Give it a site's address and
+it finds the pages and the form fields on them, suggests values to try in each
+field, and runs tests that fill the forms in a real browser, submit them, and
+take screenshots. Each run is compared with the screenshots you approved, and
+each value with what the site should have done with it, so a layout that broke
+or a form that took a bad value shows up. Nothing is installed on the site
+under test.
 
-See [`docs/fuzzmark-spec.md`](docs/fuzzmark-spec.md) for the full specification.
+It is a Mac app with an engine behind it that also runs from the command line
+and from Claude Code.
 
-## Structure
+## A first run in a minute
 
-```
-fuzzmark/
-├── docs/        Specification and design docs
-├── engine/      Python engine
-├── examples/    Sample projects and configs
-└── app/         Flutter desktop frontend (added at Phase 5)
-```
+1. Open Fuzzmark and type the address of a site you can test under
+   **Test a site**, such as `http://localhost:8000`.
+2. Press **Start**. Fuzzmark makes a project for the site and scans it.
+3. Under **Next up**, press **Test it** beside a form. The test builder opens
+   with a test already drafted: a value each field should accept, the submit
+   button, and a variant for each value worth trying.
+4. Check the values, then **Save test** and **Run now**. When it finishes,
+   **View report** shows the screenshots and what the site did with each value.
+   Approve the screenshots that look right, and later runs are compared with
+   them.
 
-The Python engine and the Flutter app are separate processes that talk over a
-local API. Build order follows the phase ladder in the spec: the engine first,
-the frontend later.
+On a site Fuzzmark counts as production, tests that submit forms are refused.
+Start with a copy of the site on your own machine or on a staging server.
 
-## Engine quickstart
+## Read more
+
+- [The user guide](docs/user-guide.md) walks through every screen, and covers
+  Claude Code and the command line. The app's Help button opens it beside the
+  screen you are on.
+- [The specification](docs/fuzzmark-spec.md) says what Fuzzmark is for, how
+  it works, and what was decided along the way.
+
+## Building from source
+
+Fuzzmark has two parts: the engine in `engine/` (Python) and the app in `app/`
+(Flutter, macOS). The app starts the engine itself.
+
+The engine:
 
 ```bash
 cd engine
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -e '.[test]'
 playwright install chromium
 ```
 
-The CLI installs as `fuzzmark`. Every subcommand is non-interactive — flags and
-arguments only, no prompts.
+Check it with `fuzzmark extract "file://$(pwd)/fixtures/form.html"`, which
+prints six form fields.
 
-| Command | What it does |
-|---|---|
-| `extract <url>` | Parse a page's interactive form fields and print them as JSON. |
-| `suggest <url>` | Same as `extract` but also emits per-field rule-based suggestion chips. |
-| `scan <url>` | Same-origin BFS crawl within bounds; emits a site map. |
-| `capture <url> <out.png>` | One-shot screenshot plus error-signal JSON. |
-| `run <test.json> --out DIR` | Drive a Test JSON flow; writes per-capture PNGs and prints the run result to stdout. |
-| `report <result.json> --out DIR` | Render a static HTML report against optional approved baselines. |
-| `approve <result.json> --baselines DIR` | Promote captures from a run into the baseline store. |
-| `compare <baseline> <candidate>` | Standalone SSIM diff between two PNGs; exits non-zero on change. |
-
-Run any subcommand with `--help` for its flags. `extract`, `suggest`, `scan`,
-`capture`, and `run` accept `--headed` to watch the browser.
-
-### Smoke test
+The app, from `app/` with the engine built:
 
 ```bash
-cd engine
-fuzzmark extract "file://$(pwd)/fixtures/form.html"
+flutter run -d macos
 ```
 
-Expect six fields (`email`, `fullname`, `zip`, `age`, `state`, `message`); the
-hidden input and submit button are skipped.
+The app looks for `engine/.venv/bin/fuzzmark` above the folder it runs from.
+To use another engine, set `FUZZMARK_BIN` to its path in the environment the
+app starts in.
 
-### End-to-end walkthrough
+To use Fuzzmark from Claude Code in this repository, approve the `fuzzmark`
+MCP server the first time `claude` asks: `.mcp.json` starts it from the
+engine, and `.claude/skills/fuzzmark-qa` tells Claude how to use it.
 
-[`examples/contact-form/`](examples/contact-form/) runs the full MVP loop —
-extract, suggest, run, report, approve, re-run — against a self-contained
-sample site, no network required. Start there to see how the pieces fit.
+The tests and how to run them are in [`CLAUDE.md`](CLAUDE.md).
 
-## Status
+## Layout
 
-MVP modules — extractor, suggestions, driver, capture, compare, baselines, and
-report — are runnable end-to-end via the CLI. Phase 2 (multi-page crawl with
-`scan` and the baselines/approve loop) has landed; the polished Flutter app
-arrives at Phase 5 per the spec's phase ladder.
+```
+fuzzmark/
+├── app/        The Mac app (Flutter)
+├── docs/       The user guide and the specification
+├── engine/     The engine and its command line (Python)
+└── examples/   A sample project to try the command line on
+```

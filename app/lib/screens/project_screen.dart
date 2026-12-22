@@ -7,6 +7,8 @@ import '../api/client.dart';
 import '../state/appearance.dart';
 import '../state/providers.dart';
 import '../state/scan_controller.dart';
+import '../help/help.dart';
+import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
@@ -487,7 +489,11 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen> {
           onPressed: widget.onClose,
         ),
         title: Text(_project.name, style: FuzzText.title.copyWith(color: c.textPrimary)),
-        actions: const [AppearanceMenu(), SizedBox(width: 8)],
+        actions: const [
+          AppearanceMenu(),
+          HelpButton(HelpTopic.project),
+          SizedBox(width: 8),
+        ],
       ),
       body: SingleChildScrollView(
         child: Center(

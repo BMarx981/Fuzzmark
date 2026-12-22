@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../state/appearance.dart';
 import '../state/providers.dart';
+import '../help/help.dart';
+import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'paths.dart';
@@ -225,6 +227,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
               ),
             ),
           const AppearanceMenu(),
+          const HelpButton(HelpTopic.projects),
           const SizedBox(width: 8),
         ],
       ),

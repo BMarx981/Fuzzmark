@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api/client.dart';
+import 'help/help_panel.dart';
 import 'screens/agent_jobs_banner.dart';
 import 'screens/project_screen.dart';
 import 'screens/projects_screen.dart';
@@ -77,16 +78,19 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
     final boot = ref.watch(engineBootProvider);
     return MaterialApp(
       title: 'Fuzzmark',
+      debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _messengerKey,
       builder: (context, child) {
         final content = child ?? const SizedBox.shrink();
         if (!boot.hasValue) return content;
-        return Column(
-          children: [
-            AgentJobsBanner(onWatch: _watchAgentJob),
-            Expanded(child: content),
-          ],
+        return HelpLayout(
+          child: Column(
+            children: [
+              AgentJobsBanner(onWatch: _watchAgentJob),
+              Expanded(child: content),
+            ],
+          ),
         );
       },
       theme: buildLightTheme(),

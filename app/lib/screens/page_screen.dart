@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/providers.dart';
+import '../help/help.dart';
+import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'pages_section.dart';
@@ -91,6 +93,7 @@ class PageScreen extends ConsumerWidget {
         ),
         title: Text(page.label,
             style: FuzzText.title.copyWith(color: c.textPrimary)),
+        actions: const [HelpButton(HelpTopic.page), SizedBox(width: 8)],
       ),
       body: SingleChildScrollView(
         child: Center(

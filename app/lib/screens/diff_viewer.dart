@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../help/help.dart';
+import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 
 enum DiffViewerMode { sideBySide, slider, diffOnly }
@@ -130,6 +132,8 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
             showSelectedIcon: false,
             onSelectionChanged: (s) => setState(() => _mode = s.first),
           ),
+          const SizedBox(width: 4),
+          const HelpButton(HelpTopic.capture),
           const SizedBox(width: 4),
           IconButton(
             tooltip: 'Close',

@@ -65,6 +65,12 @@ playwright install chromium
   `--dart-define=FUZZMARK_SITE=<url>` it instead times Start on that site to
   a finished first run (under two minutes): a starter test on the form
   Next up offers, which submits it there, or else a journey of the home page.
+  `guide_screens_test.dart` runs the same way and needs no site: it serves a
+  made-up bakery site itself, opens Help on every screen, and checks it lands
+  on that screen's section of `docs/user-guide.md`. With
+  `--dart-define=FUZZMARK_THEME=light --dart-define=FUZZMARK_SHOTS=<dir>` it
+  saves the guide's screenshots; copy the ones the guide names into
+  `docs/images/guide/` after a screen changes.
 
 ## Conventions
 
@@ -81,10 +87,17 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: item 22, the user guide (spec §11)
+## Scope guardrails — current phase: none planned after item 22 (spec §11)
 
-- Next, to be planned with the user: item 22 (the user guide, with a Help
-  button in the app). Nothing is built for it yet.
+- Next: nothing is planned; the roadmap the user chose after item 18 is
+  done. Plan the next item with the user.
+- Done: a user guide with Help in the app, the spec's §11, item 22 (all 4
+  steps, acceptance included). `docs/user-guide.md` is written for someone
+  with the app installed, and the app bundles it with its screenshots from
+  `docs/images/guide/`. The guide keeps to the Markdown the Help panel
+  draws, and every screen's Help opens at its own heading: a test fails on
+  anything else. A change to a screen, a label, or a flow updates the guide
+  and, where the guide shows it, its screenshot (see `guide_screens_test`).
 - Done: a recorder, the spec's §11, item 21 (all 4 steps, acceptance
   included). A recorded step is the step a walk writes, with a selector
   from extraction; a recorded textarea value is new each run, as a starter

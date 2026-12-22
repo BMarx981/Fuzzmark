@@ -24,6 +24,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'keep_in_front.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
@@ -180,6 +181,7 @@ void main() {
 
   testWidgets('from a typed URL to a saved and run journey', skip: _site.isNotEmpty,
       timeout: _testLimit, (tester) async {
+    keepInFront();
     _phaseClock = Stopwatch()..start();
     _phase('starting the fixture server and engine');
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
@@ -321,6 +323,7 @@ void main() {
 
   testWidgets('Start on FUZZMARK_SITE reaches a first run within two minutes',
       skip: _site.isEmpty, timeout: _testLimit, (tester) async {
+    keepInFront();
     _phaseClock = Stopwatch()..start();
     _phase('starting the engine');
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');

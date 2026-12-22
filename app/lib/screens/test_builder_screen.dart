@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/providers.dart';
+import '../help/help.dart';
+import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
@@ -711,6 +713,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2, color: c.accentFill),
               ),
             ),
+          const HelpButton(HelpTopic.testBuilder),
+          const SizedBox(width: 8),
         ],
       ),
       body: Column(

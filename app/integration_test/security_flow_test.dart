@@ -17,6 +17,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'keep_in_front.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
@@ -113,6 +114,7 @@ void main() {
 
   testWidgets('security chips, findings live on the run screen, and the report verdicts',
       (tester) async {
+    keepInFront();
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1.0;
