@@ -81,14 +81,16 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: item 21, a recorder (spec §11)
+## Scope guardrails — current phase: item 22, the user guide (spec §11)
 
-- Now: the recorder, the spec's §11, item 21, in its build order. A
-  recorded step is the step a walk writes, with a selector from
-  extraction; a password or file field is never read; a recording keeps a
-  walk's rules on every environment. The MCP tools never open a recording.
-- Next, planned when its turn comes: item 22 (the user guide, with a Help
-  button in the app).
+- Next, to be planned with the user: item 22 (the user guide, with a Help
+  button in the app). Nothing is built for it yet.
+- Done: a recorder, the spec's §11, item 21 (all 4 steps, acceptance
+  included). A recorded step is the step a walk writes, with a selector
+  from extraction; a recorded textarea value is new each run, as a starter
+  test writes it; a password or file field is never read; a recording
+  keeps a walk's rules on every environment. The MCP tools never open a
+  recording.
 - Done: UX, the spec's §11, item 20 (all 5 steps, acceptance included).
   Colors, type, radii, and verdict hues come from `app/lib/theme/`; screens
   don't pick their own. Geist and Geist Mono are bundled under the OFL.
@@ -114,8 +116,7 @@ playwright install chromium
   load, run, and report exactly as before. Not built: giving each run's
   known-good values something unique, so WordPress comment variants that
   keep the control's text come back `duplicate`.
-- Future, not scheduled: a recorder that watches the user browse in a
-  separate window and writes the same steps a walk does.
+
 - Done: variants for choices, the spec's §11, item 16. A variant may
   override an `interact` step: a select's value, a checkbox's action or
   `skip`, a radio's chosen radio or `skip`; clicks are never overridden.

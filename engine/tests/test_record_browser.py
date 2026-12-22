@@ -95,7 +95,9 @@ def test_browsing_records_the_steps_a_walk_writes(fixture_http_url: str, tmp_pat
     assert kilo["list"]["index"] == 11, "a list item records this item, with its list"
     assert result.steps[2]["selector"] == kilo["item_selector"]
     assert result.steps[3] == {"kind": "fill", "selector": "#comment-name", "value": "Ada Lovelace"}
-    assert result.steps[4] == {"kind": "fill", "selector": "#comment-text", "value": "Recorded, not walked."}
+    assert result.steps[4] == {
+        "kind": "fill", "selector": "#comment-text", "value": "Recorded, not walked.", "unique": True,
+    }, "a textarea's value is new each run, as a starter test writes it"
     assert result.steps[5]["selector"] == "#comment-submit"
     assert [e["target"] for e in result.entries] == [
         "Read the posts", None, "Kilo", "Name", "Comment", "Post comment",
@@ -147,7 +149,7 @@ def test_fields_choices_and_enter(fixture_http_url: str, tmp_path: Path) -> None
         {"kind": "interact", "selector": "#c-topic", "action": "select_option", "value": "bug"},
         {"kind": "interact", "selector": "#reply-phone", "action": "check"},
         {"kind": "interact", "selector": "#c-agree", "action": "check"},
-        {"kind": "fill", "selector": "#c-message", "value": "Hello there"},
+        {"kind": "fill", "selector": "#c-message", "value": "Hello there", "unique": True},
         {"kind": "fill", "selector": "#c-name", "value": "Ada L"},
         {"kind": "interact", "selector": "#c-send", "action": "click"},
     ]
@@ -230,7 +232,7 @@ def test_production_stops_submits_in_the_page(fixture_http_url: str, tmp_path: P
     result = record(config, post, on_event=events.append, actor=browse)
     assert result.steps == [
         {"kind": "fill", "selector": "#comment-name", "value": "Ada"},
-        {"kind": "fill", "selector": "#comment-text", "value": "Hello"},
+        {"kind": "fill", "selector": "#comment-text", "value": "Hello", "unique": True},
     ]
     assert _reasons(events) == ["security-refused", "submit-stopped"]
     stopped = next(e for e in events if e.get("reason") == "submit-stopped")

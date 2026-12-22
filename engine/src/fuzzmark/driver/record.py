@@ -297,11 +297,10 @@ class _Session:
             except GuardRefused as exc:
                 self._note(NOTE_SECURITY_REFUSED, {"message": str(exc)})
                 return
-            self._add(
-                {"kind": FILL, "selector": fld.get("selector"), "value": value},
-                target=_field_name(fld),
-                replace_fill=True,
-            )
+            raw = {"kind": FILL, "selector": fld.get("selector"), "value": value}
+            if fld.get("kind") == "textarea" and value.strip():
+                raw["unique"] = True
+            self._add(raw, target=_field_name(fld), replace_fill=True)
         elif kind == "check":
             fld = msg.get("field") or {}
             self._add(

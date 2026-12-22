@@ -8,7 +8,10 @@ it. Its baselines come from one run, then `RUNS` identical runs (20 unless
 `FUZZMARK_JOURNEY_RUNS` says otherwise) must give no false visual verdict.
 The same journey on a list without its post stops at the click with a
 screenshot of the list, and a position step follows the list when it is
-reversed.
+reversed. A journey recorded in a browser window (item 21), with
+Playwright's mouse and keyboard standing in for the user, is built into a
+test as the journey builder builds it, a capture on each new page, and
+must pass the same identical runs.
 
 Marked `gate`: runs only with `--run-gate` (and `--run-browser`).
 """
@@ -26,9 +29,10 @@ from fuzzmark.baselines import apply_approval, plan_approval
 from fuzzmark.check import check_test
 from fuzzmark.compare import PASS
 from fuzzmark.driver import parse_test, run_flow
+from fuzzmark.driver.record import record
 from fuzzmark.driver.walk import close_all_walks
-from fuzzmark.project import init_project
-from fuzzmark.server.routes import dispatch
+from fuzzmark.project import init_project, load_project
+from fuzzmark.server.routes import _walk_config, dispatch
 
 pytestmark = [pytest.mark.browser, pytest.mark.gate]
 
@@ -92,6 +96,91 @@ def test_a_walked_journey_has_no_false_verdict_in_identical_runs(
         )
         verdicts = [(e.name, e.verdict) for e in checked.report.entries]
         assert len(verdicts) == 2
+        assert not checked.stopped
+        false += [(i, name, verdict) for name, verdict in verdicts if verdict != PASS]
+    assert false == [], f"false verdicts in {RUNS} identical runs: {false}"
+
+
+def _recorded_journey(base: str, tmp_path: Path) -> dict:
+    """Records home, the posts, the whole list, a post, and its comment form
+    filled and posted, and returns it as the journey builder saves it: the
+    start page captured, and a capture on each page a recorded click opens."""
+    project = tmp_path / "project.json"
+    init_project(project, "recorded-dod", f"{base}/journey/")
+    config = _walk_config(str(project), load_project(project))
+
+    def browse(page) -> None:
+        page.get_by_role("link", name="Read the posts").click()
+        page.wait_for_url("**/journey/posts")
+        for _ in range(6):
+            page.mouse.wheel(0, 2000)
+            page.wait_for_timeout(200)
+        page.get_by_role("link", name="Romeo").wait_for()
+        page.wait_for_timeout(1700)
+        page.get_by_role("link", name="Alpha").click()
+        page.wait_for_url("**/journey/posts/alpha")
+        page.click("#comment-name")
+        page.keyboard.type("Ada Lovelace")
+        page.click("#comment-text")
+        page.keyboard.type("Recorded in a browser window.")
+        page.click("#comment-submit")
+        page.get_by_text("Your comment was received.").wait_for()
+
+    events: list[dict] = []
+    home = f"{base}/journey/"
+    result = record(config, home, on_event=events.append, actor=browse)
+    assert result.stopped == "done"
+    assert result.notes == []
+
+    flow: list[dict] = [{"kind": "visit", "url": home}, {"kind": "capture", "name": "recorded-dod-1-journey"}]
+    capture_due = False
+    for event in events:
+        if event["event"] == "step_recorded":
+            flow.append(event["step"])
+            capture_due = event["step"].get("action") == "click"
+        elif event["event"] == "page_changed" and capture_due:
+            slug = event["url"].rstrip("/").rsplit("/", 1)[-1]
+            n = sum(1 for s in flow if s["kind"] == "capture") + 1
+            flow.append({"kind": "capture", "name": f"recorded-dod-{n}-{slug}"})
+            capture_due = False
+    return {"name": "recorded-dod", "flow": flow}
+
+
+def test_a_recorded_journey_has_no_false_verdict_in_identical_runs(
+    fixture_http_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _recorded_journey(fixture_http_url, tmp_path)
+    assert [s["kind"] for s in raw["flow"]] == [
+        "visit", "capture",
+        "interact", "capture",
+        "scroll",
+        "interact", "capture",
+        "fill", "fill",
+        "interact", "capture",
+    ]
+    assert [s["name"] for s in raw["flow"] if s["kind"] == "capture"] == [
+        "recorded-dod-1-journey",
+        "recorded-dod-2-posts",
+        "recorded-dod-3-alpha",
+        "recorded-dod-4-comment",
+    ]
+    test = parse_test(raw)
+    monkeypatch.setattr(check_module, "_run_flow", functools.partial(run_flow, timeout_ms=TIMEOUT_MS))
+
+    baselines = tmp_path / "baselines"
+    first = run_flow(test, tmp_path / "run-0", timeout_ms=TIMEOUT_MS)
+    assert not first.control_stopped
+    assert [c.url for c in first.captures][-1] == f"{fixture_http_url}/journey/posts/alpha/comment"
+    apply_approval(plan_approval(first.to_dict(), baselines))
+    assert len(list(baselines.rglob("*.png"))) == 4
+
+    false = []
+    for i in range(1, RUNS + 1):
+        checked = check_test(
+            test, tmp_path / f"run-{i}", report_dir=tmp_path / f"report-{i}", baselines_dir=baselines
+        )
+        verdicts = [(e.name, e.verdict) for e in checked.report.entries]
+        assert len(verdicts) == 4
         assert not checked.stopped
         false += [(i, name, verdict) for name, verdict in verdicts if verdict != PASS]
     assert false == [], f"false verdicts in {RUNS} identical runs: {false}"
