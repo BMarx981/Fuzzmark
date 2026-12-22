@@ -263,6 +263,22 @@ void main() {
     await _at(tester, '/journey/posts/alpha/comment');
     await _shot(tester, '3-journey');
 
+    // A recording replays the journey so far in a browser window and
+    // records from where it ends; stopping it at once adds nothing.
+    _phase('record in a browser');
+    String here() =>
+        tester.widget<Text>(find.textContaining('> you are here (/journey/posts/alpha/comment)')).data!;
+    final before = here();
+    await _tap(tester, find.byKey(const Key('record')));
+    await _waitFor(tester, find.text('Recording in the browser window'), seconds: 90);
+    expect(find.textContaining('> recording (/journey/posts/alpha/comment)'), findsOneWidget);
+    await _shot(tester, '3b-recording');
+    await _tap(tester, find.byKey(const Key('stop-recording')));
+    await _waitFor(tester, find.byKey(const Key('recording-panel')), gone: true, seconds: 30);
+    await _at(tester, '/journey/posts/alpha/comment');
+    expect(here(), before, reason: 'a recording stopped at once adds no steps');
+    expect(find.byKey(const Key('record-note')), findsNothing);
+
     _phase('save');
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     await _waitFor(tester, find.text('Run now'));

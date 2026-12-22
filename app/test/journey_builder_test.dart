@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -110,6 +111,25 @@ class _Engine {
   /// Whether the starter test makes the name new each run.
   var starterUnique = false;
 
+  /// The open recording's event stream, and what each start sent.
+  StreamController<List<int>>? recordEvents;
+  final recordStarts = <Map<String, dynamic>>[];
+
+  /// A refusal for the next recording, as the engine words a 409.
+  String? recordRefusal;
+
+  /// Sends [event] down the recording's event stream, as the engine's SSE does.
+  void emit(Map<String, dynamic> event) =>
+      recordEvents!.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
+
+  void _endRecording(Map<String, dynamic> event) {
+    emit(event);
+    recordEvents!.close();
+  }
+
+  /// The window closed by hand: the job finishes with what it recorded.
+  void closeWindow() => _endRecording({'event': 'finished', 'result': {'stopped': 'closed'}});
+
   Map<String, dynamic> _starter() => {
         'form': '#comment-form',
         'name': 'alpha-form',
@@ -165,78 +185,100 @@ class _Engine {
 
   FuzzmarkApi api() => FuzzmarkApi(
         baseUri: Uri.parse('http://engine'),
-        client: MockClient((request) async {
-          final body = request.body.isEmpty
-              ? <String, dynamic>{}
-              : jsonDecode(request.body) as Map<String, dynamic>;
+        client: MockClient.streaming((request, bytes) async {
+          final text = await bytes.bytesToString();
+          final body = text.isEmpty ? <String, dynamic>{} : jsonDecode(text) as Map<String, dynamic>;
           final route = request.url.path;
           requests.add((route, body));
-          http.Response reply(Object json, [int status = 200]) => http.Response(jsonEncode(json), status);
-          final id = route.split('/').length > 3 ? route.split('/')[3] : null;
-          if (route == '/api/walks') {
-            walks++;
-            path = Uri.parse(body['url'] as String).path;
-            if (path.isEmpty) path = '/';
-            return reply({
-              'walk_id': 'w$walks',
-              'steps': [
-                {'kind': 'visit', 'url': body['url']},
-              ],
-              'page': _page(),
-            });
+          if (route.endsWith('/events')) {
+            return http.StreamedResponse(recordEvents!.stream, 200,
+                headers: {'content-type': 'text/event-stream'});
           }
-          if (route == '/api/starter-test') {
-            if (gone.contains(body['walk_id'])) {
-              return reply({'error': 'no open walk ${body['walk_id']}; it was closed'}, 404);
-            }
-            return reply(_starter());
-          }
-          if (id != null && gone.contains(id)) {
-            return reply({'error': 'no open walk $id; it was closed'}, 404);
-          }
-          if (route.endsWith('/steps')) {
-            if (refuseNext case (final status, final message)) {
-              refuseNext = null;
-              return reply({'error': message}, status);
-            }
-            final step = body['step'] as Map<String, dynamic>;
-            final problem = _move(step);
-            if (problem != null) return reply({'error': 'step 1 could not run: $problem'}, 422);
-            return reply({'index': 1, 'step': step, 'page': _page()});
-          }
-          if (route.endsWith('/rebuild')) {
-            final steps = (body['steps'] as List).cast<Map<String, dynamic>>();
-            path = Uri.parse(steps.first['url'] as String).path;
-            if (path.isEmpty) path = '/';
-            int? failedAt;
-            final results = <Map<String, dynamic>>[];
-            for (final (i, step) in steps.indexed) {
-              if (failedAt != null) {
-                results.add({'step': step, 'status': 'not-run'});
-              } else if (step['kind'] == 'capture' || step['kind'] == 'expect') {
-                results.add({'step': step, 'status': 'skipped'});
-              } else if (broken.contains(step['selector'])) {
-                failedAt = i;
-                results.add({'step': step, 'status': 'failed', 'error': 'step $i could not run: no ${step['selector']}'});
-              } else {
-                _move(step);
-                results.add({'step': step, 'status': 'ok'});
-              }
-            }
-            return reply({'walk_id': id, 'steps': results, 'failed_at': failedAt, 'page': _page()});
-          }
-          if (route.endsWith('/close')) {
-            closed.add(id!);
-            return reply({'ok': true, 'closed': true});
-          }
-          if (route == '/api/projects/tests/save') {
-            if (saveRefusal != null) return reply({'error': saveRefusal}, 409);
-            saved = body['test'] as Map<String, dynamic>;
-            return reply({..._projectJson, 'test': 'tests/${saved!['name']}.json'});
-          }
-          return reply({'error': 'no route $route'}, 404);
+          final res = _answer(route, body);
+          return http.StreamedResponse(Stream.value(res.bodyBytes), res.statusCode);
         }),
       );
+
+  http.Response _answer(String route, Map<String, dynamic> body) {
+    http.Response reply(Object json, [int status = 200]) => http.Response(jsonEncode(json), status);
+    final id = route.split('/').length > 3 ? route.split('/')[3] : null;
+    if (route == '/api/jobs/record') {
+      if (recordRefusal case final refusal?) return reply({'error': refusal}, 409);
+      recordStarts.add(body);
+      recordEvents = StreamController<List<int>>();
+      return reply({'job_id': 'rec1', 'kind': 'record'});
+    }
+    if (route == '/api/jobs/rec1/done') {
+      _endRecording({'event': 'finished', 'result': {'stopped': 'done'}});
+      return reply({'ok': true, 'job_id': 'rec1'});
+    }
+    if (route == '/api/jobs/rec1/cancel') {
+      if (!recordEvents!.isClosed) _endRecording({'event': 'cancelled'});
+      return reply({'ok': true, 'job_id': 'rec1'});
+    }
+    if (route == '/api/walks') {
+      walks++;
+      path = Uri.parse(body['url'] as String).path;
+      if (path.isEmpty) path = '/';
+      return reply({
+        'walk_id': 'w$walks',
+        'steps': [
+          {'kind': 'visit', 'url': body['url']},
+        ],
+        'page': _page(),
+      });
+    }
+    if (route == '/api/starter-test') {
+      if (gone.contains(body['walk_id'])) {
+        return reply({'error': 'no open walk ${body['walk_id']}; it was closed'}, 404);
+      }
+      return reply(_starter());
+    }
+    if (id != null && gone.contains(id)) {
+      return reply({'error': 'no open walk $id; it was closed'}, 404);
+    }
+    if (route.endsWith('/steps')) {
+      if (refuseNext case (final status, final message)) {
+        refuseNext = null;
+        return reply({'error': message}, status);
+      }
+      final step = body['step'] as Map<String, dynamic>;
+      final problem = _move(step);
+      if (problem != null) return reply({'error': 'step 1 could not run: $problem'}, 422);
+      return reply({'index': 1, 'step': step, 'page': _page()});
+    }
+    if (route.endsWith('/rebuild')) {
+      final steps = (body['steps'] as List).cast<Map<String, dynamic>>();
+      path = Uri.parse(steps.first['url'] as String).path;
+      if (path.isEmpty) path = '/';
+      int? failedAt;
+      final results = <Map<String, dynamic>>[];
+      for (final (i, step) in steps.indexed) {
+        if (failedAt != null) {
+          results.add({'step': step, 'status': 'not-run'});
+        } else if (step['kind'] == 'capture' || step['kind'] == 'expect') {
+          results.add({'step': step, 'status': 'skipped'});
+        } else if (broken.contains(step['selector'])) {
+          failedAt = i;
+          results.add({'step': step, 'status': 'failed', 'error': 'step $i could not run: no ${step['selector']}'});
+        } else {
+          _move(step);
+          results.add({'step': step, 'status': 'ok'});
+        }
+      }
+      return reply({'walk_id': id, 'steps': results, 'failed_at': failedAt, 'page': _page()});
+    }
+    if (route.endsWith('/close')) {
+      closed.add(id!);
+      return reply({'ok': true, 'closed': true});
+    }
+    if (route == '/api/projects/tests/save') {
+      if (saveRefusal != null) return reply({'error': saveRefusal}, 409);
+      saved = body['test'] as Map<String, dynamic>;
+      return reply({..._projectJson, 'test': 'tests/${saved!['name']}.json'});
+    }
+    return reply({'error': 'no route $route'}, 404);
+  }
 }
 
 /// Lets the fake engine's answers arrive and the screen rebuild.
@@ -297,6 +339,23 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
 }
 
 Finder _outline(String selector) => find.byKey(ValueKey('outline-$selector'));
+
+/// Sends [events] down the recording's stream and lets the screen catch up.
+Future<void> _emit(WidgetTester tester, _Engine engine, List<Map<String, dynamic>> events) async {
+  events.forEach(engine.emit);
+  await _settle(tester);
+  await tester.pumpAndSettle();
+}
+
+/// Opens the builder on the home page and starts recording there.
+Future<_Engine> _recording(WidgetTester tester) async {
+  final engine = await _open(tester);
+  await _tapAndSettle(tester, find.text('Record in a browser'));
+  await _emit(tester, engine, [
+    {'event': 'recording_started', 'url': '$_site/', 'replayed': [], 'failed_at': null},
+  ]);
+  return engine;
+}
 
 /// Walks from the home page to the posts list.
 Future<void> _toPosts(WidgetTester tester) => _tapAndSettle(tester, _outline('#read-posts'));
@@ -708,6 +767,190 @@ void main() {
     expect(engine.paths('/steps').last, '/api/walks/w2/steps');
     expect(find.text('Click "Alpha"'), findsOneWidget);
     expect(find.text('4  > you are here (/posts/alpha)'), findsOneWidget);
+  });
+
+  testWidgets('Record in a browser replays the journey so far and steps join the list live', (tester) async {
+    final engine = await _open(tester);
+    await _toPosts(tester);
+    await _tapAndSettle(tester, find.text('Record in a browser'));
+    expect(engine.recordStarts.single['path'], _projectPath);
+    expect(engine.recordStarts.single['steps'], [
+      {'kind': 'visit', 'url': '$_site/'},
+      {'kind': 'capture', 'name': 'home-journey-1-home'},
+      {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+      {'kind': 'capture', 'name': 'home-journey-2-posts'},
+    ]);
+    expect(find.text('Opening the browser window…'), findsOneWidget);
+    expect(find.textContaining('replays the journey so far (2 steps)'), findsOneWidget);
+
+    await _emit(tester, engine, [
+      {'event': 'recording_opening', 'url': '$_site/', 'replaying': 4},
+      {'event': 'recording_started', 'url': '$_site/posts', 'replayed': [], 'failed_at': null},
+    ]);
+    expect(find.text('Recording in the browser window'), findsOneWidget);
+    expect(find.text('3  > recording (/posts)'), findsOneWidget);
+
+    await _emit(tester, engine, [
+      {
+        'event': 'step_recorded',
+        'index': 0,
+        'step': {'kind': 'interact', 'selector': '.post-1 a', 'action': 'click'},
+        'target': 'Alpha',
+        'list': {'selector': _position, 'index': 1, 'count': 3},
+        'item_selector': '.post-1 a',
+      },
+      {'event': 'page_changed', 'url': '$_site/posts/alpha'},
+      {
+        'event': 'step_recorded',
+        'index': 1,
+        'step': {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ad'},
+        'target': 'Your name',
+      },
+      {
+        'event': 'step_recorded',
+        'index': 1,
+        'replaces': 1,
+        'step': {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace'},
+        'target': 'Your name',
+      },
+      {'event': 'recording_note', 'after': 2, 'reason': 'reload', 'message': 'Reloaded /posts/alpha; nothing was recorded.'},
+    ]);
+    expect(find.text('Click "Alpha"'), findsOneWidget);
+    expect(find.text('capture: home-journey-3-alpha'), findsOneWidget, reason: 'a new page gets a capture');
+    expect(find.text('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
+    expect(find.text('Fill "Your name" with "Ad"'), findsNothing, reason: 'the field filled again replaces its fill');
+    expect(find.text('Reloaded /posts/alpha; nothing was recorded.'), findsOneWidget);
+    expect(find.text('5  > recording (/posts/alpha)'), findsOneWidget);
+    expect(engine.paths('/steps'), hasLength(1), reason: 'recorded steps are not run in the walk');
+
+    bool enabled(Finder f) => tester.widget<ButtonStyleButton>(f).enabled;
+    expect(enabled(find.ancestor(of: find.text('Save'), matching: find.bySubtype<FilledButton>())), isFalse);
+    expect(enabled(find.byKey(const Key('add-Scroll'))), isFalse);
+    expect(enabled(find.byKey(const Key('add-Test this form'))), isFalse);
+    expect(enabled(find.byKey(const Key('record'))), isFalse);
+    expect(enabled(find.ancestor(of: find.text('Undo last step'), matching: find.bySubtype<TextButton>())), isFalse);
+
+    await _tapAndSettle(tester, find.text('Stop recording'));
+    expect(engine.paths('/done'), ['/api/jobs/rec1/done']);
+    expect(find.byKey(const Key('recording-panel')), findsNothing);
+    expect(engine.paths('/rebuild'), hasLength(1), reason: 'the whole journey replays in the walk');
+    expect(engine.requests.last.$2['steps'], [
+      {'kind': 'visit', 'url': '$_site/'},
+      {'kind': 'capture', 'name': 'home-journey-1-home'},
+      {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+      {'kind': 'capture', 'name': 'home-journey-2-posts'},
+      {'kind': 'interact', 'selector': '.post-1 a', 'action': 'click'},
+      {'kind': 'capture', 'name': 'home-journey-3-alpha'},
+      {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace'},
+    ]);
+    expect(find.text('5  > you are here (/posts/alpha)'), findsOneWidget);
+    expect(find.text('Reloaded /posts/alpha; nothing was recorded.'), findsOneWidget,
+        reason: 'notes stay beside their steps until the builder closes');
+
+    await _tapAndSettle(tester, find.byKey(const ValueKey('step-3')));
+    expect(find.text('The 1st item of the list, every run'), findsOneWidget,
+        reason: 'a recorded list click can follow its position instead');
+  });
+
+  testWidgets('Capture, Check text, and Wait add steps at the page the window is on', (tester) async {
+    final engine = await _recording(tester);
+    await _emit(tester, engine, [{'event': 'page_changed', 'url': '$_site/posts'}]);
+    await tester.tap(find.text('Capture'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check text'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Text the page shows'), 'Posts');
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Wait'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Seconds'), '5');
+    await _tapAndSettle(tester, find.text('Add'));
+    expect(find.text('capture: home-journey-2-posts'), findsOneWidget);
+    expect(find.text('Check the page shows "Posts"'), findsOneWidget);
+    expect(find.text('Wait 5 s'), findsOneWidget);
+    expect(engine.paths('/steps'), isEmpty, reason: 'the walk waits for the recording to end');
+
+    await _tapAndSettle(tester, find.text('Stop recording'));
+    expect(engine.requests.last.$2['steps'], [
+      {'kind': 'visit', 'url': '$_site/'},
+      {'kind': 'capture', 'name': 'home-journey-1-home'},
+      {'kind': 'capture', 'name': 'home-journey-2-posts'},
+      {'kind': 'expect', 'check': 'text_visible', 'text': 'Posts'},
+      {'kind': 'wait', 'seconds': 5},
+    ]);
+  });
+
+  testWidgets('closing the window keeps the steps and marks one that does not replay', (tester) async {
+    final engine = await _recording(tester)
+      ..broken.add('#gone');
+    await _emit(tester, engine, [
+      {
+        'event': 'step_recorded',
+        'index': 0,
+        'step': {'kind': 'interact', 'selector': '#gone', 'action': 'click'},
+        'target': 'Gone soon',
+      },
+    ]);
+    engine.closeWindow();
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(engine.paths('/done'), isEmpty);
+    expect(find.byKey(const Key('recording-panel')), findsNothing);
+    expect(find.text('Click "Gone soon"'), findsOneWidget);
+    expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
+  });
+
+  testWidgets('discarding drops every step added since recording began', (tester) async {
+    final engine = await _recording(tester);
+    await _emit(tester, engine, [
+      {
+        'event': 'step_recorded',
+        'index': 0,
+        'step': {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+        'target': 'Read the posts',
+      },
+      {'event': 'page_changed', 'url': '$_site/posts'},
+    ]);
+    await tester.tap(find.text('Capture'));
+    await tester.pumpAndSettle();
+    expect(find.text('Click "Read the posts"'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Discard what it recorded'));
+    expect(engine.paths('/cancel'), ['/api/jobs/rec1/cancel']);
+    expect(find.text('Click "Read the posts"'), findsNothing);
+    expect(find.textContaining('capture: home-journey-2'), findsNothing);
+    expect(engine.paths('/rebuild'), isEmpty, reason: 'the walk never moved');
+    expect(find.text('2  > you are here (/)'), findsOneWidget);
+  });
+
+  testWidgets('a recording the engine refuses says why', (tester) async {
+    final engine = await _open(tester)
+      ..recordRefusal = 'this project already has a recording open (job abc); stop it before starting another';
+    await _tapAndSettle(tester, find.text('Record in a browser'));
+    expect(find.textContaining('already has a recording open'), findsOneWidget);
+    expect(find.byKey(const Key('recording-panel')), findsNothing);
+    expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('record'))).enabled, isTrue);
+    expect(engine.recordStarts, isEmpty);
+  });
+
+  testWidgets('a journey that does not replay in the window records nothing', (tester) async {
+    final engine = await _open(tester);
+    await _tapAndSettle(tester, find.text('Record in a browser'));
+    await _emit(tester, engine, [
+      {'event': 'recording_started', 'url': '$_site/', 'replayed': [], 'failed_at': 2},
+    ]);
+    expect(engine.paths('/cancel'), ['/api/jobs/rec1/cancel']);
+    expect(find.textContaining('did not replay in the recording window'), findsOneWidget);
+    expect(find.byKey(const Key('recording-panel')), findsNothing);
+  });
+
+  testWidgets('leaving the builder while recording closes the window', (tester) async {
+    final engine = await _recording(tester);
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    await _settle(tester);
+    expect(find.text('open'), findsOneWidget);
+    expect(engine.paths('/cancel'), ['/api/jobs/rec1/cancel']);
   });
 
   testWidgets('a page offers to start a journey there', (tester) async {

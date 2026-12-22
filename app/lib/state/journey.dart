@@ -37,6 +37,10 @@ class JourneyStep {
   JourneyStepStatus status = JourneyStepStatus.ok;
   String? error;
 
+  /// What a recording said after this step: something the user did there
+  /// that records nothing, and why. Shown in the builder, never saved.
+  final List<String> notes = [];
+
   String get kind => step['kind'] as String;
 
   bool get isCapture => kind == 'capture';
@@ -108,6 +112,23 @@ class Journey {
     );
     steps.add(added);
     return added;
+  }
+
+  /// Puts [replacement] where [old] is, keeping [old]'s notes.
+  void replace(JourneyStep old, JourneyStep replacement) {
+    final i = steps.indexOf(old);
+    if (i < 0) return;
+    replacement.notes.addAll(old.notes);
+    steps[i] = replacement;
+  }
+
+  /// Removes every step added by an action after [action], and their
+  /// variants, and answers whether any were removed.
+  bool removeAfter(int action) {
+    final before = steps.length;
+    steps.removeWhere((s) => s.action > action);
+    variants.removeWhere((a, _) => a > action);
+    return steps.length != before;
   }
 
   JourneyStep addCapture(String pageSlug, int action) {

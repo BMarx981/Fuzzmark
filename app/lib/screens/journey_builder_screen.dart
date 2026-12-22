@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -16,8 +17,9 @@ import 'test_builder_screen.dart' show SavedTestDialog;
 /// Builds a journey by walking the site: the steps on the left, the page the
 /// engine's browser is on at the right, with its links, buttons, and fields
 /// outlined on the picture and listed below it. Clicking one runs it in the
-/// walk and adds the step; each new page gets a capture. The journey saves
-/// as a test.
+/// walk and adds the step; each new page gets a capture. Record in a browser
+/// opens a window on the journey so far, and what the user does there joins
+/// the steps as they go. The journey saves as a test.
 class JourneyBuilderScreen extends ConsumerStatefulWidget {
   const JourneyBuilderScreen({
     super.key,
@@ -86,6 +88,11 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   String? _error;
   bool _saving = false;
 
+  /// A recording, from Record in a browser until its steps have replayed.
+  _Recording? _recording;
+
+  bool get _isRecording => _recording != null;
+
   @override
   void initState() {
     super.initState();
@@ -94,6 +101,12 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 
   @override
   void dispose() {
+    final recording = _recording;
+    if (recording != null) {
+      recording.sub?.cancel();
+      final job = recording.job;
+      if (job != null) unawaited(_api.cancelJob(job.jobId).catchError((_) {}));
+    }
     final id = _walkId;
     if (id != null) _api.closeWalk(id).then((_) {}, onError: (_) {});
     _name.dispose();
@@ -101,7 +114,12 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     super.dispose();
   }
 
-  bool get _canAdd => _busy == null && !_saving && _page != null && _journey.failedAt == null;
+  bool get _canAdd =>
+      _busy == null && !_saving && !_isRecording && _page != null && _journey.failedAt == null;
+
+  /// Whether a capture, check, or wait can be added: in the walk, or at the
+  /// moment the user has reached in a recording's window.
+  bool get _canAddHere => _canAdd || _recording?.phase == _RecordPhase.recording;
 
   Future<void> _run(String what, Future<void> Function() work) async {
     setState(() {
@@ -199,15 +217,185 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   }
 
   void _addLocal(Map<String, dynamic>? step) {
-    if (!_canAdd) return;
+    if (!_canAddHere) return;
     setState(() {
       final action = _journey.newAction();
       if (step == null) {
-        _journey.addCapture(pageSlug(_page!.url), action);
+        _journey.addCapture(pageSlug(_recording?.url ?? _page!.url), action);
       } else {
         _journey.add(step, action);
       }
     });
+  }
+
+  /// Opens a browser window on the journey so far and records from there.
+  Future<void> _startRecording() async {
+    if (!_canAdd) return;
+    final recording = _Recording(
+      since: _journey.newAction(),
+      url: _page!.url,
+      replaying: _journey.steps.where((s) => s.runsInWalk).length,
+    );
+    setState(() {
+      _recording = recording;
+      _error = null;
+    });
+    try {
+      final job = await _api.startRecording(
+        projectPath: widget.project.path,
+        steps: _journey.flow(),
+      );
+      if (!mounted || !identical(_recording, recording)) {
+        unawaited(_api.cancelJob(job.jobId).catchError((_) {}));
+        return;
+      }
+      recording.job = job;
+      recording.sub = _api.streamRecordEvents(job).listen(
+            _onRecord,
+            onError: (Object e) => _recordingEnded(
+                failure: e is EngineApiException ? e.message : e.toString()),
+            onDone: () {
+              if (_recording?.job != null) {
+                _recordingEnded(failure: 'The engine stopped before the recording finished.');
+              }
+            },
+          );
+    } on EngineApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _recording = null;
+          _error = e.message;
+        });
+      }
+    }
+  }
+
+  void _onRecord(RecordEvent event) {
+    final recording = _recording;
+    if (!mounted || recording == null) return;
+    switch (event) {
+      case RecordStarted(:final url, :final failedAt):
+        if (failedAt != null) {
+          _discard(recording);
+          setState(() => _error = 'The journey so far did not replay in the recording window, '
+              'so nothing was recorded. Try again, or check its steps.');
+          return;
+        }
+        setState(() {
+          recording.phase = _RecordPhase.recording;
+          recording.url = url;
+        });
+      case RecordedStep():
+        setState(() => _addRecorded(recording, event));
+      case RecordPageChanged(:final url):
+        setState(() {
+          if (recording.captureDue != null && isNewPage(recording.url, url)) {
+            _journey.addCapture(pageSlug(url), recording.captureDue!);
+          }
+          recording.captureDue = null;
+          recording.url = url;
+        });
+      case RecordNote(:final message):
+        setState(() => _journey.steps.last.notes.add(message));
+      case RecordFinished(:final stopped):
+        _recordingEnded(
+          notice: stopped == 'timeout' ? 'The recording stopped after an hour; its steps are kept.' : null,
+        );
+      case RecordCancelled():
+        _discard(recording);
+      case RecordFailed(:final message):
+        _recordingEnded(failure: message);
+      case RecordOpening() || RecordProgress():
+        break;
+    }
+  }
+
+  void _addRecorded(_Recording recording, RecordedStep event) {
+    final replaces = event.replaces;
+    if (replaces != null && replaces < recording.steps.length) {
+      final old = recording.steps[replaces];
+      final replacement = JourneyStep(
+        step: event.step,
+        action: old.action,
+        target: event.target,
+        list: event.list,
+        itemSelector: event.itemSelector,
+      );
+      _journey.replace(old, replacement);
+      recording.steps[replaces] = replacement;
+      return;
+    }
+    final action = _journey.newAction();
+    recording.steps.add(_journey.add(event.step, action,
+        target: event.target, list: event.list, itemSelector: event.itemSelector));
+    final click = event.step['kind'] == 'interact' && event.step['action'] == 'click';
+    recording.captureDue = click ? action : null;
+  }
+
+  /// Closes the window and keeps what it recorded.
+  Future<void> _stopRecording() async {
+    final recording = _recording;
+    final job = recording?.job;
+    if (recording == null || job == null || recording.phase == _RecordPhase.stopping) return;
+    setState(() => recording.phase = _RecordPhase.stopping);
+    try {
+      await _api.finishRecording(job.jobId);
+    } on EngineApiException catch (e) {
+      _recordingEnded(failure: e.message);
+    }
+  }
+
+  /// Closes the window and drops every step added since recording began.
+  Future<void> _discardRecording() async {
+    final job = _recording?.job;
+    if (job == null) return;
+    setState(() => _recording!
+      ..phase = _RecordPhase.stopping
+      ..cancelSent = true);
+    try {
+      await _api.cancelJob(job.jobId);
+    } on EngineApiException catch (e) {
+      _recordingEnded(failure: e.message);
+    }
+  }
+
+  void _discard(_Recording recording) {
+    recording.sub?.cancel();
+    final job = recording.job;
+    recording.job = null;
+    if (job != null && !recording.cancelSent) {
+      unawaited(_api.cancelJob(job.jobId).catchError((_) {}));
+    }
+    setState(() {
+      _journey.removeAfter(recording.since);
+      _recording = null;
+    });
+  }
+
+  /// The window is closed: replay the whole journey in the walk, which
+  /// marks a recorded step that doesn't replay.
+  void _recordingEnded({String? failure, String? notice}) {
+    final recording = _recording;
+    if (recording == null) return;
+    recording.sub?.cancel();
+    recording.job = null;
+    _recording = null;
+    if (!mounted) return;
+    final recorded = _journey.steps.any((s) => s.action > recording.since && s.runsInWalk);
+    if (!recorded) {
+      setState(() {
+        if (failure != null) _error = 'The recording stopped: $failure';
+      });
+      if (notice != null) _snack(notice);
+      return;
+    }
+    unawaited(_run('Replaying the journey', () async {
+      await _rebuild();
+      if (failure != null) {
+        _error = 'The recording stopped: $failure The steps recorded before it are kept.';
+      }
+    }));
+    if (notice != null) _snack(notice);
   }
 
   Future<void> _replayAfter(List<JourneyStep> removed) async {
@@ -375,11 +563,15 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     );
     final n = num.tryParse(seconds ?? '');
     if (n == null || n <= 0 || !mounted) return;
+    if (_isRecording) {
+      _addLocal({'kind': 'wait', 'seconds': n});
+      return;
+    }
     await _addWalkStep({'kind': 'wait', 'seconds': n});
   }
 
   Future<void> _editStep(JourneyStep s) async {
-    if (_busy != null || _saving) return;
+    if (_busy != null || _saving || _isRecording) return;
     final edit = await showDialog<_StepEdit>(
       context: context,
       builder: (_) => _StepEditDialog(step: s, title: describeStep(s)),
@@ -398,7 +590,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   }
 
   void _removeCapture(JourneyStep capture) {
-    if (_busy != null || _saving) return;
+    if (_busy != null || _saving || _isRecording) return;
     setState(() => _journey.steps.remove(capture));
   }
 
@@ -470,7 +662,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: FilledButton.icon(
-              onPressed: _busy != null || _saving || _page == null ? null : _save,
+              onPressed: _busy != null || _saving || _isRecording || _page == null ? null : _save,
               icon: const Icon(Icons.save_outlined, size: 18),
               label: const Text('Save'),
             ),
@@ -532,8 +724,17 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
           if (s.isCapture)
             _captureRow(context, s)
           else
-            _stepRow(context, s, ++number, editable: number > 1),
-        if (_page != null && failedAt == null)
+            _stepRow(context, s, ++number, editable: number > 1 && !_isRecording),
+        if (_recording case final recording?)
+          Padding(
+            key: const Key('recording-here'),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+                '${number + 1}  > ${recording.phase == _RecordPhase.opening ? 'opening the window' : 'recording'}'
+                ' (${_pathOf(recording.url)})',
+                style: FuzzText.body.copyWith(color: c.accentText)),
+          )
+        else if (_page != null && failedAt == null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text('${number + 1}  > you are here (${_page!.path})',
@@ -591,9 +792,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             children: [
               add('Scroll', Icons.vertical_align_bottom,
                   _canAdd ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'}) : null),
-              add('Capture', Icons.photo_camera_outlined, _canAdd ? () => _addLocal(null) : null),
-              add('Check text', Icons.text_fields, _canAdd ? _addCheckText : null),
-              add('Wait', Icons.hourglass_empty, _canAdd ? _addWait : null),
+              add('Capture', Icons.photo_camera_outlined, _canAddHere ? () => _addLocal(null) : null),
+              add('Check text', Icons.text_fields, _canAddHere ? _addCheckText : null),
+              add('Wait', Icons.hourglass_empty, _canAddHere ? _addWait : null),
               SizedBox(
                 width: box.maxWidth,
                 child: OutlinedButton.icon(
@@ -603,6 +804,15 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
                   label: const Text('Test this form'),
                 ),
               ),
+              SizedBox(
+                width: box.maxWidth,
+                child: OutlinedButton.icon(
+                  key: const Key('record'),
+                  onPressed: _canAdd ? _startRecording : null,
+                  icon: const Icon(Icons.fiber_manual_record_outlined, size: 16),
+                  label: const Text('Record in a browser'),
+                ),
+              ),
             ],
           );
         }),
@@ -610,7 +820,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: _busy == null && !_saving && _journey.steps.length > 1 ? _undo : null,
+            onPressed: _busy == null && !_saving && !_isRecording && _journey.steps.length > 1
+                ? _undo
+                : null,
             icon: const Icon(Icons.undo, size: 16),
             label: const Text('Undo last step'),
           ),
@@ -657,7 +869,125 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
                 padding: const EdgeInsets.only(left: 24, top: 2),
                 child: Text(error, style: FuzzText.caption.copyWith(color: c.dangerText)),
               ),
+            for (final note in s.notes) _noteRow(context, note),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Something a recording did not record after a step, and why.
+  Widget _noteRow(BuildContext context, String note) {
+    final c = context.fuzz;
+    return Padding(
+      key: const Key('record-note'),
+      padding: const EdgeInsets.only(left: 24, top: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1, right: 4),
+            child: Icon(Icons.info_outline, size: 13, color: c.textMuted),
+          ),
+          Expanded(child: Text(note, style: FuzzText.caption.copyWith(color: c.textSecondary))),
+        ],
+      ),
+    );
+  }
+
+  static String _pathOf(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    return uri.hasQuery ? '$path?${uri.query}' : path;
+  }
+
+  /// The page pane while a recording's window is open.
+  Widget _recordingPanel(BuildContext context, _Recording recording) {
+    final c = context.fuzz;
+    final opening = recording.phase == _RecordPhase.opening;
+    final stopping = recording.phase == _RecordPhase.stopping;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          key: const Key('recording-panel'),
+          constraints: const BoxConstraints(maxWidth: 560),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: c.surface2,
+            borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+            border: Border.all(color: c.border, width: 0.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: c.dangerBg,
+                      borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+                    ),
+                    child: Icon(Icons.fiber_manual_record, size: 18, color: c.dangerText),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      opening
+                          ? 'Opening the browser window…'
+                          : stopping
+                              ? 'Closing the window…'
+                              : 'Recording in the browser window',
+                      style: FuzzText.heading.copyWith(color: c.textPrimary),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: FuzzSpace.md),
+              Text(
+                opening
+                    ? recording.replaying > 1
+                        ? 'It replays the journey so far (${recording.replaying} steps), '
+                            'then records from where it ends.'
+                        : 'It opens on ${_pathOf(recording.url)} and records from there.'
+                    : 'Browse the site in that window. Each link or button you click, '
+                        'field you fill, and choice you make joins the steps, and so '
+                        'does a scroll that loads more. Each new page gets a capture.',
+                style: FuzzText.body.copyWith(color: c.textPrimary),
+              ),
+              const SizedBox(height: FuzzSpace.sm),
+              Text(
+                'Capture, Check text, and Wait add a step at the page the window is on. '
+                'When you are done, stop here or close the window: the whole journey '
+                'then replays, and a step that doesn\'t is marked. Password and file '
+                'fields are never recorded.',
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+              const SizedBox(height: FuzzSpace.lg),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('stop-recording'),
+                    onPressed: opening || stopping || recording.job == null ? null : _stopRecording,
+                    icon: const Icon(Icons.stop, size: 18),
+                    label: const Text('Stop recording'),
+                  ),
+                  TextButton(
+                    key: const Key('discard-recording'),
+                    onPressed: stopping || recording.job == null ? null : _discardRecording,
+                    child: const Text('Discard what it recorded'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -689,6 +1019,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 
   Widget _pagePanel(BuildContext context) {
     final c = context.fuzz;
+    if (_recording case final recording?) return _recordingPanel(context, recording);
     final page = _page;
     if (page == null) {
       return Padding(
@@ -866,6 +1197,28 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       ],
     );
   }
+}
+
+enum _RecordPhase { opening, recording, stopping }
+
+/// A recording in progress: its job, where the window is, and the steps it
+/// has written so far, by the engine's index.
+class _Recording {
+  _Recording({required this.since, required this.url, required this.replaying});
+
+  /// The last action before recording began; every later one is the
+  /// recording's, and discarding it removes them.
+  final int since;
+  final int replaying;
+  String url;
+  _RecordPhase phase = _RecordPhase.opening;
+  JobHandle? job;
+  bool cancelSent = false;
+  StreamSubscription<RecordEvent>? sub;
+  final List<JourneyStep> steps = [];
+
+  /// The action of a click whose page, when it changes, gets a capture.
+  int? captureDue;
 }
 
 /// An element's outline on the page's picture; it fills in on hover.

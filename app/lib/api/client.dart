@@ -2448,6 +2448,87 @@ class LoginProgress extends LoginEvent {
   final String kind;
 }
 
+/// What a recording job says while the user browses in its window.
+sealed class RecordEvent {
+  const RecordEvent();
+}
+
+/// The window is opening and replaying [replaying] steps of the journey so far.
+class RecordOpening extends RecordEvent {
+  const RecordOpening({required this.url, required this.replaying});
+
+  final String url;
+  final int replaying;
+}
+
+/// Recording has begun on [url]. [failedAt] is the journey step the replay
+/// stopped at in the window, if it did not get through.
+class RecordStarted extends RecordEvent {
+  const RecordStarted({required this.url, this.failedAt});
+
+  final String url;
+  final int? failedAt;
+}
+
+/// A step the user's browsing wrote. [replaces] is the [index] of an
+/// earlier recorded step it takes the place of: the same field filled again.
+class RecordedStep extends RecordEvent {
+  const RecordedStep({
+    required this.index,
+    required this.step,
+    this.target,
+    this.list,
+    this.itemSelector,
+    this.replaces,
+  });
+
+  final int index;
+  final Map<String, dynamic> step;
+  final String? target;
+  final ListPosition? list;
+  final String? itemSelector;
+  final int? replaces;
+}
+
+/// Something the user did that records nothing, and why.
+class RecordNote extends RecordEvent {
+  const RecordNote({required this.reason, required this.message});
+
+  final String reason;
+  final String message;
+}
+
+/// The window's page is now [url].
+class RecordPageChanged extends RecordEvent {
+  const RecordPageChanged(this.url);
+
+  final String url;
+}
+
+/// The recording ended with its steps: [stopped] is `done`, `closed` (the
+/// window), or `timeout`.
+class RecordFinished extends RecordEvent {
+  const RecordFinished({required this.stopped});
+
+  final String stopped;
+}
+
+class RecordCancelled extends RecordEvent {
+  const RecordCancelled();
+}
+
+class RecordFailed extends RecordEvent {
+  const RecordFailed(this.message);
+
+  final String message;
+}
+
+class RecordProgress extends RecordEvent {
+  const RecordProgress(this.kind);
+
+  final String kind;
+}
+
 class FuzzmarkApi {
   FuzzmarkApi({Uri? baseUri, this.token, http.Client? client})
       : baseUri = baseUri ?? Uri.parse('http://127.0.0.1:8765'),
@@ -2513,6 +2594,27 @@ class FuzzmarkApi {
 
   /// Tell a login job that the user has logged in.
   Future<void> finishLogin(String jobId) async {
+    await _post('/api/jobs/$jobId/done', const {});
+  }
+
+  /// Open a browser window that replays [steps], the journey so far, then
+  /// records what the user does there as more steps. The job streams each
+  /// step as it is recorded and ends on [finishRecording] or when the user
+  /// closes the window; cancelling it discards the steps.
+  Future<JobHandle> startRecording({
+    required String projectPath,
+    required List<Map<String, dynamic>> steps,
+  }) =>
+      _startJob('record', {'path': projectPath, 'steps': steps});
+
+  Stream<RecordEvent> streamRecordEvents(JobHandle handle) async* {
+    await for (final raw in _streamJobEvents(handle.jobId)) {
+      yield _parseRecordEvent(raw);
+    }
+  }
+
+  /// Tell a recording job that the user is done: it closes the window.
+  Future<void> finishRecording(String jobId) async {
     await _post('/api/jobs/$jobId/done', const {});
   }
 
@@ -3082,6 +3184,48 @@ class FuzzmarkApi {
         return ScanErrored(e['message'] as String? ?? 'scan job failed');
       default:
         return ScanUnknownEvent(kind, e);
+    }
+  }
+
+  RecordEvent _parseRecordEvent(Map<String, dynamic> e) {
+    final kind = e['event'] as String? ?? '';
+    switch (kind) {
+      case 'recording_opening':
+        return RecordOpening(
+          url: e['url'] as String? ?? '',
+          replaying: (e['replaying'] as num?)?.toInt() ?? 0,
+        );
+      case 'recording_started':
+        return RecordStarted(
+          url: e['url'] as String? ?? '',
+          failedAt: (e['failed_at'] as num?)?.toInt(),
+        );
+      case 'step_recorded':
+        final list = e['list'];
+        return RecordedStep(
+          index: (e['index'] as num).toInt(),
+          step: (e['step'] as Map).cast<String, dynamic>(),
+          target: e['target'] as String?,
+          list: list is Map ? ListPosition.fromJson(list.cast<String, dynamic>()) : null,
+          itemSelector: e['item_selector'] as String?,
+          replaces: (e['replaces'] as num?)?.toInt(),
+        );
+      case 'recording_note':
+        return RecordNote(
+          reason: e['reason'] as String? ?? '',
+          message: e['message'] as String? ?? '',
+        );
+      case 'page_changed':
+        return RecordPageChanged(e['url'] as String? ?? '');
+      case 'finished':
+        final result = (e['result'] as Map?)?.cast<String, dynamic>() ?? const {};
+        return RecordFinished(stopped: result['stopped'] as String? ?? 'done');
+      case 'cancelled':
+        return const RecordCancelled();
+      case 'error':
+        return RecordFailed(e['message'] as String? ?? 'The recording failed.');
+      default:
+        return RecordProgress(kind);
     }
   }
 
