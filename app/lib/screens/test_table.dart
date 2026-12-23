@@ -55,10 +55,11 @@ class TestTable extends StatelessWidget {
   /// it leaves out then has a file that can't be read.
   final List<ProjectTestFacts>? facts;
 
-  /// Opens a test's latest result, or its run screen when it has none.
+  /// Opens a test's results.
   final ValueChanged<String> onOpen;
 
-  /// Opens a test's run screen; without it the rows have no Run button.
+  /// Opens a test's results ready to run; without it the rows have no Run
+  /// button.
   final ValueChanged<String>? onRun;
 
   static const _whenWidth = 116.0;

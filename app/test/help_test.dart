@@ -119,7 +119,7 @@ void main() {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(_app(const _Screen(HelpTopic.report),
+      await tester.pumpWidget(_app(const _Screen(HelpTopic.results),
           overrides: [guideSourceProvider.overrideWith((ref) async => source)]));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('help-panel')), findsNothing);
@@ -129,7 +129,7 @@ void main() {
       final panel = find.byKey(const ValueKey('help-panel'));
       expect(panel, findsOneWidget);
       final heading = find.descendant(
-          of: panel, matching: find.text(HelpTopic.report.heading, findRichText: true));
+          of: panel, matching: find.text(HelpTopic.results.heading, findRichText: true));
       expect(tester.getRect(heading).top - tester.getRect(panel).top, inInclusiveRange(40, 140));
       expect(tester.getSize(find.text('body')).width, greaterThan(0));
       expect(tester.getRect(find.byType(Scaffold)).width, 1400 - helpPanelWidth);

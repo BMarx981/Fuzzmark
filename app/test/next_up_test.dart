@@ -11,8 +11,7 @@ import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/login_panel.dart';
 import 'package:fuzzmark_app/screens/next_up_section.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
-import 'package:fuzzmark_app/screens/report_screen.dart';
-import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -204,7 +203,7 @@ void main() {
         .widget<Text>(find.descendant(of: find.byKey(Key('next-action-$i')), matching: find.byType(Text)))
         .data!;
     expect([for (var i = 0; i < 5; i++) label(i)],
-        ['Open report', 'Review', 'Test it', 'Log in', 'Run…']);
+        ['Open results', 'Review', 'Test it', 'Log in', 'Run…']);
     expect(find.text('1 more after these'), findsOneWidget);
   });
 
@@ -281,7 +280,7 @@ void main() {
     expect(find.text('Home'), findsOneWidget);
   });
 
-  testWidgets('a findings item opens the latest run\'s report, then the list is read again',
+  testWidgets('a findings item opens the latest results, then the list is read again',
       (tester) async {
     final engine = _Engine();
     await _pump(tester, engine);
@@ -290,21 +289,22 @@ void main() {
     await _pumpFor(tester);
     expect(engine.calls.lastWhere((c) => c.$1 == '/api/projects/tests/last-run').$2,
         {'path': _path, 'test': 'tests/contact-email.json'});
-    final report = tester.widget<ReportScreen>(find.byType(ReportScreen));
+    final report = tester.widget<ResultsScreen>(find.byType(ResultsScreen));
     expect(report.testPath, 'tests/contact-email.json');
-    expect(report.runResult.testName, 'contact-email');
+    expect(report.start, ResultsStart.latest);
+    final reads = engine.count('/api/projects/next');
     await _back(tester);
-    expect(find.byType(ReportScreen), findsNothing);
-    expect(engine.count('/api/projects/next'), 2);
+    expect(find.byType(ResultsScreen), findsNothing);
+    expect(engine.count('/api/projects/next'), reads + 1);
   });
 
-  testWidgets('a report that cannot be opened says why', (tester) async {
+  testWidgets('results that cannot be opened say why, and the test can still run', (tester) async {
     final engine = _Engine()..lastRunFails = true;
     await _pump(tester, engine);
     await tester.tap(find.byKey(const Key('next-action-1')));
     await _pumpFor(tester);
-    expect(find.byType(ReportScreen), findsNothing);
     expect(find.text('no saved run for tests/blog-to-post.json; run the test first'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Run test'), findsOneWidget);
   });
 
   testWidgets('an untested form opens its starter test on that form', (tester) async {
@@ -327,14 +327,14 @@ void main() {
     expect(find.byType(LoginDialog), findsOneWidget);
   });
 
-  testWidgets('a test never run opens its run screen without starting it', (tester) async {
+  testWidgets('a test never run opens ready to run, without starting it', (tester) async {
     final engine = _Engine();
     await _pump(tester, engine);
     await tester.tap(find.byKey(const Key('next-action-4')));
     await _pumpFor(tester);
-    final run = tester.widget<RunScreen>(find.byType(RunScreen));
+    final run = tester.widget<ResultsScreen>(find.byType(ResultsScreen));
     expect(run.testPath, 'tests/search.json');
-    expect(run.startOnOpen, isFalse);
+    expect(run.start, ResultsStart.ready);
     expect(engine.paths, isNot(contains('/api/jobs/run')));
   });
 

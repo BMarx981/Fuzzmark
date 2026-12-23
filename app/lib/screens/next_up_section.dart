@@ -133,7 +133,7 @@ class NextUpSection extends StatelessWidget {
 
 /// The button label for an item's action.
 String nextActionLabel(NextUpItem item) => switch (item.action) {
-  'open-report' => item.kind == 'review' ? 'Review' : 'Open report',
+  'open-report' => item.kind == 'review' ? 'Review' : 'Open results',
   'test-form' => 'Test it',
   'log-in' => 'Log in',
   'run' => 'Run…',

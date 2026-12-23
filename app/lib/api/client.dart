@@ -2792,7 +2792,7 @@ class FuzzmarkApi {
         .toList(growable: false);
   }
 
-  /// Tell the engine what the report screen is showing, so the agent can read
+  /// Tell the engine what the results screen is showing, so the agent can read
   /// it with `get_review_state`. Pass `open: false` when the screen closes.
   Future<void> pushReviewState({
     required String projectPath,

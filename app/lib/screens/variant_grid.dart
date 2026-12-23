@@ -189,25 +189,32 @@ String _preview(String value) =>
     value.length > 80 ? '${value.substring(0, 79)}… (${value.length} chars)' : value;
 
 /// The grid of a test with variants: one row per variant, the control first.
-/// With [selected] and [onToggle], each row has a checkbox.
+/// With [selected] and [onToggle], each row has a checkbox; [onCompare]
+/// opens the captures of a row that has any to review.
 class VariantGrid extends StatelessWidget {
   const VariantGrid({
     super.key,
     required this.rows,
-    this.counts = const {},
+    this.total,
     this.selected,
     this.onToggle,
     this.onClearSelection,
+    this.onCompare,
     this.live = false,
   });
 
+  /// The rows to show.
   final List<GridRowView> rows;
 
-  /// Rows by outcome verdict or by why a row has none.
-  final Map<String, int> counts;
+  /// How many rows there are when a filter leaves some out.
+  final int? total;
   final Set<String>? selected;
   final ValueChanged<String>? onToggle;
   final VoidCallback? onClearSelection;
+  final ValueChanged<String>? onCompare;
+
+  /// Below this the grid scrolls sideways.
+  static const _minWidth = 760.0;
 
   /// A run still going: rows not yet started read "waiting".
   final bool live;
@@ -216,6 +223,7 @@ class VariantGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.fuzz;
     final picked = selected;
+    final all = total ?? rows.length;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(FuzzSpace.md),
@@ -234,14 +242,13 @@ class VariantGrid extends StatelessWidget {
             children: [
               Text('Variants', style: FuzzText.heading.copyWith(color: c.textPrimary)),
               Text(
-                live
+                live && rows.length == all
                     ? '${rows.where((r) => r.status != 'waiting' && r.status != 'running').length} of ${rows.length} done'
-                    : '${rows.length} rows',
+                    : rows.length < all
+                        ? '${rows.length} of $all rows'
+                        : '$all rows',
                 style: FuzzText.caption.copyWith(color: c.textMuted),
               ),
-              for (final e in counts.entries)
-                outcomeBadge(context, e.key,
-                    text: '${e.key == 'clean' ? securityLabel(e.key) : e.key} ${e.value}'),
               if (picked != null && picked.isNotEmpty) ...[
                 Text('${picked.length} selected: captures, outcomes, and errors '
                     'below show only these',
@@ -251,8 +258,21 @@ class VariantGrid extends StatelessWidget {
             ],
           ),
           const SizedBox(height: FuzzSpace.sm),
-          _header(context, picked != null),
-          for (final r in rows) _row(context, r),
+          LayoutBuilder(builder: (context, box) {
+            final table = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(context, picked != null),
+                for (final r in rows) _row(context, r),
+              ],
+            );
+            return box.maxWidth >= _minWidth
+                ? table
+                : SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(width: _minWidth, child: table),
+                  );
+          }),
         ],
       ),
     );
@@ -269,8 +289,8 @@ class VariantGrid extends StatelessWidget {
           SizedBox(width: 180, child: Text('Variant', style: style)),
           Expanded(flex: 3, child: Text('Field and value', style: style)),
           SizedBox(width: 90, child: Text('Expected', style: style)),
-          SizedBox(width: 150, child: Text('Outcome', style: style)),
-          SizedBox(width: 110, child: Text('Visual', style: style)),
+          Expanded(flex: 3, child: Text('Outcome', style: style)),
+          SizedBox(width: 120, child: Text('Visual', style: style)),
           SizedBox(width: 50, child: Text('Errors', style: style)),
           Expanded(flex: 2, child: Text('Run', style: style)),
         ],
@@ -327,8 +347,8 @@ class VariantGrid extends StatelessWidget {
                   ),
           ),
           SizedBox(width: 90, child: Text(r.expected ?? '–', style: caption)),
-          SizedBox(
-            width: 150,
+          Expanded(
+            flex: 3,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -337,26 +357,45 @@ class VariantGrid extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 2),
                     child: KeyedSubtree(
                       key: ValueKey('security-${r.id}'),
-                      child: outcomeBadge(context, r.security!,
-                          text: securityLabel(r.security!)),
+                      child: securityBadge(context, r.security!),
                     ),
                   ),
                 if (r.verdict != null)
-                  outcomeBadge(context, r.verdict!)
+                  verdictBadge(context, r.verdict!)
                 else if (r.security == null)
                   Text(r.status == 'ran' ? 'not judged' : '–',
                       style: FuzzText.caption.copyWith(color: c.textMuted)),
                 if (r.outcome != null)
-                  Text('${r.outcome}${r.rule != null ? ': ${ruleLabel(r.rule!)}' : ''}',
-                      style: FuzzText.caption.copyWith(color: c.textMuted)),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, right: 8),
+                    child: ReasonLine(
+                      '${r.outcome}${r.rule != null ? ': ${ruleLabel(r.rule!)}' : ''}',
+                      rule: r.rule,
+                    ),
+                  ),
               ],
             ),
           ),
           SizedBox(
-            width: 110,
+            width: 120,
             child: r.visual == null
                 ? Text('–', style: FuzzText.caption.copyWith(color: c.textMuted))
-                : Align(alignment: Alignment.centerLeft, child: _visualBadge(context, r.visual!)),
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      VerdictBadge.visual(context, r.visual!),
+                      if (onCompare case final compare? when r.visual != 'pass')
+                        TextButton(
+                          key: ValueKey('compare-${r.id}'),
+                          style: TextButton.styleFrom(
+                              alignment: Alignment.centerLeft,
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact),
+                          onPressed: () => compare(r.id),
+                          child: Text(r.visual == 'no-baseline' ? 'View' : 'Compare'),
+                        ),
+                    ],
+                  ),
           ),
           SizedBox(
             width: 50,
@@ -413,5 +452,3 @@ class VariantGrid extends StatelessWidget {
       };
 }
 
-Widget _visualBadge(BuildContext context, String verdict) =>
-    VerdictBadge.visual(context, verdict);

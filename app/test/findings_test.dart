@@ -407,8 +407,8 @@ void main() {
     expect(find.textContaining('POST https://forms.hsforms.com/'), findsOneWidget);
     expect(find.textContaining('--allow-vendor-submit'), findsOneWidget);
     expect(find.textContaining('Vendor sandboxes on the project screen'), findsOneWidget);
-    expect(blockedLabel(1), '1 blocked');
-    expect(blockedLabel(2), '2 blocked');
+    expect(blockedLabel(1), '1 vendor request blocked');
+    expect(blockedLabel(2), '2 vendor requests blocked');
   });
 
   testWidgets('sandbox sends get their own panel naming the pattern', (tester) async {

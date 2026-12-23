@@ -6,8 +6,7 @@ import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 
-/// Expected outcomes and expect-step results for one run, shared by the
-/// run screen (live, from events) and the report screen.
+/// Expected outcomes and expect-step results for one run.
 class FindingsPanel extends StatelessWidget {
   const FindingsPanel({
     super.key,
@@ -102,22 +101,25 @@ class FindingsPanel extends StatelessWidget {
 }
 
 const _securityKindText = {
-  'script-executed': "the payload's script ran",
-  'markup-injected': 'the payload reached the page as markup',
-  'sql-error': 'a database error appeared after the payload was sent',
+  'script-executed': 'script ran',
+  'markup-injected': 'reached the page as markup',
+  'sql-error': 'database error shown',
+  'clean': 'clean: no oracle fired',
 };
 
-/// The grid and header text for a security verdict.
-String securityLabel(String kind) =>
-    kind == 'clean' ? 'clean: no oracle fired' : kind;
+/// A security verdict in words; one the app doesn't know reads as named.
+String securityLabel(String kind) => _securityKindText[kind] ?? kind;
 
-/// The header pill text for [count] security findings.
+/// A security verdict's badge, with the engine's name for it in a tooltip.
+Widget securityBadge(BuildContext context, String kind) =>
+    Tooltip(message: kind, child: outcomeBadge(context, kind, text: securityLabel(kind)));
+
+/// How many security findings a run has, in words.
 String securityCountLabel(int count) =>
     count == 1 ? '1 security finding' : '$count security findings';
 
 /// Security payloads that landed, worst kind first, and the dialogs the page
-/// opened by itself. Shared by the run screen (live, from events) and the
-/// report screen.
+/// opened by itself. What one payload did on one page is one card.
 class SecurityFindingsPanel extends StatelessWidget {
   const SecurityFindingsPanel({
     super.key,
@@ -133,67 +135,71 @@ class SecurityFindingsPanel extends StatelessWidget {
     final c = context.fuzz;
     final ranked = [...findings]..sort((a, b) =>
         _kindRank(a.kind).compareTo(_kindRank(b.kind)));
-    return Container(
+    final cards = <Object, List<RunSecurityFinding>>{};
+    for (final f in ranked) {
+      (cards[(f.token, f.selector, f.variant, f.stored, shortPageUrl(f.url))] ??= []).add(f);
+    }
+    return Column(
       key: const ValueKey('security-panel'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (findings.isNotEmpty) ...[
+          Text('Security findings', style: FuzzText.heading.copyWith(color: c.textPrimary)),
+          const SizedBox(height: FuzzSpace.sm),
+          for (final e in cards.entries) _SecurityCard(key: ValueKey(e.key), findings: e.value),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'A finding means a payload Fuzzmark filled did something in '
+              'its own browser. A field without one is not proven safe.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+          ),
+        ],
+        if (dialogs.isNotEmpty) _dialogs(context),
+      ],
+    );
+  }
+
+  Widget _dialogs(BuildContext context) {
+    final c = context.fuzz;
+    return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(FuzzSpace.md),
       decoration: BoxDecoration(
         color: c.surface2,
         borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-        border: Border.all(
-          color: findings.isEmpty ? c.border : c.dangerText,
-          width: findings.isEmpty ? 0.5 : 1,
-        ),
+        border: Border.all(color: c.border, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (findings.isNotEmpty) ...[
-            Text('Security findings',
-                style: FuzzText.heading.copyWith(color: c.textPrimary)),
-            const SizedBox(height: FuzzSpace.sm),
-            for (final f in ranked) _SecurityRow(finding: f),
+          Text('Dialogs', style: FuzzText.heading.copyWith(color: c.textPrimary)),
+          const SizedBox(height: FuzzSpace.sm),
+          for (final d in dialogs)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'A finding means a payload Fuzzmark filled did something in '
-                'its own browser. A field without one is not proven safe.',
-                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(whereLabel(d.stepIndex, d.viewport, d.variant),
+                      style: FuzzText.caption.copyWith(color: c.textMuted)),
+                  outcomeBadge(context, 'dialog', text: d.type),
+                  Text(d.message,
+                      style: FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12)),
+                ],
               ),
             ),
-          ],
-          if (findings.isNotEmpty && dialogs.isNotEmpty)
-            const SizedBox(height: FuzzSpace.md),
-          if (dialogs.isNotEmpty) ...[
-            Text('Dialogs',
-                style: FuzzText.heading.copyWith(color: c.textPrimary)),
-            const SizedBox(height: FuzzSpace.sm),
-            for (final d in dialogs)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(whereLabel(d.stepIndex, d.viewport, d.variant),
-                        style: FuzzText.caption.copyWith(color: c.textMuted)),
-                    outcomeBadge(context, 'dialog', text: d.type),
-                    Text(d.message,
-                        style: FuzzText.mono
-                            .copyWith(color: c.textPrimary, fontSize: 12)),
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'The page opened these itself; no payload asked for them. '
-                'Fuzzmark dismissed each one.',
-                style: FuzzText.caption.copyWith(color: c.textSecondary),
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'The page opened these itself; no payload asked for them. '
+              'Fuzzmark dismissed each one.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -205,68 +211,121 @@ int _kindRank(String kind) {
   return i < 0 ? 99 : i;
 }
 
-class _SecurityRow extends StatelessWidget {
-  const _SecurityRow({required this.finding});
+/// One payload that landed on one page: the field, the value, what
+/// happened, and the page, with the raw evidence under Details.
+class _SecurityCard extends StatefulWidget {
+  const _SecurityCard({super.key, required this.findings});
 
-  final RunSecurityFinding finding;
+  /// What it did, worst kind first; never empty.
+  final List<RunSecurityFinding> findings;
+
+  @override
+  State<_SecurityCard> createState() => _SecurityCardState();
+}
+
+class _SecurityCardState extends State<_SecurityCard> {
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final f = finding;
-    final mono = FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12);
+    final f = widget.findings.first;
+    final body = FuzzText.body.copyWith(color: c.textPrimary);
     final muted = FuzzText.caption.copyWith(color: c.textSecondary);
-    final payloadFrom = f.fillStepIndex == null
-        ? null
-        : 'filled at step ${f.fillStepIndex}'
-            '${f.payloadVariant != null && f.payloadVariant != (f.variant ?? controlVariant) ? ' · ${f.payloadVariant}' : ''}';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
+    final mono = FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12);
+    final from = f.payloadVariant ?? f.variant;
+    return Container(
+      margin: const EdgeInsets.only(bottom: FuzzSpace.sm),
+      padding: const EdgeInsets.fromLTRB(FuzzSpace.lg, FuzzSpace.md, FuzzSpace.sm, FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.dangerText, width: 0.8),
+      ),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(whereLabel(f.stepIndex, f.viewport, f.variant),
-                  style: FuzzText.caption.copyWith(color: c.textMuted)),
-              outcomeBadge(context, f.kind),
-              if (f.stored) outcomeBadge(context, 'stored'),
-              Text(_securityKindText[f.kind] ?? '', style: muted),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 2,
-              crossAxisAlignment: WrapCrossAlignment.center,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (f.selector != null)
-                  Text(f.selector!, style: mono)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final kind in {for (final f in widget.findings) f.kind})
+                      securityBadge(context, kind),
+                    if (f.stored)
+                      Tooltip(
+                        message: 'It fired on a later page than the one it was filled on, '
+                            'or came from an earlier run',
+                        child: outcomeBadge(context, 'stored'),
+                      ),
+                    Tooltip(
+                      key: const Key('security-url'),
+                      message: _readableUrl(f.url),
+                      child: Text('on ${shortPageUrl(f.url)}', style: muted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                if (f.selector == null)
+                  Text('A payload this run did not fill', style: body)
                 else
-                  Text('a token this run did not fill', style: muted),
-                if (payloadFrom != null) Text(payloadFrom, style: muted),
-                if (f.label != null) Text(f.label!, style: muted),
-                if (f.value != null)
-                  Text(_clip(f.value!, 80),
-                      style: mono.copyWith(color: c.textSecondary)),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(f.selector!, style: mono.copyWith(fontWeight: FontWeight.w600)),
+                      Text('filled with', style: body),
+                      if (f.label != null) Text(f.label!, style: body),
+                      if (f.value != null)
+                        Text(_clip(f.value!, 80), style: mono.copyWith(color: c.textSecondary)),
+                      if (from != null && from != controlVariant) ...[
+                        Text('in', style: body),
+                        Text(from, style: mono),
+                      ],
+                    ],
+                  ),
+                if (_open) ...[
+                  const SizedBox(height: FuzzSpace.sm),
+                  for (final f in widget.findings) _evidence(context, f),
+                ],
               ],
             ),
           ),
-          Tooltip(
-            key: const Key('security-url'),
-            message: _readableUrl(f.url),
-            child: Text(
-              '${f.stored ? 'fired on ' : 'on '}${shortPageUrl(f.url)}',
-              style: muted,
-            ),
+          TextButton(
+            onPressed: () => setState(() => _open = !_open),
+            child: Text(_open ? 'Hide details' : 'Details'),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _evidence(BuildContext context, RunSecurityFinding f) {
+    final c = context.fuzz;
+    final muted = FuzzText.caption.copyWith(color: c.textSecondary);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Text(
+            [
+              f.kind,
+              whereLabel(f.stepIndex, f.viewport, f.variant),
+              if (f.fillStepIndex != null) 'filled at step ${f.fillStepIndex}',
+              if (f.token != null) 'token ${f.token}',
+            ].join(' · '),
+            style: muted,
+          ),
+          SelectableText(_readableUrl(f.url), style: muted),
+          SelectableText(
             '${f.rule != null ? '[${f.rule}] ' : ''}${f.evidence}',
-            style: mono.copyWith(color: c.textSecondary, fontSize: 11),
+            style: FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 11),
           ),
         ],
       ),
@@ -274,8 +333,8 @@ class _SecurityRow extends StatelessWidget {
   }
 }
 
-/// Requests to known form vendors that the engine's guard blocked, shared by
-/// the run and report screens. Neutral, not an error: the guard did its job.
+/// Requests to known form vendors that the engine's guard blocked. Neutral,
+/// not an error: the guard did its job.
 class BlockedRequestsPanel extends StatelessWidget {
   const BlockedRequestsPanel({super.key, required this.requests});
 
@@ -340,7 +399,7 @@ class BlockedRequestsPanel extends StatelessWidget {
 }
 
 /// Requests to vendor portals the project names as sandboxes, which the
-/// guard let through. Shared by the run and report screens.
+/// guard let through.
 class SandboxRequestsPanel extends StatelessWidget {
   const SandboxRequestsPanel({super.key, required this.requests});
 
@@ -440,8 +499,8 @@ String whereLabel(int stepIndex, String? viewport, String? variant) =>
     '${viewport != null ? " · $viewport" : ""}'
     '${variant != null ? " · $variant" : ""}';
 
-/// Spam-protection time limits the runner met (Drupal Honeypot), shared by
-/// the run and report screens. A check still `retrying` is a wait under way.
+/// Spam-protection time limits the runner met (Drupal Honeypot). A check
+/// still `retrying` is a wait under way.
 class SpamChecksPanel extends StatelessWidget {
   const SpamChecksPanel({
     super.key,
@@ -541,15 +600,15 @@ class SpamChecksPanel extends StatelessWidget {
   }
 }
 
-/// The header pill text for [count] spam checks.
+/// How many spam checks a run met, in words.
 String spamLabel(int count) =>
     count == 1 ? '1 spam check' : '$count spam checks';
 
-/// The header pill text for [count] blocked vendor requests.
+/// How many vendor requests the guard blocked, in words.
 String blockedLabel(int count) =>
-    count == 1 ? '1 blocked' : '$count blocked';
+    count == 1 ? '1 vendor request blocked' : '$count vendor requests blocked';
 
-/// The header pill text for [count] requests sent to vendor sandboxes.
+/// How many requests went to vendor sandboxes, in words.
 String sandboxLabel(int count) =>
     count == 1 ? '1 sent to sandbox' : '$count sent to sandbox';
 
@@ -627,6 +686,13 @@ const _verdictText = {
   'error': 'error',
 };
 
+/// An outcome verdict's badge in words, with the engine's name for it in a
+/// tooltip.
+Widget verdictBadge(BuildContext context, String verdict) => Tooltip(
+      message: verdict,
+      child: outcomeBadge(context, verdict, text: _verdictText[verdict] ?? verdict),
+    );
+
 /// Badge colours for an outcome (`accepted`, `rejected`, `undetermined`,
 /// `error`) or an outcome verdict.
 ({Color bg, Color fg}) outcomePalette(BuildContext context, String value) {
@@ -696,11 +762,7 @@ class _OutcomeRow extends StatelessWidget {
                 style: FuzzText.caption.copyWith(color: c.textSecondary),
               ),
               outcomeBadge(context, o.outcome),
-              outcomeBadge(
-                context,
-                o.verdict,
-                text: _verdictText[o.verdict] ?? o.verdict,
-              ),
+              verdictBadge(context, o.verdict),
               if (o.screenshotPath != null)
                 TextButton(
                   style: TextButton.styleFrom(
@@ -715,15 +777,32 @@ class _OutcomeRow extends StatelessWidget {
           if (detail.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Tooltip(
-                message: o.rule == null ? detail : 'Signal: ${o.rule}',
-                child: Text(
-                  detail,
-                  style: FuzzText.caption.copyWith(color: c.textSecondary),
-                ),
-              ),
+              child: ReasonLine(detail, rule: o.rule),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Why an outcome is what it is, on one line, with the whole reason and the
+/// engine's name for the signal in a tooltip.
+class ReasonLine extends StatelessWidget {
+  const ReasonLine(this.reason, {super.key, this.rule});
+
+  final String reason;
+  final String? rule;
+
+  @override
+  Widget build(BuildContext context) {
+    final line = reason.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return Tooltip(
+      message: rule == null ? reason : '$reason\nSignal: $rule',
+      child: Text(
+        line,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: FuzzText.caption.copyWith(color: context.fuzz.textSecondary),
       ),
     );
   }

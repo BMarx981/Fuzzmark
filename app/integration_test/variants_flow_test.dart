@@ -1,6 +1,6 @@
 // Drives the real app against a real engine and a local Drupal contact form:
 // a test with a variant built from a suggestion chip, Run now, the live
-// grid, and the report's grid with approval narrowed to one row. Run from
+// grid, and the results' grid with approval narrowed to one row. Run from
 // app/ with the Drupal DDEV site up:
 //
 //   flutter test integration_test/variants_flow_test.dart -d macos \
@@ -114,7 +114,7 @@ Future<(Process, FuzzmarkApi)> _startEngine() async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('a variant from a chip, Run now, the live grid, and the report grid',
+  testWidgets('a variant from a chip, Run now, the live grid, and an approval',
       (tester) async {
     keepInFront();
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
@@ -218,23 +218,19 @@ void main() {
     await _waitFor(tester, find.text('Variants'));
     expect(_gridRows(), findsNWidgets(2));
     await _shot(tester, '2-run-live');
-    await _waitFor(tester, find.text('View report'), seconds: 180);
+    await _waitFor(tester, find.byKey(const Key('review-changes')), seconds: 180);
     expect(find.byKey(ValueKey('grid-$variantId')), findsOneWidget);
     expect(find.text('2 rows'), findsOneWidget);
     expect(find.textContaining('finding'), findsNothing);
-    await _shot(tester, '3-run');
 
-    // Report: the grid above the captures; one row picked narrows approval.
-    await _tap(tester, find.text('View report'));
-    await _waitFor(tester, find.text('Re-run'), gone: true);
-    await _waitFor(tester, find.text('Variants'));
+    // Compared: one row picked narrows approval.
     expect(_gridRows(), findsNWidgets(2));
-    expect(find.text('Approve 2'), findsOneWidget);
+    expect(find.text('Approve all 2'), findsOneWidget);
     await _tap(tester, find.descendant(
         of: find.byKey(ValueKey('grid-$variantId')), matching: find.byType(Checkbox)));
     await _settle(tester);
     expect(find.text('Approve 1'), findsOneWidget);
-    await _shot(tester, '4-report');
+    await _shot(tester, '3-results');
     await _tap(tester, find.text('Approve 1'));
     await _waitFor(tester, find.text('Approved 1 capture'));
 

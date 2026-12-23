@@ -18,8 +18,7 @@ import 'pages_section.dart';
 import 'paths.dart';
 import 'project_frame.dart';
 import 'project_sidebar.dart';
-import 'report_screen.dart';
-import 'run_screen.dart';
+import 'results_screen.dart';
 import 'scan_settings_dialog.dart';
 import 'test_table.dart';
 import 'test_builder_screen.dart';
@@ -130,49 +129,19 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   Future<void> _doNext(NextUpItem item) async {
     switch (item.action) {
       case 'open-report':
-        await _openReport(item.test!);
+        await _openResults(item.test!, start: ResultsStart.latest);
       case 'test-form':
         await _openTestBuilder(pageUrl: item.page, fromForm: true, form: item.form);
       case 'log-in':
         await _logIn();
       case 'run':
-        await _openRun(item.test!);
+        await _openResults(item.test!);
     }
     _refreshNext();
   }
 
-  /// Opens the report of [testPath]'s latest run.
-  Future<void> _openReport(String testPath) async {
-    final RunResult result;
-    try {
-      result = await ref.read(apiProvider).lastRun(projectPath: _project.path, test: testPath);
-    } on EngineApiException catch (e) {
-      _showSnack(e.message);
-      return;
-    }
-    if (!mounted) return;
-    await _showReport(testPath, result, fromRun: false);
-    _refreshNext();
-  }
-
-  Future<void> _showReport(String testPath, RunResult result, {required bool fromRun}) =>
-      _frame.push(FrameRoute.item(
-        section: () => _sectionOf(testPath),
-        label: 'Report',
-        help: HelpTopic.report,
-        working: true,
-        parent: fromRun
-            ? null
-            : (label: testNameOf(testPath), open: () => unawaited(_openRun(testPath))),
-        builder: (_) => ReportScreen(
-          project: _project,
-          testPath: testPath,
-          runResult: result,
-        ),
-      ));
-
-  /// The sidebar section a test's run and report belong to: Runs when they
-  /// were opened from there, else the one that lists the test.
+  /// The sidebar section a test's results belong to: Runs when they were
+  /// opened from there, else the one that lists the test.
   FrameSection _sectionOf(String testPath) {
     if (_frameKey.currentState?.root == FrameSection.runs) return FrameSection.runs;
     return _facts(testPath)?.journey ?? false ? FrameSection.journeys : FrameSection.tests;
@@ -387,8 +356,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           projectPath: _project.path,
           page: page,
           onNewTest: () => _openTestBuilder(page: page),
-          onRunTest: _openRun,
-          onOpenTest: _openResult,
+          onRunTest: _openResults,
+          onOpenTest: _openLatest,
           onStartJourney: () => _openJourneyBuilder(page: page),
           onTestForm: () => _openTestBuilder(page: page, fromForm: true),
         ),
@@ -412,7 +381,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           idea: idea,
           onClose: _frame.close,
           onProjectUpdated: _contentUpdated,
-          onRunTest: (testPath) => _openRun(testPath, start: true),
+          onRunTest: (testPath) => _openResults(testPath, start: ResultsStart.run),
           returnLabel: page == null ? 'Back to project' : 'Back to page',
         ),
       ),
@@ -441,7 +410,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           startForm: form,
           onClose: _frame.close,
           onProjectUpdated: _contentUpdated,
-          onRunTest: (testPath) => _openRun(testPath, start: true),
+          onRunTest: (testPath) => _openResults(testPath, start: ResultsStart.run),
           returnLabel: page == null ? 'Back to project' : 'Back to page',
         ),
       ),
@@ -508,21 +477,21 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     return parts.isEmpty ? '(none: CMS rules only)' : parts.join(' · ');
   }
 
-  /// Opens the run screen of [testPath]; with [start], running it, or with
-  /// [attach], following a run job already going.
-  Future<void> _openRun(String testPath, {bool start = false, String? attach}) async {
+  /// Opens the results of [testPath], as [start] says, or with [attach]
+  /// following a run job already going.
+  Future<void> _openResults(String testPath,
+      {ResultsStart start = ResultsStart.ready, String? attach}) async {
     await _frame.push(
       FrameRoute.item(
         section: () => _sectionOf(testPath),
         label: testNameOf(testPath),
-        help: HelpTopic.run,
+        help: HelpTopic.results,
         working: true,
-        builder: (_) => RunScreen(
+        builder: (_) => ResultsScreen(
           project: _project,
           testPath: testPath,
-          startOnOpen: start,
+          start: start,
           attachJobId: attach,
-          onOpenReport: (result) => _showReport(testPath, result, fromRun: true),
         ),
       ),
     );
@@ -530,7 +499,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   }
 
   /// Follows a run Claude started, on top of what is open.
-  Future<void> watchRun(WatchedRun run) => _openRun(run.testPath, attach: run.jobId);
+  Future<void> watchRun(WatchedRun run) => _openResults(run.testPath, attach: run.jobId);
 
   @override
   Widget build(BuildContext context) {
@@ -613,16 +582,17 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         child: ScreenHeader(title: title, actions: actions),
       );
 
-  /// Opens what a row of tests stands for: its latest result, or its run
-  /// screen when it has never run.
-  void _openResult(String testPath) => unawaited(
-      _facts(testPath)?.ranAt == null ? _openRun(testPath) : _openReport(testPath));
+  /// Opens a test's results: its latest run, when it has one.
+  void _openLatest(String testPath) => unawaited(_openResults(
+        testPath,
+        start: _facts(testPath)?.ranAt == null ? ResultsStart.ready : ResultsStart.latest,
+      ));
 
   Widget _table(WidgetRef ref, List<String> tests, {bool run = true}) => TestTable(
         tests: tests,
         facts: _allFacts(ref),
-        onOpen: _openResult,
-        onRun: run ? _openRun : null,
+        onOpen: _openLatest,
+        onRun: run ? _openResults : null,
       );
 
   Widget _noTests() => const FuzzStateCard(
@@ -875,7 +845,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
                 PagesSection(
                   pages: saved.pages,
                   onOpenPage: _openPage,
-                  onRunTest: _openRun,
+                  onRunTest: _openResults,
                   onRemovePage: _removePage,
                   removedPages: saved.removedPages,
                   onRestorePages: _restorePages,

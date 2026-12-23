@@ -8,7 +8,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/page_strip.dart';
-import 'package:fuzzmark_app/screens/report_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/variant_grid.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -162,27 +162,32 @@ void main() {
     expect(find.text('control stopped at step 1'), findsOneWidget);
   });
 
-  testWidgets('the report screen shows the strip above the captures', (tester) async {
+  testWidgets('the results screen shows the strip above the captures', (tester) async {
     tester.view.physicalSize = const Size(1600, 2400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final api = FuzzmarkApi(
       baseUri: Uri.parse('http://engine'),
       client: MockClient((request) async => http.Response(
-          jsonEncode(request.url.path == '/api/projects/tests/report' ? _reportJson : {}), 200)),
+          jsonEncode(switch (request.url.path) {
+            '/api/projects/tests/report' => _reportJson,
+            '/api/projects/tests/last-run' => {
+                'run_dir': '/run',
+                'result_path': '/run/result.json',
+                'result': {'test_name': 'blog-tour', 'captures': <Object>[]},
+              },
+            _ => <String, Object>{},
+          }),
+          200)),
     );
     await tester.pumpWidget(ProviderScope(
       overrides: [apiProvider.overrideWithValue(api)],
       child: MaterialApp(
         theme: buildLightTheme(),
-        home: ReportScreen(
+        home: ResultsScreen(
           project: FuzzmarkProject.fromJson({'path': '/work/site/project.json', 'name': 'site', 'base_url': '$_site/'}),
-          runResult: RunResult.fromJson({
-            'run_dir': '/run',
-            'result_path': '/run/result.json',
-            'result': {'test_name': 'blog-tour', 'captures': []},
-          }),
           testPath: 'tests/blog-tour.json',
+          start: ResultsStart.latest,
         ),
       ),
     ));

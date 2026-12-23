@@ -9,7 +9,7 @@ import 'package:http/testing.dart';
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
-import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -299,8 +299,8 @@ void main() {
     await tester.tap(find.text('Run now'));
     await tester.pumpAndSettle();
     expect(find.byType(TestBuilderScreen), findsNothing);
-    final run = tester.widget<RunScreen>(find.byType(RunScreen));
-    expect((run.testPath, run.startOnOpen), ('tests/contact-smoke.json', true));
+    final run = tester.widget<ResultsScreen>(find.byType(ResultsScreen));
+    expect((run.testPath, run.start), ('tests/contact-smoke.json', ResultsStart.run));
     expect(engine.runs, ['tests/contact-smoke.json']);
     await _back(tester);
     expect(find.byType(PageScreen), findsOneWidget);
@@ -319,7 +319,7 @@ void main() {
     expect(find.byKey(const Key('test-tests/home.json')), findsNothing);
     await tester.tap(find.byKey(const Key('run-tests/contact.json')));
     await tester.pumpAndSettle();
-    expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath,
+    expect(tester.widget<ResultsScreen>(find.byType(ResultsScreen)).testPath,
         'tests/contact.json');
     await _back(tester);
     expect(find.byType(PageScreen), findsOneWidget);

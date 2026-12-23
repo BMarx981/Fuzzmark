@@ -3,7 +3,7 @@
 // and a page only its sitemap lists. The contact form checks its fields on
 // the server, and its thanks page prints the name it was sent as written,
 // so the guide's screens show outcomes and a security finding. [change]
-// edits the site between runs, so the report has a change to show.
+// edits the site between runs, so the results have a change to show.
 
 import 'dart:convert';
 import 'dart:io';

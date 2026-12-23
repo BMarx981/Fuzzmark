@@ -17,8 +17,7 @@ enum HelpTopic {
   page('A page'),
   testBuilder('The test builder'),
   journeyBuilder('The journey builder'),
-  run('Running a test'),
-  report('The report'),
+  results('Results'),
   capture('Comparing a capture');
 
   const HelpTopic(this.heading);

@@ -8,7 +8,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
-import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/state/page_tree.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -147,7 +147,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Run test').first);
     await tester.pumpAndSettle();
-    expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath,
+    expect(tester.widget<ResultsScreen>(find.byType(ResultsScreen)).testPath,
         'tests/contact.json');
 
     await openSection(tester, 'tests');

@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
-import 'package:fuzzmark_app/screens/report_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/variant_grid.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/run_controller.dart';
@@ -168,6 +168,7 @@ class _Engine {
                 headers: {'content-type': 'text/event-stream'});
           }
           final Object reply = switch (path) {
+            '/api/projects/tests/last-run' => _lastRun,
             '/api/projects/tests/report' => _report,
             '/api/projects/baselines/approve' => {
                 'test_name': 'Contact',
@@ -189,11 +190,11 @@ class _Engine {
       );
 }
 
-RunResult _runResult() => RunResult.fromJson({
-      'run_dir': '/work/site/runs/contact',
-      'result_path': '/work/site/runs/contact/result.json',
-      'result': {'test_name': 'Contact', 'captures': [], 'variants': _runVariants},
-    });
+const _lastRun = {
+  'run_dir': '/work/site/runs/contact',
+  'result_path': '/work/site/runs/contact/result.json',
+  'result': {'test_name': 'Contact', 'captures': [], 'variants': _runVariants},
+};
 
 void main() {
   test('a report parses its grid, counts, and each entry\'s variant', () {
@@ -268,7 +269,7 @@ void main() {
     expect(find.text('waiting'), findsOneWidget);
   });
 
-  group('the report screen', () {
+  group('the results screen', () {
     Future<_Engine> open(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1600, 2400);
       tester.view.devicePixelRatio = 1.0;
@@ -278,11 +279,11 @@ void main() {
         overrides: [apiProvider.overrideWithValue(engine.api())],
         child: MaterialApp(
           theme: buildLightTheme(),
-          home: ReportScreen(
+          home: ResultsScreen(
             project: FuzzmarkProject.fromJson(
                 {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
-            runResult: _runResult(),
             testPath: _test,
+            start: ResultsStart.latest,
           ),
         ),
       ));
@@ -299,7 +300,7 @@ void main() {
           findsOneWidget);
       expect(find.textContaining('control', findRichText: true), findsWidgets);
       expect(find.textContaining('email-no-at', findRichText: true), findsWidgets);
-      expect(find.text('Approve 2'), findsOneWidget);
+      expect(find.text('Approve all 2'), findsOneWidget);
       expect(
           tester.getTopLeft(find.text('Variants')).dy <
               tester.getTopLeft(find.text('Expected outcomes')).dy,
@@ -332,7 +333,7 @@ void main() {
 
     testWidgets('approving both variants sends one call per variant', (tester) async {
       final engine = await open(tester);
-      await tester.tap(find.text('Approve 2'));
+      await tester.tap(find.text('Approve all 2'));
       await tester.pumpAndSettle();
       final calls = engine.posts['/api/projects/baselines/approve']!;
       expect(calls.map((c) => c['variants']), [

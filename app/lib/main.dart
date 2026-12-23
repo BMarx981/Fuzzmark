@@ -42,7 +42,7 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
   /// How many projects are open over the first, each to watch a run.
   int _over = 0;
 
-  /// Open a live run screen on a run Claude started: in the open project
+  /// Open the results of a run Claude started, live: in the open project
   /// when the run is one of its tests, else in its own project on top, so
   /// what is open stays as it is.
   Future<void> _watchAgentJob(JobSnapshot job) async {

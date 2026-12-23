@@ -1,0 +1,647 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/client.dart';
+import '../state/providers.dart';
+import '../state/run_controller.dart';
+import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_widgets.dart';
+import 'capture_card.dart';
+import 'diff_viewer.dart';
+import 'findings_panel.dart';
+import 'page_strip.dart';
+import 'paths.dart';
+import 'project_frame.dart';
+import 'project_sidebar.dart';
+import 'results_data.dart';
+import 'results_summary.dart';
+import 'variant_grid.dart';
+
+/// What the results screen does as it opens.
+enum ResultsStart {
+  /// Waits for the user to start a run.
+  ready,
+
+  /// Shows the latest run.
+  latest,
+
+  /// Starts a run, as "Run now" does after a save.
+  run,
+}
+
+/// A test's results: live while a run goes, then compared with the
+/// baselines, where captures are reviewed and approved.
+class ResultsScreen extends ConsumerStatefulWidget {
+  const ResultsScreen({
+    super.key,
+    required this.project,
+    required this.testPath,
+    this.start = ResultsStart.ready,
+    this.attachJobId,
+  });
+
+  final FuzzmarkProject project;
+
+  /// Project-relative.
+  final String testPath;
+  final ResultsStart start;
+
+  /// A run job already going (one Claude started) to follow instead.
+  final String? attachJobId;
+
+  @override
+  ConsumerState<ResultsScreen> createState() => _ResultsScreenState();
+}
+
+class _ResultsScreenState extends ConsumerState<ResultsScreen> {
+  late final FuzzmarkApi _api = ref.read(apiProvider);
+  bool _headed = true;
+
+  /// The finished run shown, and its report once it is in.
+  RunResult? _result;
+  RunReport? _report;
+  ResultsData? _data;
+
+  bool _loading = false;
+  bool _comparing = false;
+  bool _approving = false;
+  String? _error;
+
+  /// Set when a run finished while another screen covered this one.
+  bool _compareOnReturn = false;
+
+  final _selected = <CaptureKey>{};
+  final _pickedRows = <String>{};
+  var _filter = ResultFilter.all;
+
+  bool _reviewShared = false;
+  String? _lastShared;
+
+  RunJobKey get _key => (
+        projectPath: widget.project.path,
+        testRelativePath: widget.testPath,
+      );
+
+  RunController get _runs => ref.read(runControllerProvider(_key).notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    final jobId = widget.attachJobId;
+    if (jobId == null && widget.start == ResultsStart.latest) _loading = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (jobId != null) {
+        _runs.attach(jobId);
+        final state = ref.read(runControllerProvider(_key));
+        if (state.phase == RunPhase.finished) _finished(state.result);
+      } else if (widget.start == ResultsStart.run) {
+        _run();
+      } else if (widget.start == ResultsStart.latest) {
+        _openLatest();
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if ((ModalRoute.isCurrentOf(context) ?? true) && _compareOnReturn) {
+      _compareOnReturn = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _compare();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _shareReview(open: false);
+    super.dispose();
+  }
+
+  Future<void> _run() => _runs.start(headed: _headed);
+
+  Future<void> _cancel() => _runs.cancel();
+
+  Future<void> _openLatest() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await _api.lastRun(projectPath: widget.project.path, test: widget.testPath);
+      if (!mounted || ref.read(runControllerProvider(_key)).isBusy) return;
+      _show(result);
+      await _compare();
+    } catch (e) {
+      _fail(e);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _show(RunResult result) => setState(() {
+        _result = result;
+        _report = null;
+        _data = ResultsData.fromResult(result);
+      });
+
+  void _onRunState(RunState? before, RunState now) {
+    if (now.isBusy && !(before?.isBusy ?? false)) {
+      _shareReview(open: false);
+      setState(() {
+        _result = null;
+        _report = null;
+        _data = null;
+        _error = null;
+        _compareOnReturn = false;
+        _selected.clear();
+        _pickedRows.clear();
+        _filter = ResultFilter.all;
+      });
+    }
+    if (!now.isTerminal || (before?.isTerminal ?? false)) return;
+    if (now.phase == RunPhase.finished) {
+      _finished(now.result);
+    } else {
+      ref.invalidate(nextUpProvider(widget.project.path));
+    }
+  }
+
+  /// Takes in a finished run and compares it, once this screen is on view:
+  /// two screens of one test never write its report at the same time.
+  void _finished(RunResult? result) {
+    if (result == null || identical(result, _result)) return;
+    _show(result);
+    if (ModalRoute.isCurrentOf(context) ?? true) {
+      _compare();
+    } else {
+      _compareOnReturn = true;
+    }
+  }
+
+  /// Compares the run shown with its baselines, and reads what is next again.
+  Future<void> _compare() async {
+    final result = _result;
+    if (result == null) return;
+    setState(() {
+      _comparing = true;
+      _error = null;
+    });
+    try {
+      final report = await _api.reportTest(
+        projectPath: widget.project.path,
+        result: result.raw,
+      );
+      if (!mounted || !identical(result, _result)) return;
+      final data = ResultsData.fromReport(report);
+      setState(() {
+        _report = report;
+        _data = data;
+        _selected
+          ..clear()
+          ..addAll([for (final c in data.captures) if (c.toReview) c.key]);
+        _pickedRows.retainAll([for (final r in data.rows) r.id]);
+        if (!data.filters.containsKey(_filter)) _filter = ResultFilter.all;
+      });
+      _shareReview();
+    } catch (e) {
+      if (identical(result, _result)) _fail(e);
+    } finally {
+      if (mounted) {
+        setState(() => _comparing = false);
+        ref.invalidate(nextUpProvider(widget.project.path));
+      }
+    }
+  }
+
+  void _fail(Object e) {
+    if (mounted) setState(() => _error = _messageOf(e));
+  }
+
+  static String _messageOf(Object e) => e is EngineApiException ? e.message : '$e';
+
+  ShownResults? get _shown => _data?.shown(_filter, _pickedRows);
+
+  /// The captures Approve acts on: those selected, of the ones shown.
+  Set<CaptureKey> get _toApprove => {
+        for (final c in _shown?.captures ?? const <ResultCapture>[])
+          if (_selected.contains(c.key)) c.key,
+      };
+
+  /// Shares what this screen shows with the engine, so Claude can read it
+  /// with `get_review_state`. Best effort: a failed push never disturbs the
+  /// review.
+  void _shareReview({bool open = true}) {
+    final data = _data;
+    if (open ? data == null || !data.compared : !_reviewShared) return;
+    _reviewShared = open;
+    final selected = {for (final k in _toApprove) k.name}.toList()..sort();
+    final filter = data?.filterNames(_filter) ?? const <String>[];
+    final variants = _pickedRows.toList()..sort();
+    final signature = '$open|${selected.join(',')}|${filter.join(',')}|${variants.join(',')}';
+    if (signature == _lastShared) return;
+    _lastShared = signature;
+    _api
+        .pushReviewState(
+          projectPath: widget.project.path,
+          open: open,
+          testPath: widget.testPath,
+          testName: _result?.testName ?? testNameOf(widget.testPath),
+          selected: selected,
+          verdictFilter: filter,
+          selectedVariants: variants,
+        )
+        .catchError((Object _) {});
+  }
+
+  void _change(VoidCallback change) {
+    setState(change);
+    _shareReview();
+  }
+
+  /// Makes [keys] of the run shown the baselines.
+  Future<({int written, List<String> skipped, String? folderSet})> _approve(
+      Iterable<CaptureKey> keys) async {
+    final byVariant = <String, Set<String>>{};
+    for (final k in keys) {
+      (byVariant[k.variant] ??= <String>{}).add(k.name);
+    }
+    var written = 0;
+    final skipped = <String>[];
+    String? folderSet;
+    for (final e in byVariant.entries) {
+      final res = await _api.approveBaselines(
+        projectPath: widget.project.path,
+        result: _result!.raw,
+        captureNames: e.value.toList(),
+        variants: _data!.hasVariants ? [e.key] : null,
+      );
+      written += res.written.length;
+      folderSet ??= res.baselinesDirSet;
+      skipped.addAll([
+        for (final s in res.skipped)
+          if (s.reason != 'not-selected') s.reason,
+      ]);
+    }
+    return (written: written, skipped: skipped, folderSet: folderSet);
+  }
+
+  void _sayApproved(int written, int skipped, String? folderSet) =>
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Approved $written ${written == 1 ? 'capture' : 'captures'}'
+            '${skipped > 0 ? " · $skipped skipped" : ""}'
+            '${folderSet != null ? " · saved in $folderSet/ beside the project" : ""}',
+          ),
+        ),
+      );
+
+  Future<void> _approveSelected() async {
+    final picked = _toApprove;
+    if (picked.isEmpty) return;
+    setState(() => _approving = true);
+    try {
+      final res = await _approve(picked);
+      if (!mounted) return;
+      _sayApproved(res.written, res.skipped.length, res.folderSet);
+      await _compare();
+    } catch (e) {
+      _fail(e);
+    } finally {
+      if (mounted) setState(() => _approving = false);
+    }
+  }
+
+  /// Opens the viewer on [at]. A capture to review opens among all those
+  /// shown, to step through and approve; one that passed opens alone.
+  Future<void> _view(ResultCapture at, [DiffViewerMode mode = DiffViewerMode.sideBySide]) async {
+    final review = _shown?.toReview ?? const <ResultCapture>[];
+    final index = review.indexOf(at);
+    if (index < 0) {
+      return showCaptureViewer(context, captures: [at], initialMode: mode);
+    }
+    var written = 0;
+    String? folderSet;
+    Future<void>? last;
+    Future<String?> approveOne(CaptureKey key) async {
+      if (ref.read(runControllerProvider(_key)).isBusy) {
+        return 'A new run of this test is going, so this capture is out of date.';
+      }
+      setState(() => _approving = true);
+      try {
+        final res = await _approve([key]);
+        written += res.written;
+        folderSet ??= res.folderSet;
+        return res.written > 0 ? null : 'Not approved: ${res.skipped.firstOrNull ?? 'nothing to save'}';
+      } catch (e) {
+        return _messageOf(e);
+      } finally {
+        if (mounted) setState(() => _approving = false);
+      }
+    }
+
+    await showCaptureViewer(
+      context,
+      captures: review,
+      index: index,
+      initialMode: mode,
+      onApprove: (key) {
+        final approval = approveOne(key);
+        last = approval;
+        return approval;
+      },
+    );
+    await last;
+    if (!mounted || written == 0) return;
+    _sayApproved(written, 0, folderSet);
+    await _compare();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    ref.listen(runControllerProvider(_key), _onRunState);
+    final state = ref.watch(runControllerProvider(_key));
+    final data = _data ?? (state.phase == RunPhase.idle ? null : ResultsData.fromRun(state));
+    final showing = state.isBusy || _data == null ? state.errorMessage : null;
+    return LeaveGuard(
+      reason: state.isBusy
+          ? 'This run is still going. Wait for it to finish, or cancel it.'
+          : _approving
+              ? 'Approving captures. This takes a moment.'
+              : null,
+      child: Scaffold(
+        backgroundColor: c.surface0,
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ScreenHeader(
+                title: testNameOf(widget.testPath),
+                busy: state.isBusy || _loading || _comparing || _approving,
+                actions: _actions(state),
+                narrow: 900,
+              ),
+              const SizedBox(height: 2),
+              _facts(data),
+              if (_error ?? showing case final message?) ...[
+                const SizedBox(height: FuzzSpace.sm),
+                FuzzErrorBanner(message: message),
+              ],
+              const SizedBox(height: FuzzSpace.md),
+              Expanded(child: _body(state, data)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _actions(RunState state) {
+    final c = context.fuzz;
+    if (state.isBusy) {
+      return [
+        OutlinedButton.icon(
+          onPressed: state.handle == null ? null : _cancel,
+          icon: const Icon(Icons.stop_circle_outlined, size: 18),
+          label: const Text('Cancel'),
+        ),
+      ];
+    }
+    final data = _data;
+    final idle = !_loading && !_comparing && !_approving;
+    final review = _shown?.toReview ?? const <ResultCapture>[];
+    final toApprove = _toApprove;
+    final reviewing = data != null && data.captures.any((c) => c.toReview);
+    final ran = data != null || state.isTerminal;
+    final run = idle ? _run : null;
+    const icon = Icon(Icons.play_arrow, size: 18);
+    const gap = SizedBox(width: 8);
+    final latest = !ran &&
+        idle &&
+        (ref.watch(nextUpProvider(widget.project.path)).valueOrNull?.tests ?? const [])
+            .any((t) => t.path == widget.testPath && t.ranAt != null);
+    return [
+      Tooltip(
+        message: _headed
+            ? 'A visible Chromium window opens so you can watch the run. '
+                'Clicks are slowed slightly so they are easy to follow.'
+            : 'The run is headless: faster, but you cannot see what is happening.',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Watch run', style: FuzzText.label.copyWith(color: c.textSecondary)),
+            Switch(value: _headed, onChanged: idle ? (v) => setState(() => _headed = v) : null),
+          ],
+        ),
+      ),
+      gap,
+      if (latest) ...[
+        OutlinedButton(onPressed: _openLatest, child: const Text('Latest results')),
+        gap,
+      ],
+      if (reviewing)
+        OutlinedButton.icon(onPressed: run, icon: icon, label: const Text('Run again'))
+      else
+        FilledButton.icon(
+            onPressed: run, icon: icon, label: Text(ran ? 'Run again' : 'Run test')),
+      if (reviewing) ...[
+        gap,
+        OutlinedButton.icon(
+          key: const Key('approve-selected'),
+          onPressed: idle && toApprove.isNotEmpty ? _approveSelected : null,
+          icon: const Icon(Icons.check, size: 18),
+          label: Text(_approveLabel(toApprove, review)),
+        ),
+        gap,
+        FilledButton.icon(
+          key: const Key('review-changes'),
+          onPressed: idle && review.isNotEmpty ? () => _view(review.first) : null,
+          icon: const Icon(Icons.compare_outlined, size: 18),
+          label: Text(_reviewLabel(review)),
+        ),
+      ],
+    ];
+  }
+
+  /// `Review 15 changes`, or captures where some have no baseline to have
+  /// changed from.
+  static String _reviewLabel(List<ResultCapture> review) {
+    final changed =
+        review.every((c) => ResultFilter.ofCapture(c.verdict!) == ResultFilter.changed);
+    final what = changed ? 'change' : 'capture';
+    return 'Review ${review.length} $what${review.length == 1 ? '' : 's'}';
+  }
+
+  /// `Approve all 15`, or `Approve 3` when some captures shown are left out.
+  static String _approveLabel(Set<CaptureKey> picked, List<ResultCapture> review) {
+    final all = {for (final c in review) c.key};
+    final everything = picked.length > 1 && picked.length == all.length && picked.containsAll(all);
+    return everything ? 'Approve all ${picked.length}' : 'Approve ${picked.length}';
+  }
+
+  /// What was run, against which site, when, and its files in Finder.
+  Widget _facts(ResultsData? data) {
+    final c = context.fuzz;
+    final result = _result;
+    final style = FuzzText.caption.copyWith(color: c.textSecondary);
+    final ranAt = result == null || _comparing
+        ? null
+        : ref
+            .watch(nextUpProvider(widget.project.path))
+            .valueOrNull
+            ?.tests
+            .where((t) => t.path == widget.testPath)
+            .firstOrNull
+            ?.ranAt;
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (data != null) Text(data.size, style: style),
+        if (ranAt != null) Text('ran ${agoLabel(ranAt, DateTime.now())}', style: style),
+        if (_report?.environment case final env?)
+          Text('${env.environment} · ${env.host}', style: style),
+        RevealPath(
+          key: const Key('reveal-test'),
+          path: resolveInProject(widget.project.path, widget.testPath),
+          label: 'Test file',
+        ),
+        if (result != null)
+          RevealPath(key: const Key('reveal-run'), path: result.runDir, label: 'Run folder'),
+        if (_report?.baselinesDir case final dir?)
+          RevealPath(key: const Key('reveal-baselines'), path: dir, label: 'Baselines folder'),
+      ],
+    );
+  }
+
+  Widget _body(RunState state, ResultsData? data) {
+    if (_loading && data == null) {
+      return const FuzzStateCard(
+        kind: FuzzStateKind.loading,
+        title: 'Opening the latest results…',
+        message: 'Reading the run and comparing it with the baselines.',
+      );
+    }
+    if (data == null) {
+      return const FuzzStateCard(
+        kind: FuzzStateKind.empty,
+        title: 'Ready to run',
+        message: '"Run test" goes through the test in a browser. '
+            'What it finds shows here as it goes.',
+      );
+    }
+    final nothingYet = state.isBusy && data.isEmpty && !data.hasVariants;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ResultsSummary(
+          data: data,
+          run: state,
+          finished: _data != null,
+          comparing: _comparing,
+        ),
+        const SizedBox(height: FuzzSpace.md),
+        Expanded(
+          child: nothingYet
+              ? FuzzStateCard(
+                  kind: FuzzStateKind.loading,
+                  title: state.phase == RunPhase.starting
+                      ? 'Starting the browser…'
+                      : 'Driving the browser…',
+                  message: 'Running the test against the page.',
+                )
+              : _details(state, data),
+        ),
+      ],
+    );
+  }
+
+  Widget _details(RunState state, ResultsData data) {
+    final c = context.fuzz;
+    final filters = data.filters;
+    final filter = filters.containsKey(_filter) ? _filter : ResultFilter.all;
+    final shown = data.shown(filter, _pickedRows);
+    final security = data.security.where((f) => shown.inPicked(f.variant)).toList();
+    final dialogs = data.dialogs.where((d) => shown.inPicked(d.variant)).toList();
+    final outcomes = data.outcomes.where((o) => shown.has(o.variant)).toList();
+    final assertions = shown.has(null) ? data.assertions : const <RunAssertion>[];
+    final spam = data.spamChecks.where((s) => shown.has(s.variant)).toList();
+    final skipped = data.skippedRuns.where((s) => shown.has(s.variant)).toList();
+    final blocked = data.blocked.where((r) => shown.has(r.variant)).toList();
+    final sandbox = data.sandbox.where((r) => shown.has(r.variant)).toList();
+    final chips = (filters[ResultFilter.all] ?? 0) > 1
+        ? ResultFilterChips(
+            filters: filters,
+            selected: filter,
+            onSelect: (f) => _change(() {
+              _filter = f;
+              _pickedRows.clear();
+            }),
+          )
+        : null;
+    return ListView(
+      children: [
+        if (security.isNotEmpty || dialogs.isNotEmpty)
+          SecurityFindingsPanel(findings: security, dialogs: dialogs),
+        if (data.strips.isNotEmpty && shown.inPicked(null)) PageStripsPanel(strips: data.strips),
+        if (data.hasVariants) ...[
+          ?chips,
+          VariantGrid(
+            rows: shown.rows,
+            total: data.rows.length,
+            live: state.isBusy,
+            selected: data.compared ? _pickedRows : null,
+            onToggle: (id) => _change(() {
+              if (!_pickedRows.add(id)) _pickedRows.remove(id);
+            }),
+            onClearSelection: () => _change(_pickedRows.clear),
+            onCompare: data.compared && !_approving
+                ? (id) {
+                    final first = data.captures
+                        .where((c) => c.key.variant == id && c.toReview)
+                        .firstOrNull;
+                    if (first != null) _view(first);
+                  }
+                : null,
+          ),
+        ],
+        if (outcomes.isNotEmpty || assertions.isNotEmpty)
+          FindingsPanel(
+            outcomes: outcomes,
+            assertions: assertions,
+            novalidate: data.novalidate,
+            choices: data.choices,
+          ),
+        if (spam.isNotEmpty || skipped.isNotEmpty)
+          SpamChecksPanel(checks: spam, skipped: skipped),
+        if (blocked.isNotEmpty) BlockedRequestsPanel(requests: blocked),
+        if (sandbox.isNotEmpty) SandboxRequestsPanel(requests: sandbox),
+        if (!data.hasVariants) ?chips,
+        if (data.compared && _report?.baselinesDir == null && data.captures.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'No baselines yet: approving saves them in baselines/ beside the project.',
+              style: FuzzText.caption.copyWith(color: c.textSecondary),
+            ),
+          ),
+        for (final capture in shown.captures)
+          CaptureCard(
+            capture: capture,
+            onOpen: (mode) => _view(capture, mode),
+            selected: _selected.contains(capture.key),
+            onSelected: _approving
+                ? null
+                : (v) => _change(() =>
+                    v ? _selected.add(capture.key) : _selected.remove(capture.key)),
+          ),
+        LoggedErrorsPanel(data: data, has: shown.has),
+      ],
+    );
+  }
+}

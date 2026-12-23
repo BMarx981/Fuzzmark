@@ -8,7 +8,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/paths.dart';
-import 'package:fuzzmark_app/screens/report_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
@@ -43,7 +43,13 @@ class _Engine {
           final text = await body.bytesToString();
           final path = request.url.path;
           Object reply = <String, dynamic>{};
-          if (path == '/api/projects/tests/report') {
+          if (path == '/api/projects/tests/last-run') {
+            reply = {
+              'run_dir': '/work/site/runs/home',
+              'result_path': '/work/site/runs/home/result.json',
+              'result': {'test_name': 'home', 'captures': <Object>[]},
+            };
+          } else if (path == '/api/projects/tests/report') {
             reply = _report();
           } else if (path == '/api/projects/baselines/approve') {
             approvals.add(jsonDecode(text) as Map<String, dynamic>);
@@ -76,15 +82,11 @@ void main() {
       overrides: [apiProvider.overrideWithValue(engine.api())],
       child: MaterialApp(
         theme: buildLightTheme(),
-        home: ReportScreen(
+        home: ResultsScreen(
           project: FuzzmarkProject.fromJson(
               {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
-          runResult: RunResult.fromJson({
-            'run_dir': '/work/site/runs/home',
-            'result_path': '/work/site/runs/home/result.json',
-            'result': {'test_name': 'home', 'captures': []},
-          }),
           testPath: 'tests/home.json',
+          start: ResultsStart.latest,
         ),
       ),
     ));
@@ -94,9 +96,9 @@ void main() {
     expect(find.byKey(const Key('first-run-note')), findsOneWidget,
         reason: 'a capture with no baseline says approving makes it one');
     expect(find.text('Baseline'), findsNothing, reason: 'no empty baseline box beside it');
-    expect(find.text('Report: home'), findsOneWidget);
-    final approve = find.widgetWithText(FilledButton, 'Approve 1');
-    expect(tester.widget<FilledButton>(approve).onPressed, isNotNull);
+    expect(find.text('1 capture with no baseline'), findsOneWidget);
+    final approve = find.widgetWithText(OutlinedButton, 'Approve 1');
+    expect(tester.widget<OutlinedButton>(approve).onPressed, isNotNull);
 
     await tester.tap(approve);
     await tester.pumpAndSettle();

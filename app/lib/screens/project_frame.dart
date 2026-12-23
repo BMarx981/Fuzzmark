@@ -10,9 +10,6 @@ import '../state/sidebar.dart';
 import '../theme/fuzzmark_tokens.dart';
 import 'project_sidebar.dart';
 
-/// A step of the breadcrumb that is not a screen underneath: opening it
-/// replaces the screen it leads.
-typedef FrameParent = ({String label, VoidCallback open});
 
 /// A screen in the frame, with what the frame shows around it. It appears
 /// at once: the sidebar and top bar stay where they are.
@@ -23,7 +20,6 @@ class FrameRoute extends PageRouteBuilder<void> {
         _section = (() => section),
         label = section.label,
         working = false,
-        parent = null,
         super(
           pageBuilder: (context, _, _) => builder(context),
           transitionDuration: Duration.zero,
@@ -37,7 +33,6 @@ class FrameRoute extends PageRouteBuilder<void> {
     required this.help,
     required WidgetBuilder builder,
     this.working = false,
-    this.parent,
   })  : isSection = false,
         _section = section,
         super(
@@ -52,7 +47,6 @@ class FrameRoute extends PageRouteBuilder<void> {
 
   /// A builder or results: the sidebar starts out shrunk.
   final bool working;
-  final FrameParent? parent;
   final FrameSection Function() _section;
 
   /// The sidebar section the screen belongs to. Asked for each time, since
@@ -84,27 +78,37 @@ class LeaveGuard extends StatelessWidget {
 
 /// The title and actions at the head of a screen in the frame.
 class ScreenHeader extends StatelessWidget {
-  const ScreenHeader({super.key, required this.title, this.busy = false, this.actions = const []});
+  const ScreenHeader({
+    super.key,
+    required this.title,
+    this.busy = false,
+    this.actions = const [],
+    this.narrow = 380,
+  });
 
   final String title;
   final bool busy;
   final List<Widget> actions;
 
-  /// Below this the actions go under the title.
-  static const _narrow = 380.0;
+  /// Below this width the actions go under the title.
+  final double narrow;
 
   @override
   Widget build(BuildContext context) => actions.isEmpty
       ? _row(context, actions)
       : LayoutBuilder(
-          builder: (context, box) => box.maxWidth >= _narrow
+          builder: (context, box) => box.maxWidth >= narrow
               ? _row(context, actions)
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _row(context, const []),
                     const SizedBox(height: FuzzSpace.sm),
-                    Wrap(runSpacing: FuzzSpace.sm, children: actions),
+                    Wrap(
+                      runSpacing: FuzzSpace.sm,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: actions,
+                    ),
                   ],
                 ),
         );
@@ -285,13 +289,6 @@ class ProjectFrameState extends ConsumerState<ProjectFrame> {
     if (_mayLeave(above)) _nav.popUntil((r) => r == route);
   }
 
-  void _openParent(FrameRoute route) {
-    final above = _stack.reversed.takeWhile((r) => r != route).toList();
-    if (!_mayLeave([...above, route])) return;
-    _nav.popUntil((r) => r == route);
-    _nav.pop();
-    route.parent!.open();
-  }
 
   /// Whether every one of [routes], the top one first, can be left; one
   /// that can't says why.
@@ -312,10 +309,7 @@ class ProjectFrameState extends ConsumerState<ProjectFrame> {
       _Crumb('projects', 'Projects', _toProjects),
       _Crumb('project', widget.projectName, () => goTo(widget.home)),
       _Crumb('section', section.label, () => goTo(section)),
-      for (final (i, r) in trail.indexed) ...[
-        if (r.parent case final parent?) _Crumb('parent-$i', parent.label, () => _openParent(r)),
-        _Crumb('item-$i', r.label, () => _backTo(r)),
-      ],
+      for (final (i, r) in trail.indexed) _Crumb('item-$i', r.label, () => _backTo(r)),
     ];
   }
 

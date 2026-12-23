@@ -12,7 +12,7 @@ import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/findings_panel.dart';
 import 'package:fuzzmark_app/screens/page_picture.dart';
 import 'package:fuzzmark_app/screens/paths.dart';
-import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/state/appearance.dart';
 import 'package:fuzzmark_app/state/providers.dart';
@@ -186,7 +186,7 @@ void main() {
     });
   });
 
-  group('run screen', () {
+  group('results screen', () {
     testWidgets('names the test, counts captures in words, and hides paths behind Finder',
         (tester) async {
       tester.view.physicalSize = const Size(1400, 1200);
@@ -200,12 +200,11 @@ void main() {
         ],
         child: MaterialApp(
           theme: buildLightTheme(),
-          home: RunScreen(
+          home: ResultsScreen(
             project: FuzzmarkProject.fromJson(
                 {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
             testPath: 'tests/signup.json',
             attachJobId: 'job1',
-            onOpenReport: (_) {},
           ),
         ),
       ));

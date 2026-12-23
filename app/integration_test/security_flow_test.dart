@@ -1,6 +1,6 @@
 // Drives the real app against a real engine and a fixture page that writes
 // its input into innerHTML: a test with security payloads from the builder's
-// chips, Run now with findings arriving live, and the report's security
+// chips, Run now with findings arriving live, and the results' security
 // panel and grid verdicts. Needs no site. Run from app/:
 //
 //   flutter test integration_test/security_flow_test.dart -d macos \
@@ -112,7 +112,7 @@ String _fixtureUrl() {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('security chips, findings live on the run screen, and the report verdicts',
+  testWidgets('security chips, findings live as they arrive, and the verdicts',
       (tester) async {
     keepInFront();
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
@@ -206,31 +206,25 @@ void main() {
     expect(((variants.first['fill'] as Map)['#q'] as Map)['value'], contains('{fzm}'));
 
     // Run now: the finding arrives live; the payload row that found nothing
-    // turns clean once the run is in.
+    // turns clean once the run is in, and the captures are compared.
     await _tap(tester, find.text('Run now'));
     await _waitFor(tester, find.text('Security findings'), seconds: 120);
-    await _waitFor(tester, find.text('View report'), seconds: 120);
+    await _shot(tester, '2-run');
+    await _waitFor(tester, find.byKey(const Key('review-changes')), seconds: 120);
     expect(find.text('2 security findings'), findsOneWidget);
     expect(find.byKey(ValueKey('security-$img')), findsOneWidget);
     expect(find.byKey(ValueKey('security-$sql')), findsOneWidget);
     expect(find.byKey(const ValueKey('security-default')), findsNothing);
     expect(find.text('clean: no oracle fired'), findsOneWidget);
-    await _shot(tester, '2-run');
-
-    // Report: the security panel above the grid, the verdicts, the counts.
-    await _tap(tester, find.text('View report'));
-    await _waitFor(tester, find.text('Re-run'), gone: true);
-    await _waitFor(tester, find.text('Variants'));
     expect(_gridRows(), findsNWidgets(3));
-    expect(find.text('2 security findings'), findsOneWidget);
     expect(
         tester.getTopLeft(find.text('Security findings')).dy <
             tester.getTopLeft(find.text('Variants')).dy,
         isTrue);
-    expect(find.text('script-executed'), findsWidgets);
-    expect(find.text('markup-injected'), findsWidgets);
-    expect(find.text('clean: no oracle fired 1'), findsOneWidget);
-    await _shot(tester, '3-report');
+    expect(find.text('script ran'), findsWidgets);
+    expect(find.text('reached the page as markup'), findsWidgets);
+    expect(find.text('Security 1'), findsOneWidget);
+    await _shot(tester, '3-results');
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));

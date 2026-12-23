@@ -19,10 +19,10 @@ and from Claude Code.
 3. Under **Next up**, press **Test it** beside a form. The test builder opens
    with a test already drafted: a value each field should accept, the submit
    button, and a variant for each value worth trying.
-4. Check the values, then **Save test** and **Run now**. When it finishes,
-   **View report** shows the screenshots and what the site did with each value.
-   Approve the screenshots that look right, and later runs are compared with
-   them.
+4. Check the values, then **Save test** and **Run now**. The results show as
+   the test runs: the screenshots, what the site did with each value, and what
+   needs attention. Approve the screenshots that look right, and later runs are
+   compared with them.
 
 On a site Fuzzmark counts as production, tests that submit forms are refused.
 Start with a copy of the site on your own machine or on a staging server.

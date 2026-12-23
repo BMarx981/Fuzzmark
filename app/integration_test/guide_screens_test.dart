@@ -3,7 +3,7 @@
 // made-up site the test serves itself (`guide_site.dart`): Start and its
 // scan, the scan settings, Add a page, the login and project settings
 // dialogs, a page, its starter test with a security value added, a run, its
-// report, an approval, a second run after the site changes and its capture
+// results, an approval, a second run after the site changes and its capture
 // viewer, a journey and a recording, and the projects screen with the
 // project in its list. Run from app/:
 //
@@ -52,12 +52,13 @@ final _root = GlobalKey();
 
 /// Saves the window, or only the part [crop] covers with a margin, as
 /// `<name>.png` in FUZZMARK_SHOTS.
-Future<void> _shot(WidgetTester tester, String name, {Finder? crop, Rect? rect}) async {
+Future<void> _shot(WidgetTester tester, String name,
+    {Finder? crop, Rect? rect, double margin = 12}) async {
   if (_shots.isEmpty) return;
   await _settle(tester);
   Rect? area = rect;
   if (crop != null) {
-    area = tester.getRect(crop.first).inflate(12).intersect(Offset.zero & _window);
+    area = tester.getRect(crop.first).inflate(margin).intersect(Offset.zero & _window);
   }
   await tester.runAsync(() async {
     final boundary = _root.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -329,42 +330,30 @@ void main() {
     await _waitFor(tester, find.text('Run now'));
 
     _phase('run');
+    final review = find.byKey(const Key('review-changes'));
     await _tap(tester, find.text('Run now'));
-    await _waitFor(tester, find.text('View report'), seconds: 400);
+    await _waitFor(tester, find.text('Cancel'), seconds: 30);
+    await _helpAt(tester, HelpTopic.results);
+    await _waitFor(tester, review, seconds: 400);
     await _settle(tester);
-    await _helpAt(tester, HelpTopic.run);
-    await _shot(tester, 'run');
-
-    _phase('report');
-    await _tap(tester, find.text('View report'));
-    await _waitFor(tester, find.textContaining('Approve '));
-    await _waitFor(tester, find.text('Rendering report…'), gone: true, seconds: 60);
-    await _settle(tester);
-    await _shot(tester, 'report-first-run');
-    await _tap(tester, find.widgetWithText(FilledButton, find.textContaining('Approve ')
-        .evaluate()
-        .map((e) => (e.widget as Text).data!)
-        .firstWhere((t) => RegExp(r'^Approve \d+$').hasMatch(t))));
+    await _shot(tester, 'results-first-run');
+    await _tap(tester, find.byKey(const Key('approve-selected')));
     await _waitFor(tester, find.textContaining('Approved '), seconds: 60);
+    await _waitFor(tester, review, gone: true, seconds: 60);
     await _settle(tester);
 
     _phase('second run, after the site changed');
     site.changed = true;
-    await _back(tester);
-    await _waitFor(tester, find.text('Re-run'));
-    await _tap(tester, find.text('Re-run'));
-    await _waitFor(tester, find.text('View report'), gone: true, seconds: 30);
-    await _waitFor(tester, find.text('View report'), seconds: 400);
-    await _tap(tester, find.text('View report'));
-    await _waitFor(tester, find.text('Rendering report…'), gone: true, seconds: 60);
-    await _waitFor(tester, find.textContaining(RegExp(r'^Approve \d+$')), seconds: 60);
+    await _waitFor(tester, find.textContaining('Approved '), gone: true, seconds: 30);
+    await _tap(tester, find.widgetWithText(FilledButton, 'Run again'));
+    await _waitFor(tester, find.text('Cancel'), seconds: 30);
+    await _waitFor(tester, review, seconds: 400);
     await _settle(tester);
-    await _helpAt(tester, HelpTopic.report);
-    await _shot(tester, 'report');
+    await _shot(tester, 'results');
     final security = find.byType(SecurityFindingsPanel);
     if (security.evaluate().isNotEmpty) {
       await tester.ensureVisible(security.first);
-      await _shot(tester, 'security-findings', crop: security);
+      await _shot(tester, 'security-findings', crop: security, margin: 0);
     }
     final outcomes = find.byType(FindingsPanel);
     await _scrollTo(tester, outcomes);
@@ -374,8 +363,7 @@ void main() {
     }
 
     _phase('capture viewer');
-    await _scrollTo(tester, find.text('Open viewer'));
-    await _tap(tester, find.text('Open viewer').first);
+    await _tap(tester, review);
     await _waitFor(tester, find.text('Side-by-side'));
     await _helpAt(tester, HelpTopic.capture);
     await _shot(tester, 'capture-side-by-side', crop: _card(Dialog));

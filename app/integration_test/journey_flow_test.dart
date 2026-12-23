@@ -3,7 +3,7 @@
 // contact page no link reaches and a journey starts on it, the journey builder
 // walks the engine's `/journey/` fixture pages (home, the scroll-loaded
 // posts list, a post, and its comment form with a starter test), Save and
-// Run now run it, and the report shows its pages. Needs no site: it serves
+// Run now run it, and the results show its pages. Needs no site: it serves
 // the fixture pages itself with the engine's Python. Run from app/:
 //
 //   flutter test integration_test/journey_flow_test.dart -d macos \
@@ -173,9 +173,9 @@ Future<void> _startAndScan(WidgetTester tester, String url) async {
   await _settle(tester);
 }
 
-/// Waits for the run screen's run to finish and opens its report.
-Future<void> _runToReport(WidgetTester tester, {int seconds = 300}) async {
-  await _waitFor(tester, find.text('View report'), seconds: seconds);
+/// Waits for the run to finish.
+Future<void> _runToEnd(WidgetTester tester, {int seconds = 300}) async {
+  await _waitFor(tester, find.text('Run again'), seconds: seconds);
 }
 
 void main() {
@@ -304,21 +304,21 @@ void main() {
     final variants = (test['variants'] as List?) ?? const [];
     expect(variants, isNotEmpty, reason: 'the starter test brings its variants');
 
-    // Run now, then the report with the journey's pages.
+    // Run now, then the results with the journey's pages.
     _phase('run');
     await _tap(tester, find.text('Run now'));
-    await _runToReport(tester);
+    await _runToEnd(tester);
     final firstRun = DateTime.now().difference(started);
     debugPrint('journey-flow: Start to a finished first run took ${firstRun.inSeconds}s');
     await _shot(tester, '4-run');
-    _phase('report');
-    await _tap(tester, find.text('View report'));
+    _phase('results');
+    await _waitFor(tester, find.byKey(const Key('review-changes')));
     await _waitFor(tester, find.text('Pages'));
     for (final name in captures) {
       expect(find.text(name), findsWidgets);
     }
     expect(find.textContaining('Stopped:'), findsNothing);
-    await _shot(tester, '5-report');
+    await _shot(tester, '5-results');
     _phase('done');
 
     await tester.pumpWidget(const SizedBox());
@@ -385,7 +385,7 @@ void main() {
     await _waitFor(tester, find.text('Run now'));
     _phase('run');
     await _tap(tester, find.text('Run now'));
-    await _runToReport(tester, seconds: 240);
+    await _runToEnd(tester, seconds: 240);
     final firstRun = DateTime.now().difference(started);
     await _shot(tester, '3-run');
     debugPrint('journey-flow: $_site scanned in ${scanned.inSeconds}s; '

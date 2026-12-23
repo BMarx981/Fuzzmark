@@ -1,70 +1,123 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../help/help.dart';
 import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
+import 'findings_panel.dart';
+import 'results_data.dart';
 
 enum DiffViewerMode { sideBySide, slider, diffOnly }
 
-Future<void> showDiffViewer(
-  BuildContext context, {
-  required String title,
-  required String? baselinePath,
-  required String? capturePath,
-  required String? diffPath,
-  DiffViewerMode initialMode = DiffViewerMode.sideBySide,
-}) {
-  final start = initialMode == DiffViewerMode.slider && baselinePath == null
-      ? DiffViewerMode.sideBySide
-      : initialMode == DiffViewerMode.diffOnly && diffPath == null
-          ? DiffViewerMode.sideBySide
-          : initialMode;
-  return showDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    barrierColor: Colors.black.withValues(alpha: 0.65),
-    builder: (_) => _DiffViewerDialog(
-      title: title,
-      baselinePath: baselinePath,
-      capturePath: capturePath,
-      diffPath: diffPath,
-      initialMode: start,
-    ),
-  );
-}
+/// Approves one capture; answers with why it could not, or null.
+typedef ApproveCapture = Future<String?> Function(CaptureKey key);
 
-class _DiffViewerDialog extends StatefulWidget {
-  const _DiffViewerDialog({
-    required this.title,
-    required this.baselinePath,
-    required this.capturePath,
-    required this.diffPath,
+/// Opens the capture viewer on [captures] at [index]. The arrow keys move
+/// between them, and with [onApprove] the A key approves the one shown.
+Future<void> showCaptureViewer(
+  BuildContext context, {
+  required List<ResultCapture> captures,
+  int index = 0,
+  DiffViewerMode initialMode = DiffViewerMode.sideBySide,
+  ApproveCapture? onApprove,
+}) =>
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.black.withValues(alpha: 0.65),
+      builder: (_) => _CaptureViewer(
+        captures: captures,
+        index: index,
+        initialMode: initialMode,
+        onApprove: onApprove,
+      ),
+    );
+
+class _CaptureViewer extends StatefulWidget {
+  const _CaptureViewer({
+    required this.captures,
+    required this.index,
     required this.initialMode,
+    required this.onApprove,
   });
 
-  final String title;
-  final String? baselinePath;
-  final String? capturePath;
-  final String? diffPath;
+  final List<ResultCapture> captures;
+  final int index;
   final DiffViewerMode initialMode;
+  final ApproveCapture? onApprove;
 
   @override
-  State<_DiffViewerDialog> createState() => _DiffViewerDialogState();
+  State<_CaptureViewer> createState() => _CaptureViewerState();
 }
 
-class _DiffViewerDialogState extends State<_DiffViewerDialog> {
-  late DiffViewerMode _mode = widget.initialMode;
+class _CaptureViewerState extends State<_CaptureViewer> {
+  late DiffViewerMode _picked = widget.initialMode;
+  late int _index = widget.index;
   double _slider = 0.5;
+  final _approved = <CaptureKey>{};
+  bool _approving = false;
+  String? _error;
 
-  bool get _hasBaseline =>
-      widget.baselinePath != null && File(widget.baselinePath!).existsSync();
-  bool get _hasCapture =>
-      widget.capturePath != null && File(widget.capturePath!).existsSync();
-  bool get _hasDiff =>
-      widget.diffPath != null && File(widget.diffPath!).existsSync();
+  ResultCapture get _capture => widget.captures[_index];
+
+  static bool _exists(String? path) => path != null && File(path).existsSync();
+
+  bool get _hasBaseline => _exists(_capture.baselinePath);
+  bool get _hasCapture => _exists(_capture.path);
+  bool get _hasDiff => _exists(_capture.diffPath);
   bool get _canSlide => _hasBaseline && _hasCapture;
+
+  /// The way of comparing last picked, or side by side where this capture
+  /// has nothing to show that way.
+  DiffViewerMode get _mode => switch (_picked) {
+        DiffViewerMode.slider when !_canSlide => DiffViewerMode.sideBySide,
+        DiffViewerMode.diffOnly when !_hasDiff => DiffViewerMode.sideBySide,
+        final mode => mode,
+      };
+
+  void _move(int by) {
+    final to = _index + by;
+    if (to < 0 || to >= widget.captures.length) return;
+    setState(() {
+      _index = to;
+      _error = null;
+    });
+  }
+
+  Future<void> _approve() async {
+    final approve = widget.onApprove;
+    final key = _capture.key;
+    if (approve == null || _approving || _approved.contains(key)) return;
+    setState(() {
+      _approving = true;
+      _error = null;
+    });
+    final error = await approve(key);
+    if (!mounted) return;
+    setState(() {
+      _approving = false;
+      if (error != null) {
+        _error = error;
+        return;
+      }
+      _approved.add(key);
+      if (_capture.key == key) _index = _nextToApprove() ?? _index;
+    });
+  }
+
+  /// The next capture not approved yet, looking on from the one shown and
+  /// then from the start.
+  int? _nextToApprove() {
+    final n = widget.captures.length;
+    for (var i = 1; i < n; i++) {
+      final at = (_index + i) % n;
+      if (!_approved.contains(widget.captures[at].key)) return at;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -76,20 +129,37 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
         borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
         side: BorderSide(color: c.border, width: 0.5),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.max,
-        children: [
-          _header(context),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: _body(context),
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
+          const SingleActivator(LogicalKeyboardKey.keyA, includeRepeats: false): _approve,
+        },
+        child: FocusScope(
+          autofocus: true,
+          child: Focus(
+            autofocus: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.max,
+              children: [
+                _header(context),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: _body(context),
+                  ),
+                ),
+                if (widget.captures.length > 1 || widget.onApprove != null) _footer(context),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
+
+  /// Below this the ways of comparing go under the title.
+  static const _narrow = 860.0;
 
   Widget _header(BuildContext context) {
     final c = context.fuzz;
@@ -98,70 +168,178 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: c.border, width: 0.5)),
       ),
+      child: LayoutBuilder(builder: (context, box) {
+        final wide = box.maxWidth >= _narrow;
+        final title = Row(
+          children: [
+            Expanded(child: _title(context)),
+            const SizedBox(width: 12),
+            if (wide) ...[_modes(), const SizedBox(width: 4)],
+            const HelpButton(HelpTopic.capture),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Close',
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+        );
+        return wide
+            ? title
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  title,
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(scrollDirection: Axis.horizontal, child: _modes()),
+                ],
+              );
+      }),
+    );
+  }
+
+  Widget _title(BuildContext context) {
+    final c = context.fuzz;
+    final capture = _capture;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          capture.name,
+          key: const Key('viewer-title'),
+          style: FuzzText.title.copyWith(color: c.textPrimary),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            if (capture.verdict case final verdict?) ...[
+              VerdictBadge.visual(context, verdict),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                whereLabel(capture.stepIndex, capture.viewport, capture.variant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _modes() => SegmentedButton<DiffViewerMode>(
+        segments: [
+          const ButtonSegment(
+            value: DiffViewerMode.sideBySide,
+            label: Text('Side-by-side'),
+            icon: Icon(Icons.view_column_outlined, size: 16),
+          ),
+          ButtonSegment(
+            value: DiffViewerMode.slider,
+            label: const Text('Slider'),
+            icon: const Icon(Icons.compare_outlined, size: 16),
+            enabled: _canSlide,
+          ),
+          ButtonSegment(
+            value: DiffViewerMode.diffOnly,
+            label: const Text('Diff'),
+            icon: const Icon(Icons.gradient_outlined, size: 16),
+            enabled: _hasDiff,
+          ),
+        ],
+        selected: {_mode},
+        showSelectedIcon: false,
+        onSelectionChanged: (s) => setState(() => _picked = s.first),
+      );
+
+  /// Where the viewer is among the captures, and the button that approves
+  /// the one shown.
+  Widget _footer(BuildContext context) {
+    final c = context.fuzz;
+    final n = widget.captures.length;
+    final key = _capture.key;
+    final approved = _approved.contains(key);
+    final viewports = widget.captures.where((x) => x.key == key).length;
+    final muted = FuzzText.caption.copyWith(color: c.textMuted);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: c.border, width: 0.5)),
+      ),
       child: Row(
         children: [
-          Expanded(
-            child: Text(
-              widget.title,
-              style: FuzzText.title.copyWith(color: c.textPrimary),
-              overflow: TextOverflow.ellipsis,
+          if (n > 1) ...[
+            IconButton(
+              tooltip: 'Previous (←)',
+              icon: const Icon(Icons.arrow_back, size: 18),
+              onPressed: _index == 0 ? null : () => _move(-1),
             ),
+            Text('${_index + 1} of $n',
+                key: const Key('viewer-place'),
+                style: FuzzText.label.copyWith(color: c.textPrimary)),
+            IconButton(
+              tooltip: 'Next (→)',
+              icon: const Icon(Icons.arrow_forward, size: 18),
+              onPressed: _index == n - 1 ? null : () => _move(1),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: _error != null
+                ? Text(_error!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: FuzzText.caption.copyWith(color: c.dangerText))
+                : Text(
+                    [
+                      if (n > 1) '← and → move between captures',
+                      if (widget.onApprove != null) 'A approves the one shown',
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted,
+                  ),
           ),
-          const SizedBox(width: 12),
-          SegmentedButton<DiffViewerMode>(
-            segments: [
-              const ButtonSegment(
-                value: DiffViewerMode.sideBySide,
-                label: Text('Side-by-side'),
-                icon: Icon(Icons.view_column_outlined, size: 16),
-              ),
-              ButtonSegment(
-                value: DiffViewerMode.slider,
-                label: const Text('Slider'),
-                icon: const Icon(Icons.compare_outlined, size: 16),
-                enabled: _canSlide,
-              ),
-              ButtonSegment(
-                value: DiffViewerMode.diffOnly,
-                label: const Text('Diff'),
-                icon: const Icon(Icons.gradient_outlined, size: 16),
-                enabled: _hasDiff,
-              ),
+          if (widget.onApprove != null) ...[
+            const SizedBox(width: 12),
+            if (_approved.isNotEmpty) ...[
+              Text('${_approved.length} approved', style: muted),
+              const SizedBox(width: 12),
             ],
-            selected: {_mode},
-            showSelectedIcon: false,
-            onSelectionChanged: (s) => setState(() => _mode = s.first),
-          ),
-          const SizedBox(width: 4),
-          const HelpButton(HelpTopic.capture),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: 'Close',
-            icon: const Icon(Icons.close),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
+            FilledButton.icon(
+              key: const Key('viewer-approve'),
+              onPressed: approved || _approving ? null : _approve,
+              icon: const Icon(Icons.check, size: 18),
+              label: Text(approved
+                  ? 'Approved'
+                  : viewports > 1
+                      ? 'Approve its $viewports viewports'
+                      : 'Approve'),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _body(BuildContext context) {
-    switch (_mode) {
-      case DiffViewerMode.sideBySide:
-        return _sideBySide(context);
-      case DiffViewerMode.slider:
-        return _sliderOverlay(context);
-      case DiffViewerMode.diffOnly:
-        return _diffOnly(context);
-    }
-  }
+  Widget _body(BuildContext context) => switch (_mode) {
+        DiffViewerMode.sideBySide => _sideBySide(context),
+        DiffViewerMode.slider => _sliderOverlay(context),
+        DiffViewerMode.diffOnly =>
+          _labeledPanel(context, 'Diff', _capture.diffPath!, _hasDiff),
+      };
 
   Widget _sideBySide(BuildContext context) {
     final panels = <Widget>[
-      _labeledPanel(context, 'Baseline', widget.baselinePath, _hasBaseline),
-      _labeledPanel(context, 'Capture', widget.capturePath, _hasCapture),
-      if (widget.diffPath != null)
-        _labeledPanel(context, 'Diff', widget.diffPath, _hasDiff),
+      if (_capture.baselinePath case final path?)
+        _labeledPanel(context, 'Baseline', path, _hasBaseline),
+      _labeledPanel(context, 'Capture', _capture.path, _hasCapture),
+      if (_capture.diffPath case final path?) _labeledPanel(context, 'Diff', path, _hasDiff),
     ];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -174,15 +352,9 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
     );
   }
 
-  Widget _diffOnly(BuildContext context) {
-    return _labeledPanel(context, 'Diff', widget.diffPath, _hasDiff);
-  }
-
   Widget _sliderOverlay(BuildContext context) {
     final c = context.fuzz;
-    if (!_canSlide) {
-      return _missingPanel(context, 'Slider needs baseline and capture');
-    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -217,14 +389,14 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
                     fit: StackFit.expand,
                     children: [
                       Image.file(
-                        File(widget.capturePath!),
+                        File(_capture.path),
                         fit: BoxFit.contain,
                         alignment: Alignment.topCenter,
                       ),
                       ClipRect(
                         clipper: _LeftClipper(dividerX),
                         child: Image.file(
-                          File(widget.baselinePath!),
+                          File(_capture.baselinePath!),
                           fit: BoxFit.contain,
                           alignment: Alignment.topCenter,
                         ),
@@ -298,7 +470,7 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
   }
 
   Widget _labeledPanel(
-      BuildContext context, String label, String? path, bool exists) {
+      BuildContext context, String label, String path, bool exists) {
     final c = context.fuzz;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -313,48 +485,27 @@ class _DiffViewerDialogState extends State<_DiffViewerDialog> {
               border: Border.all(color: c.border, width: 0.5),
             ),
             clipBehavior: Clip.antiAlias,
-            child: path == null
+            child: !exists
                 ? Center(
-                    child: Text('no baseline',
-                        style: FuzzText.caption.copyWith(color: c.textMuted)))
-                : !exists
-                    ? Center(
-                        child: Text('file missing',
-                            style:
-                                FuzzText.caption.copyWith(color: c.dangerText)))
-                    : InteractiveViewer(
-                        maxScale: 6,
-                        child: Image.file(
-                          File(path),
-                          fit: BoxFit.contain,
-                          alignment: Alignment.topCenter,
-                        ),
-                      ),
+                    child: Text('file missing',
+                        style: FuzzText.caption.copyWith(color: c.dangerText)))
+                : InteractiveViewer(
+                    key: ValueKey(path),
+                    maxScale: 6,
+                    child: Image.file(
+                      File(path),
+                      fit: BoxFit.contain,
+                      alignment: Alignment.topCenter,
+                    ),
+                  ),
           ),
         ),
-        if (path != null) ...[
-          const SizedBox(height: 4),
-          Text(path,
-              style: FuzzText.mono
-                  .copyWith(color: c.textMuted, fontSize: 11),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis),
-        ],
+        const SizedBox(height: 4),
+        Text(path,
+            style: FuzzText.mono.copyWith(color: c.textMuted, fontSize: 11),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis),
       ],
-    );
-  }
-
-  Widget _missingPanel(BuildContext context, String message) {
-    final c = context.fuzz;
-    return Container(
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: c.surface1,
-        borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
-        border: Border.all(color: c.border, width: 0.5),
-      ),
-      child: Text(message,
-          style: FuzzText.body.copyWith(color: c.textMuted)),
     );
   }
 }

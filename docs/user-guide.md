@@ -62,20 +62,20 @@ The sidebar on the left goes to each part of the project:
 - **Pages**: the page tree, with **Add a page**.
 - **Tests**: the tests of one page or form.
 - **Journeys**: the tests that move through several pages, and journey ideas.
-- **Runs**: each test's latest run, newest first. Click one to open its report. The red number beside **Runs** is how many of them went wrong or have captures to review.
+- **Runs**: each test's latest run, newest first. Click one to open its results. The red number beside **Runs** is how many of them went wrong or have captures to review.
 - **Settings**: the environment, the login, the scan settings, and the project's files.
 
 The numbers count what each part holds. At the foot of the sidebar is the scan: when the site was last scanned, how many pages it has, and **Re-scan** (**Scan** the first time).
 
-On the test builder, the journey builder, a run, and a report, the sidebar shrinks to icons to leave more room; rest the pointer on one to see its name. The arrow at the top of the sidebar shrinks or widens it on any screen. Fuzzmark remembers one choice for those four screens and one for the rest.
+On the test builder, the journey builder, and results, the sidebar shrinks to icons to leave more room; rest the pointer on one to see its name. The arrow at the top of the sidebar shrinks or widens it on any screen. Fuzzmark remembers one choice for those four screens and one for the rest.
 
 > **Tip:** Leaving the test builder or the journey builder drops what you haven't saved, so save first. A run that is going keeps you on its screen until it finishes or you cancel it.
 
 ### The lists of tests
 
-**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Click a test to open its latest report, or its run screen if it has never run. **Run…** opens the run screen, where you start it.
+**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
 
-The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the report does.
+The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
 
 ### Scanning the site
 
@@ -101,7 +101,7 @@ The settings are saved with the project when the scan starts, so the next one st
 
 **Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
 
-The tests that visit a page are listed under it, each with a play button that opens its run screen. A test that visits no page in the scan is still under **Tests** or **Journeys**.
+The tests that visit a page are listed under it, each with a play button that opens it ready to run. A test that visits no page in the scan is still under **Tests** or **Journeys**.
 
 To leave a page out, use the **⋮** menu beside it and **Remove from the tree**. Later scans skip it and the links on it. **Restore…** at the top brings removed pages back.
 
@@ -115,7 +115,7 @@ Fuzzmark visits it at once and adds it to the tree with the tag **added**, and e
 
 ### Next up
 
-**Next up**, at the top of the overview, has a card for each thing that is waiting, up to five, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card has a button that takes you there: **Review**, **Open report**, **Test it**, **Log in**, or **Run…**.
+**Next up**, at the top of the overview, has a card for each thing that is waiting, up to five, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card has a button that takes you there: **Review**, **Open results**, **Test it**, **Log in**, or **Run…**.
 
 > **Tip:** After the first scan, Next up usually offers **Test it** on a form. That's the quickest way to a first test: it opens the test builder with a test already drafted.
 
@@ -257,31 +257,35 @@ Click a step to change its value, its wait, or the text it checks, or to remove 
 
 **Save** saves the journey as a test. It needs at least one capture or check. Saved journeys run, report, and are reviewed like any other test.
 
-## Running a test
+## Results
 
-The run screen shows a test running. It opens from **Run…** beside a test, the play buttons in the page tree, **Run now** after saving, or Next up's **Run…**.
+A test has one results screen. It shows a run as it goes, and once the run ends, how its captures compare with their baselines. Click a test in any list to open its latest results. **Run…** beside a test, the play buttons in the page tree, and Next up's **Run…** open the screen ready to run; **Run now** after saving starts the run.
 
-![A finished run of the contact form test with its variants](images/guide/run.png)
+![The results of a run after the site changed: two security findings, three invalid values accepted, and a visual change on every capture](images/guide/results.png)
 
-- **Run test** (or **Re-run**) starts a run, and **Cancel** stops one.
+### Running a test
+
+- **Run test** (or **Run again**) starts a run, and **Cancel** stops one.
 - **Watch run** opens a browser window so you can follow along, with clicks slowed a little. Turn it off for faster runs out of sight.
-- While it runs, the bar and "Step 3/5 · variants 2/12" show how far it has got.
+- While it runs, the bar and "Step 3/5 · variants 2/12" show how far it has got, and what it finds shows as it is found.
 
-The screen fills in as the run goes: a strip of the pages it visited, the **Variants** grid, expected outcomes and checks, spam protection it met, vendor requests it blocked, each capture, and the errors the page logged. Chips at the top count captures, findings, failed checks, and errors.
-
-The **Variants** grid has one row for the control and one for each variant: the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. A variant can be **skipped** when the site's spam limit or flood control ran out, or **stopped** when it couldn't finish its steps, often because a refused value never reached the next page; **Page it stopped on** shows where.
-
-When the run finishes, **View report** opens its report.
+When the run ends, Fuzzmark compares each capture with its baseline.
 
 > **Tip:** A Drupal form with Honeypot refuses a submit that comes too quickly after the page opened. Fuzzmark waits and tries again, and says so under **Spam protection**. Adding a wait before the submit avoids the retry.
 
-## The report
+### What needs attention
 
-The report compares a run's captures with their baselines and puts what needs a look first.
+The line at the top says what to look at: security findings, invalid values the site accepted, valid ones it rejected, failed checks, and visual changes to review. **Everything passed** means there is nothing. Smaller print under it counts what is only worth knowing, such as undetermined outcomes, blocked vendor requests, and errors the page logged.
 
-![A report after the site changed: two security findings, the variants grid, and a layout-break on every capture](images/guide/report.png)
+The chips below narrow the results to one kind, such as **Accepted invalid input 3** or **Visual change 15**; **All** shows everything again. In a test with variants the numbers count rows of the grid, and otherwise captures. **Review** and **Approve** act only on what is shown.
 
-The top line shows the environment and host, the counts of findings, and a chip for each visual verdict. Click chips to show only those captures, and **Clear filter** to show all. Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, and then a card for each capture, the ones that changed first.
+Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, spam protection it met, vendor requests it blocked, a card for each capture with the ones that changed first, and the errors the page logged.
+
+### The variants grid
+
+The **Variants** grid has one row for the control and one for each variant: the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. Hold the pointer over a reason cut short to read all of it. **Compare** opens the row's capture beside its baseline, and **View** opens one that has none yet. Tick rows to show only those.
+
+A variant can be **skipped** when the site's spam limit or flood control ran out, or **stopped** when it couldn't finish its steps, often because a refused value never reached the next page; **Page it stopped on** shows where.
 
 ### Verdicts
 
@@ -308,7 +312,7 @@ When the control itself is refused, the variants can't be judged: check the cont
 
 ### Comparing a capture
 
-**Open viewer** on a capture card, or a click on its pictures, opens the viewer:
+**Review** at the top of the results opens the viewer on the first capture that isn't a pass. **←** and **→** move between them, and **A** approves the one shown and goes on to the next. A click on a capture's pictures, or **Compare** in the grid, opens the viewer there. It compares in three ways:
 
 - **Side-by-side** shows the baseline, the capture, and the difference next to each other. Pinch or use the mouse wheel to zoom, and drag to pan.
 - **Slider** lays the capture over the baseline: drag the divider to compare.
@@ -320,25 +324,27 @@ When the control itself is refused, the variants can't be judged: check the cont
 
 ### Approving baselines
 
-A capture that changed on purpose, or a new one, becomes the baseline when you approve it. When a report opens, every capture that isn't a pass is selected; the **Approve** chip on each card adds it or takes it out, and **Approve N** approves the ones selected. Ticking rows in the variants grid narrows the report, and the approval, to those rows.
+A capture that changed on purpose, or a new one, becomes the baseline when you approve it. Approve captures one at a time in the viewer, or together with **Approve all** at the top. Every capture that isn't a pass starts out selected; the **Approve** chip on each card adds it or takes it out, and the button then says how many it will approve. A chip or ticked rows narrow the approval to what is shown. A capture's viewports are always approved together.
 
 The first run of a test has nothing to compare with, so every capture is **no-baseline**. Look at them, approve the ones that look right, and later runs are compared with those.
 
-![The first run's report: no baselines yet](images/guide/report-first-run.png)
+![The first run's results: no baselines yet](images/guide/results-first-run.png)
 
 Baselines are kept in the `baselines` folder beside the project, so they can go into version control with the tests.
 
 ### Findings
 
-Findings are counted at the top of the run and report screens and in the page tree. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". **screenshot** shows the page after the submit.
+Findings are counted at the top of the results and in the page tree. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". **screenshot** shows the page after the submit.
 
 ### Security checks
 
-The navy chips with a shield are security values: a script tag, an attribute that breaks out of its quotes, a quote that breaks a database query. Each one carries a token naming the test, variant, and field, and calls a function that only Fuzzmark's own browser has. It never opens a dialog or reaches another site. If the value does something in the page, **Security findings** says what:
+The navy chips with a shield are security values: a script tag, an attribute that breaks out of its quotes, a quote that breaks a database query. Each one carries a token naming the test, variant, and field, and calls a function that only Fuzzmark's own browser has. It never opens a dialog or reaches another site. If the value does something in the page, a card under **Security findings** names the field, the value, the page, and what happened:
 
-- **script-executed**: the value's script ran.
-- **markup-injected**: the value reached the page as markup, even if nothing ran.
-- **sql-error**: a database error showed after the value was sent.
+- **script ran**: the value's script ran.
+- **reached the page as markup**: the value became part of the page's own code, even if nothing ran.
+- **database error shown**: a database error showed after the value was sent.
+
+**Details** on the card shows the evidence: the step, the page's full address, and the markup or error itself.
 
 ![A security finding: the name the form was sent appeared on the thanks page as markup](images/guide/security-findings.png)
 
@@ -356,7 +362,7 @@ Fuzzmark sorts every site into **local**, **staging**, or **production** by its 
 
 On production, scans and journeys still visit pages and follow links, but tests and journeys don't submit forms, and security values are never sent. If a site Fuzzmark counts as production is really a test copy, set its **Environment** to **staging** or **local** in [Project settings](#project-settings). That covers the project's own host only; any other host a test reaches is judged by the list above.
 
-Requests to form vendors such as HubSpot and Marketo are blocked on every environment unless the project lists a sandbox for them (see [Vendor sandboxes](#vendor-sandboxes)). The report lists what was blocked.
+Requests to form vendors such as HubSpot and Marketo are blocked on every environment unless the project lists a sandbox for them (see [Vendor sandboxes](#vendor-sandboxes)). The results list what was blocked.
 
 ## Help
 

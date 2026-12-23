@@ -1,0 +1,176 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
+import 'diff_viewer.dart';
+import 'findings_panel.dart';
+import 'paths.dart';
+import 'results_data.dart';
+
+/// One capture of a run: its picture alone until it has been compared, then
+/// its verdict beside its baseline and what differs.
+class CaptureCard extends StatelessWidget {
+  const CaptureCard({
+    super.key,
+    required this.capture,
+    required this.onOpen,
+    this.selected = false,
+    this.onSelected,
+  });
+
+  final ResultCapture capture;
+
+  /// Opens the capture in the viewer.
+  final ValueChanged<DiffViewerMode> onOpen;
+
+  /// Whether Approve takes it in, and changes that; without [onSelected]
+  /// the choice is off.
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final score = capture.score;
+    final threshold = capture.threshold;
+    final compared = capture.verdict != null;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (capture.verdict case final verdict?) ...[
+                VerdictBadge.visual(context, verdict),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(capture.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FuzzText.heading.copyWith(color: c.textPrimary)),
+                    Text(
+                      '${whereLabel(capture.stepIndex, capture.viewport, capture.variant)}'
+                      '${score != null ? " · ssim ${score.toStringAsFixed(4)}" : ""}'
+                      '${threshold != null ? " / ${threshold.toStringAsFixed(4)}" : ""}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: FuzzText.caption.copyWith(color: c.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (compared) ...[
+                IconButton(
+                  tooltip: 'Open viewer',
+                  icon: const Icon(Icons.open_in_full, size: 16),
+                  onPressed: () => onOpen(DiffViewerMode.sideBySide),
+                ),
+                const SizedBox(width: 4),
+                FilterChip(
+                  selected: selected,
+                  label: const Text('Approve'),
+                  onSelected: onSelected,
+                ),
+              ] else
+                RevealPath(path: capture.path),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _pictures(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _pictures(BuildContext context) {
+    final c = context.fuzz;
+    if (capture.verdict == null) {
+      return _picture(context, capture.path, DiffViewerMode.sideBySide);
+    }
+    if (capture.baselinePath == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            key: const Key('first-run-note'),
+            children: [
+              Icon(Icons.info_outline, size: 14, color: c.textSecondary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'No baseline yet. Approving this capture makes it the baseline '
+                  'later runs are compared with.',
+                  style: FuzzText.caption.copyWith(color: c.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _panel(context, 'Capture', capture.path, DiffViewerMode.sideBySide),
+        ],
+      );
+    }
+    final panels = [
+      _panel(context, 'Baseline', capture.baselinePath!, DiffViewerMode.sideBySide),
+      _panel(context, 'Capture', capture.path, DiffViewerMode.slider),
+      if (capture.diffPath case final diff?)
+        _panel(context, 'Diff', diff, DiffViewerMode.diffOnly),
+    ];
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, panel) in panels.indexed) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(child: panel),
+        ],
+      ],
+    );
+  }
+
+  Widget _panel(BuildContext context, String label, String path, DiffViewerMode mode) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: FuzzText.label.copyWith(color: context.fuzz.textMuted)),
+          const SizedBox(height: 4),
+          _picture(context, path, mode),
+        ],
+      );
+
+  /// A picture that opens the viewer in [mode].
+  Widget _picture(BuildContext context, String path, DiffViewerMode mode) {
+    final c = context.fuzz;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onOpen(mode),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
+          child: File(path).existsSync()
+              ? Image.file(File(path), fit: BoxFit.fitWidth)
+              : Container(
+                  height: 120,
+                  alignment: Alignment.center,
+                  color: c.surface1,
+                  child: Text('file missing',
+                      style: FuzzText.caption.copyWith(color: c.dangerText)),
+                ),
+        ),
+      ),
+    );
+  }
+}

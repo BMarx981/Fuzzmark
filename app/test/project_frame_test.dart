@@ -17,8 +17,7 @@ import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/screens/project_frame.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/project_sidebar.dart';
-import 'package:fuzzmark_app/screens/report_screen.dart';
-import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/screens/test_table.dart';
 import 'package:fuzzmark_app/state/providers.dart';
@@ -263,19 +262,7 @@ void main() {
 
       await _goTo(tester, FrameSection.runs);
       await _tapKey(tester, 'test-$_journey');
-      expect(_crumbs(tester), ['Projects', 'Bakery', 'Runs', 'order-journey', 'Report']);
-    });
-
-    testWidgets('a report opened on its own still leads back to its test\'s run screen',
-        (tester) async {
-      await _pump(tester, _Engine());
-      await _tapKey(tester, 'next-action-0');
-      expect(find.byType(ReportScreen), findsOneWidget);
-      expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'contact-form', 'Report']);
-      await _tapKey(tester, 'crumb-parent-0');
-      expect(find.byType(ReportScreen, skipOffstage: false), findsNothing);
-      expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath, _form);
-      expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'contact-form']);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Runs', 'order-journey']);
     });
 
     testWidgets('Help opens at the section for the screen on view', (tester) async {
@@ -294,7 +281,7 @@ void main() {
       expect(await help(), HelpTopic.page.slug);
       await _tapKey(tester, 'nav-overview');
       await _tapKey(tester, 'next-action-0');
-      expect(await help(), HelpTopic.report.slug);
+      expect(await help(), HelpTopic.results.slug);
       expect(find.byKey(const Key('appearance')), findsOneWidget);
     });
   });
@@ -352,13 +339,13 @@ void main() {
     Future<void> refused(Future<void> Function() leave) async {
       await leave();
       await _pumpFor(tester);
-      expect(find.byType(RunScreen), findsOneWidget);
+      expect(find.byType(ResultsScreen), findsOneWidget);
       final message = find.byType(SnackBar);
       expect(find.descendant(of: message, matching: find.textContaining('This run is still going')),
           findsOneWidget);
       expect(tester.getRect(message).left, greaterThanOrEqualTo(_width(tester)),
           reason: 'a message never covers the scan box');
-      ScaffoldMessenger.of(tester.element(find.byType(RunScreen))).removeCurrentSnackBar();
+      ScaffoldMessenger.of(tester.element(find.byType(ResultsScreen))).removeCurrentSnackBar();
       await _pumpFor(tester);
     }
 
@@ -373,7 +360,7 @@ void main() {
     expect(engine.calls.where((c) => c == '/api/projects/next'), hasLength(reads + 1),
         reason: 'the badge is read again as the run ends');
     await _goTo(tester, FrameSection.pages);
-    expect(find.byType(RunScreen, skipOffstage: false), findsNothing);
+    expect(find.byType(ResultsScreen, skipOffstage: false), findsNothing);
   });
 
   group('sidebar', () {
@@ -436,7 +423,7 @@ void main() {
       expect(_width(tester), ProjectSidebar.shrunkWidth);
       await _goTo(tester, FrameSection.runs);
       await _tapKey(tester, 'test-$_form');
-      expect(find.byType(ReportScreen), findsOneWidget);
+      expect(find.byType(ResultsScreen), findsOneWidget);
       expect(_width(tester), ProjectSidebar.shrunkWidth);
     });
 
@@ -482,20 +469,25 @@ void main() {
       }
     });
 
-    testWidgets('a row opens the latest result, or the run screen of a test never run; Run… never starts one',
+    testWidgets('a row opens the latest results, or a test never run ready to run; Run… never starts one',
         (tester) async {
       final engine = _Engine();
       await _pump(tester, engine);
+      (String, ResultsStart) shown() {
+        final screen = tester.widget<ResultsScreen>(find.byType(ResultsScreen));
+        return (screen.testPath, screen.start);
+      }
+
       await _tapKey(tester, 'test-$_form');
-      expect(find.byType(ReportScreen), findsOneWidget);
+      expect(shown(), (_form, ResultsStart.latest));
       await goBack(tester);
       await _pumpFor(tester);
       await _tapKey(tester, 'test-$_new');
-      expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath, _new);
+      expect(shown(), (_new, ResultsStart.ready));
       await goBack(tester);
       await _pumpFor(tester);
       await _tapKey(tester, 'run-$_form');
-      expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath, _form);
+      expect(shown(), (_form, ResultsStart.ready));
       expect(engine.calls, isNot(contains('/api/jobs/run')));
     });
 

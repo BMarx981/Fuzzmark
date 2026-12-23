@@ -9,7 +9,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/findings_panel.dart';
-import 'package:fuzzmark_app/screens/report_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/variant_grid.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/run_controller.dart';
@@ -153,8 +153,15 @@ FuzzmarkApi _api() => FuzzmarkApi(
           return http.StreamedResponse(Stream.value(utf8.encode(sse)), 200,
               headers: {'content-type': 'text/event-stream'});
         }
-        final Object reply =
-            path == '/api/projects/tests/report' ? _report : <String, dynamic>{};
+        final Object reply = switch (path) {
+          '/api/projects/tests/report' => _report,
+          '/api/projects/tests/last-run' => {
+              'run_dir': '/work/site/runs/contact',
+              'result_path': '/work/site/runs/contact/result.json',
+              'result': {'test_name': 'Contact', 'captures': [], 'variants': _runVariants},
+            },
+          _ => <String, dynamic>{},
+        };
         return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(reply))), 200);
       }),
     );
@@ -226,17 +233,43 @@ void main() {
     ));
     expect(find.text('Security findings'), findsOneWidget);
     expect(
-        tester.getTopLeft(find.text('script-executed')).dy <
-            tester.getTopLeft(find.text('sql-error')).dy,
+        tester.getTopLeft(find.text('script ran')).dy <
+            tester.getTopLeft(find.text('database error shown')).dy,
         isTrue);
     expect(find.text('stored'), findsOneWidget);
-    expect(find.text('fired on /contact'), findsOneWidget);
+    expect(find.text('on /contact'), findsNWidgets(2));
     expect(find.byTooltip('https://site.test/contact'), findsWidgets);
-    expect(find.text('[mariadb-syntax] You have an error in your SQL syntax'), findsOneWidget);
     expect(find.text('script tag'), findsNWidgets(2));
+    expect(find.text('msg-sql'), findsOneWidget);
+    const evidence = '[mariadb-syntax] You have an error in your SQL syntax';
+    expect(find.text(evidence), findsNothing, reason: 'raw evidence waits under Details');
+    await tester.tap(find.text('Details').last);
+    await tester.pump();
+    expect(find.text(evidence), findsOneWidget);
+    expect(find.textContaining('token fzm0badc0de'), findsOneWidget);
+    await tester.tap(find.text('Hide details'));
+    await tester.pump();
+    expect(find.text(evidence), findsNothing);
     expect(find.textContaining('not proven safe'), findsOneWidget);
     expect(find.text('Dialogs'), findsOneWidget);
     expect(find.text('Send this message?'), findsOneWidget);
+  });
+
+  testWidgets('what one payload did on one page is one card, at every viewport', (tester) async {
+    final findings = [
+      for (final viewport in ['desktop', 'phone'])
+        for (final kind in ['markup-injected', 'script-executed'])
+          RunSecurityFinding.fromJson(
+              {..._finding(kind, variant: 'msg-script'), 'viewport': viewport}),
+    ];
+    await tester.pumpWidget(_host(SecurityFindingsPanel(findings: findings)));
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('script ran'), findsOneWidget);
+    expect(find.text('reached the page as markup'), findsOneWidget);
+    expect(find.text('#msg'), findsOneWidget);
+    await tester.tap(find.text('Details'));
+    await tester.pump();
+    expect(find.textContaining('filled at step 1'), findsNWidgets(4));
   });
 
   testWidgets('a token the run did not fill says so', (tester) async {
@@ -249,7 +282,7 @@ void main() {
       'token': 'fzm12345678',
     });
     await tester.pumpWidget(_host(SecurityFindingsPanel(findings: [f])));
-    expect(find.text('a token this run did not fill'), findsOneWidget);
+    expect(find.text('A payload this run did not fill'), findsOneWidget);
   });
 
   testWidgets('dialogs alone show without a findings heading', (tester) async {
@@ -263,18 +296,18 @@ void main() {
   testWidgets('the grid shows each row\'s security verdict', (tester) async {
     final report = RunReport.fromJson(_report);
     await tester.pumpWidget(_host(
-      VariantGrid(rows: gridRowsFromReport(report), counts: report.variantCounts),
+      VariantGrid(rows: gridRowsFromReport(report)),
     ));
     expect(find.byKey(const ValueKey('security-default')), findsNothing);
     for (final id in ['msg-script', 'msg-sql', 'msg-img']) {
       expect(find.byKey(ValueKey('security-$id')), findsOneWidget);
     }
     expect(find.text('clean: no oracle fired'), findsOneWidget);
-    expect(find.text('clean: no oracle fired 1'), findsOneWidget);
+
     expect(find.text('not judged'), findsOneWidget);
   });
 
-  group('the report screen', () {
+  group('the results screen', () {
     Future<void> open(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1600, 2400);
       tester.view.devicePixelRatio = 1.0;
@@ -283,24 +316,22 @@ void main() {
         overrides: [apiProvider.overrideWithValue(_api())],
         child: MaterialApp(
           theme: buildLightTheme(),
-          home: ReportScreen(
+          home: ResultsScreen(
             project: FuzzmarkProject.fromJson(
                 {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
-            runResult: RunResult.fromJson({
-              'run_dir': '/work/site/runs/contact',
-              'result_path': '/work/site/runs/contact/result.json',
-              'result': {'test_name': 'Contact', 'captures': [], 'variants': _runVariants},
-            }),
             testPath: _test,
+            start: ResultsStart.latest,
           ),
         ),
       ));
       await tester.pumpAndSettle();
     }
 
-    testWidgets('puts security findings above the grid with a header count', (tester) async {
+    testWidgets('puts security findings above the grid with a count at the top', (tester) async {
       await open(tester);
       expect(find.text('2 security findings'), findsOneWidget);
+      expect(find.text('Security 2'), findsOneWidget);
+      expect(find.text('Clean 1'), findsOneWidget);
       expect(
           tester.getTopLeft(find.text('Security findings')).dy <
               tester.getTopLeft(find.text('Variants')).dy,
@@ -313,8 +344,8 @@ void main() {
           of: find.byKey(const ValueKey('grid-msg-sql')), matching: find.byType(Checkbox)));
       await tester.pumpAndSettle();
       final panel = find.byKey(const ValueKey('security-panel'));
-      expect(find.descendant(of: panel, matching: find.text('sql-error')), findsOneWidget);
-      expect(find.descendant(of: panel, matching: find.text('script-executed')), findsNothing);
+      expect(find.descendant(of: panel, matching: find.text('database error shown')), findsOneWidget);
+      expect(find.descendant(of: panel, matching: find.text('script ran')), findsNothing);
       expect(find.descendant(of: panel, matching: find.text('Dialogs')), findsNothing);
     });
   });

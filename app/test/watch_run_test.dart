@@ -11,7 +11,7 @@ import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/main.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/projects_screen.dart';
-import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/state/agent_jobs.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
@@ -80,7 +80,7 @@ Future<void> _pump(WidgetTester tester, {required String running}) async {
 Future<void> _watch(WidgetTester tester) async {
   await tester.tap(find.text('Watch'));
   await _pumpFor(tester);
-  final run = tester.widget<RunScreen>(find.byType(RunScreen));
+  final run = tester.widget<ResultsScreen>(find.byType(ResultsScreen));
   expect((run.testPath, run.attachJobId), ('tests/order.json', 'job1'));
 }
 
@@ -92,7 +92,7 @@ void main() {
     await _watch(tester);
     expect(_projects, findsOneWidget);
     await goBack(tester);
-    expect(find.byType(RunScreen), findsNothing);
+    expect(find.byType(ResultsScreen), findsNothing);
     await goBack(tester);
     await _pumpFor(tester);
     expect(find.byType(ProjectsScreen), findsOneWidget);

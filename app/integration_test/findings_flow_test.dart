@@ -1,6 +1,6 @@
 // Drives the real app against a real engine and a local Drupal contact form:
 // project settings, an expected outcome set from a suggestion chip, a run,
-// and the report. Run from app/ with the Drupal DDEV site up:
+// and the results. Run from app/ with the Drupal DDEV site up:
 //
 //   flutter test integration_test/findings_flow_test.dart -d macos \
 //     --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark
@@ -114,7 +114,7 @@ Future<(Process, FuzzmarkApi)> _startEngine() async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('settings, a chip expectation, a run, and the report', (tester) async {
+  testWidgets('settings, a chip expectation, a run, and the results', (tester) async {
     keepInFront();
     expect(_bin, isNotEmpty, reason: 'pass --dart-define=FUZZMARK_BIN=<path to fuzzmark>');
     tester.view.physicalSize = const Size(1600, 1200);
@@ -256,29 +256,24 @@ void main() {
 
     // Run now: the server rejects the address the test says it should accept.
     await _tap(tester, find.text('Run now'));
-    await _waitFor(tester, find.text('View report'), seconds: 120);
-    expect(find.text('1 finding'), findsOneWidget);
+    await _waitFor(tester, find.byKey(const Key('review-changes')), seconds: 120);
+
+    // The finding, the failed check, and the environment.
+    await _waitFor(tester, find.text('Expected outcomes'));
+    expect(find.text('1 valid value rejected'), findsOneWidget);
     expect(find.text('rejected valid input'), findsOneWidget);
     expect(find.text('browser validation bypassed'), findsOneWidget);
-    await _shot(tester, '4-run');
-
-    // Report: the same finding, the failed check, and the environment.
-    await _tap(tester, find.text('View report'));
-    await _waitFor(tester, find.text('Re-run'), gone: true);
-    await _waitFor(tester, find.text('Expected outcomes'));
-    expect(find.text('1 finding'), findsOneWidget);
-    expect(find.text('rejected valid input'), findsOneWidget);
     expect(find.textContaining(Uri.parse(_site).host), findsWidgets);
     // No baselines folder: approving makes one beside the project, and the
     // captures that did not pass start selected.
     expect(find.text('No baselines yet: approving saves them in baselines/ beside the project.'),
         findsOneWidget);
-    expect(find.textContaining(RegExp(r'^Approve [1-9]')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Approve (all )?[1-9]')), findsOneWidget);
     expect(tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Approve').first).selected,
         isTrue);
-    await _shot(tester, '5-report');
+    await _shot(tester, '4-results');
 
-    // Unmount while the engine is up: the report sends its closing review state.
+    // Unmount while the engine is up: the results send their closing review state.
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
   });
