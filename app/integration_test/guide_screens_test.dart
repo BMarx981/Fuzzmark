@@ -11,7 +11,7 @@
 //     --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark
 //
 // With --dart-define=FUZZMARK_SHOTS=<dir> it also saves each screen the
-// guide shows, at the size the guide uses them; add
+// guide shows, and the few it doesn't, at the size the guide uses them; add
 // --dart-define=FUZZMARK_THEME=light for the guide's own pictures, which
 // live in docs/images/guide/.
 
@@ -348,6 +348,8 @@ void main() {
     await _waitFor(tester, find.textContaining('Approved '), gone: true, seconds: 30);
     await _tap(tester, find.widgetWithText(FilledButton, 'Run again'));
     await _waitFor(tester, find.text('Cancel'), seconds: 30);
+    await _waitFor(tester, find.textContaining(RegExp(r'variants [3-9]/')), seconds: 120);
+    await _shot(tester, 'running');
     await _waitFor(tester, review, seconds: 400);
     await _settle(tester);
     await _shot(tester, 'results');
@@ -390,6 +392,11 @@ void main() {
     await _waitFor(tester, find.text('Review'));
     await _settle(tester);
     await _shot(tester, 'project');
+    for (final section in ['tests', 'journeys', 'runs', 'settings']) {
+      await openSection(tester, section);
+      await _shot(tester, section);
+    }
+    await openSection(tester, 'overview');
     await _back(tester);
     await _waitFor(tester, find.text('Recent projects'));
     await _shot(tester, 'projects');

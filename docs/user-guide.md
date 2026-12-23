@@ -67,7 +67,7 @@ The sidebar on the left goes to each part of the project:
 
 The numbers count what each part holds. At the foot of the sidebar is the scan: when the site was last scanned, how many pages it has, and **Re-scan** (**Scan** the first time).
 
-On the test builder, the journey builder, and results, the sidebar shrinks to icons to leave more room; rest the pointer on one to see its name. The arrow at the top of the sidebar shrinks or widens it on any screen. Fuzzmark remembers one choice for those four screens and one for the rest.
+On the test builder, the journey builder, and results, the sidebar shrinks to icons to leave more room; rest the pointer on one to see its name. The arrow at the top of the sidebar shrinks or widens it on any screen. Fuzzmark remembers one choice for those three screens and one for the rest.
 
 > **Tip:** Leaving the test builder or the journey builder drops what you haven't saved, so save first. A run that is going keeps you on its screen until it finishes or you cancel it.
 

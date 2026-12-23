@@ -69,8 +69,13 @@ playwright install chromium
   made-up bakery site itself, opens Help on every screen, and checks it lands
   on that screen's section of `docs/user-guide.md`. With
   `--dart-define=FUZZMARK_THEME=light --dart-define=FUZZMARK_SHOTS=<dir>` it
-  saves the guide's screenshots; copy the ones the guide names into
-  `docs/images/guide/` after a screen changes.
+  saves the guide's screenshots. Git keeps every version of a picture, so
+  copy one into `docs/images/guide/` only when the guide names it and its
+  screen has really changed: a new port in the address, a new time, or a
+  file that merely differs is no reason. At most once per item is enough
+  when several steps change the same screens. Shrink each picture copied to
+  256 colors, about a fifth of the size, from `engine/` with its venv on:
+  `python -c "import sys; from PIL import Image; [Image.open(f).convert('RGB').quantize(256, dither=0).save(f, optimize=True) for f in sys.argv[1:]]" ../docs/images/guide/<name>.png`.
 
 ## Conventions
 
@@ -87,23 +92,22 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: item 23, navigation and layout (spec §11)
+## Scope guardrails — between phases: item 24, page thumbnails, is next (spec §11)
 
-- Now: navigation and layout, the spec's §11, item 23, in its build order.
-  Steps 1 (the frame), 2 (the project's screens), 3 (results), and 4 (Jump
-  to) are done; step 5 (acceptance) waits for the user's go-ahead. Every screen past the projects
-  screen opens inside `ProjectFrame` as a `FrameRoute`, never with a push
-  of its own, and a screen that can't be left yet says why with
-  `LeaveGuard`. ⌘K lists its targets in `_jumpTargets`, and each opens in the
-  section that lists it. A screen has one filled button at most. Screens to read
-  use `ReadingScroll` (1120 px); the builders and results fill the
-  window. Lists of tests are a `TestTable`. A test has one results screen,
-  `ResultsScreen`, live during a run and compared with the baselines after
-  it; what it shows comes from `ResultsData`, and its counts agree with the
-  engine's in `next_up.py`.
 - Next: page thumbnails (item 24), then journeys as a filmstrip (item 25).
   Both are planned and wait for the user's go-ahead. Item 24's pictures
   never reach the agent, and item 25 saves only ordinary steps.
+- Done: navigation and layout, the spec's §11, item 23 (all 5 steps,
+  acceptance included). Every screen past the projects screen opens inside
+  `ProjectFrame` as a `FrameRoute`, never with a push of its own, and a
+  screen that can't be left yet says why with `LeaveGuard`. ⌘K lists its
+  targets in `_jumpTargets`, and each opens in the section that lists it.
+  A screen has one filled button at most. Screens to read use
+  `ReadingScroll` (1120 px); the builders and results fill the window.
+  Lists of tests are a `TestTable`. A test has one results screen,
+  `ResultsScreen`, live during a run and compared with the baselines after
+  it; what it shows comes from `ResultsData`, and its counts agree with the
+  engine's in `next_up.py`.
 - Done: a user guide with Help in the app, the spec's §11, item 22 (all 4
   steps, acceptance included). `docs/user-guide.md` is written for someone
   with the app installed, and the app bundles it with its screenshots from
