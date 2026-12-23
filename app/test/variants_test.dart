@@ -283,7 +283,6 @@ void main() {
                 {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
             runResult: _runResult(),
             testPath: _test,
-            onClose: () {},
           ),
         ),
       ));

@@ -946,7 +946,7 @@ void main() {
 
   testWidgets('leaving the builder while recording closes the window', (tester) async {
     final engine = await _recording(tester);
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    Navigator.of(tester.element(find.byType(JourneyBuilderScreen))).pop();
     await tester.pumpAndSettle();
     await _settle(tester);
     expect(find.text('open'), findsOneWidget);
@@ -967,7 +967,6 @@ void main() {
         home: PageScreen(
           projectPath: _projectPath,
           page: ScannedPage.fromJson({'url': '$_site/posts', 'depth': 1, 'title': 'Posts'}),
-          onClose: () {},
           onNewTest: () {},
           onRunTest: (_) {},
           onStartJourney: () => started++,

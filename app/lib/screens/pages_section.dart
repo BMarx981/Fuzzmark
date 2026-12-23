@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api/client.dart';
 import '../state/page_tree.dart';
 import '../theme/fuzzmark_tokens.dart';
+import 'project_sidebar.dart';
 
 /// Past this depth pages stop indenting, so their titles keep their room.
 const _maxIndentLevel = 6;
@@ -166,13 +167,13 @@ class JourneyIdeasSection extends StatelessWidget {
 class TestsSection extends StatelessWidget {
   const TestsSection({
     super.key,
-    required this.title,
+    this.title,
     required this.tests,
     required this.onRunTest,
     this.note,
   });
 
-  final String title;
+  final String? title;
   final String? note;
   final List<String> tests;
   final ValueChanged<String> onRunTest;
@@ -183,12 +184,13 @@ class TestsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(title, style: FuzzText.title.copyWith(color: c.textPrimary)),
+        if (title case final title?)
+          Text(title, style: FuzzText.title.copyWith(color: c.textPrimary)),
         if (note case final note?) ...[
           const SizedBox(height: 2),
           Text(note, style: FuzzText.caption.copyWith(color: c.textMuted)),
         ],
-        const SizedBox(height: FuzzSpace.sm),
+        if (title != null || note != null) const SizedBox(height: FuzzSpace.sm),
         _Card(children: [
           for (final t in tests)
             Padding(
@@ -199,6 +201,47 @@ class TestsSection extends StatelessWidget {
         ]),
       ],
     );
+  }
+}
+
+/// Each test's latest run, opening its report.
+class RunsSection extends StatelessWidget {
+  const RunsSection({super.key, required this.runs, required this.onOpen});
+
+  final List<ProjectTestFacts> runs;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final now = DateTime.now();
+    return _Card(children: [
+      for (final run in runs)
+        InkWell(
+          key: Key('run-${run.path}'),
+          onTap: () => onOpen(run.path),
+          child: Padding(
+            padding: const EdgeInsets.all(FuzzSpace.md),
+            child: Row(children: [
+              Expanded(
+                child: Text(run.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: FuzzText.heading.copyWith(color: c.textPrimary)),
+              ),
+              if (run.attention) ...[
+                const SizedBox(width: FuzzSpace.sm),
+                Text('something to look at',
+                    style: FuzzText.label.copyWith(color: c.dangerText)),
+              ],
+              const SizedBox(width: FuzzSpace.lg),
+              Text(agoLabel(run.ranAt!, now),
+                  style: FuzzText.label.copyWith(color: c.textMuted)),
+              const SizedBox(width: FuzzSpace.sm),
+              Icon(Icons.chevron_right, size: 16, color: c.textMuted),
+            ]),
+          ),
+        ),
+    ]);
   }
 }
 

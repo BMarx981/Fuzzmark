@@ -13,6 +13,8 @@ import 'package:fuzzmark_app/state/page_tree.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import 'frame_helpers.dart';
+
 const _base = 'https://site.test/';
 
 Map<String, dynamic> _page(
@@ -157,7 +159,7 @@ void main() {
     expect(find.text('no fields'), findsNothing);
     expect(find.textContaining('No tests yet'), findsOneWidget);
     expect(tester.getTopLeft(find.byKey(const Key('no-tests'))).dy,
-        greaterThan(tester.getTopLeft(find.text('Pages')).dy),
+        greaterThan(tester.getTopLeft(onScreen(find.text('Pages'))).dy),
         reason: 'the hint sits under the pages, where tests would be');
     expect(find.text('Other tests'), findsNothing);
   });
@@ -207,7 +209,7 @@ void main() {
       (tester) async {
     await _pump(tester, () => [_page('')]);
     expect(find.text('Vendor sandboxes'), findsNothing);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(onScreen(find.text('Settings')));
     await tester.pumpAndSettle();
     for (final label in [
       'Environment',

@@ -1,0 +1,480 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/help/help.dart';
+import 'package:fuzzmark_app/screens/journey_builder_screen.dart';
+import 'package:fuzzmark_app/screens/page_screen.dart';
+import 'package:fuzzmark_app/screens/pages_section.dart';
+import 'package:fuzzmark_app/screens/project_screen.dart';
+import 'package:fuzzmark_app/screens/project_sidebar.dart';
+import 'package:fuzzmark_app/screens/report_screen.dart';
+import 'package:fuzzmark_app/screens/run_screen.dart';
+import 'package:fuzzmark_app/screens/test_builder_screen.dart';
+import 'package:fuzzmark_app/state/providers.dart';
+import 'package:fuzzmark_app/state/sidebar.dart';
+import 'package:fuzzmark_app/theme.dart';
+
+import 'frame_helpers.dart';
+
+const _path = '/work/bakery/project.json';
+const _base = 'http://bakery.test/';
+const _form = 'tests/contact-form.json';
+const _journey = 'tests/order-journey.json';
+const _new = 'tests/search.json';
+
+double _ago(Duration d) => DateTime.now().subtract(d).millisecondsSinceEpoch / 1000;
+
+class _Engine {
+  bool scanned = true;
+  bool attention = true;
+  final jobEvents = StreamController<List<int>>();
+  final calls = <String>[];
+
+  void push(Map<String, dynamic> event) =>
+      jobEvents.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
+
+  Map<String, dynamic> get project => {
+        'path': _path,
+        'name': 'Bakery',
+        'base_url': _base,
+        if (scanned) 'scan': 'scan.json',
+        'tests': [_form, _journey, _new],
+      };
+
+  Map<String, dynamic> _page(String path, String title, int fields) => {
+        'url': '$_base$path',
+        'depth': 0,
+        'title': title,
+        'field_count': fields,
+        'ctas': <Object>[],
+        'tests': <Object>[],
+      };
+
+  Map<String, dynamic> get _next => {
+        'items': [
+          {
+            'kind': 'findings',
+            'title': '2 findings in contact-form',
+            'test': _form,
+            'count': 2,
+            'action': 'open-report',
+          },
+        ],
+        'more': 0,
+        'marks': <String, Object>{},
+        'tests': [
+          {
+            'path': _form,
+            'name': 'contact-form',
+            'journey': false,
+            'ran_at': _ago(const Duration(minutes: 14)),
+            'attention': attention,
+          },
+          {
+            'path': _journey,
+            'name': 'order-journey',
+            'journey': true,
+            'ran_at': _ago(const Duration(days: 1, minutes: 1)),
+            'attention': false,
+          },
+          {'path': _new, 'name': 'search', 'journey': false, 'ran_at': null, 'attention': false},
+        ],
+        'scanned_at': scanned ? _ago(const Duration(hours: 2, minutes: 1)) : null,
+      };
+
+  FuzzmarkApi api() => FuzzmarkApi(
+        baseUri: Uri.parse('http://engine'),
+        client: MockClient.streaming((request, bytes) async {
+          await bytes.drain<void>();
+          final path = request.url.path;
+          calls.add(path);
+          if (path.endsWith('/events')) return http.StreamedResponse(jobEvents.stream, 200);
+          final (int status, Object reply) = switch (path) {
+            '/api/projects/next' => (200, _next),
+            '/api/projects/load' => (200, project),
+            '/api/projects/pages' => (
+                200,
+                {
+                  'base_url': _base,
+                  'pages': [_page('', 'Home', 0), _page('contact', 'Contact', 4)],
+                }
+              ),
+            '/api/projects/journey-ideas' => (200, {'ideas': <Object>[]}),
+            '/api/projects/tests/last-run' => (
+                200,
+                {
+                  'result': {'test_name': 'contact-form', 'captures': <Object>[]},
+                  'run_dir': '/work/bakery/runs/contact-form',
+                  'result_path': '/work/bakery/runs/contact-form/result.json',
+                }
+              ),
+            '/api/jobs/scan' => (200, {'job_id': 'scan1', 'kind': 'scan'}),
+            '/api/jobs/run' => (200, {'job_id': 'run1', 'kind': 'run'}),
+            _ => (404, {'error': 'no route $path'}),
+          };
+          return http.StreamedResponse(
+            Stream.value(utf8.encode(jsonEncode(reply))),
+            status,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+}
+
+Future<void> _pumpFor(WidgetTester tester, [int frames = 10]) async {
+  for (var i = 0; i < frames; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// What leaving the project called.
+class _Left {
+  int projects = 0;
+  int back = 0;
+}
+
+Future<_Left> _pump(
+  WidgetTester tester,
+  _Engine engine, {
+  Map<String, Object> prefs = const {},
+  bool ownBack = false,
+  WatchedRun? watch,
+}) async {
+  SharedPreferences.setMockInitialValues(prefs);
+  tester.view.physicalSize = const Size(1280, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final left = _Left();
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [apiProvider.overrideWithValue(engine.api())],
+    child: MaterialApp(
+      theme: buildLightTheme(),
+      home: ProjectScreen(
+        project: FuzzmarkProject.fromJson(engine.project),
+        onClose: () => left.projects++,
+        onBack: ownBack ? () => left.back++ : null,
+        watch: watch,
+      ),
+    ),
+  ));
+  await _pumpFor(tester);
+  return left;
+}
+
+/// The breadcrumb's parts, in order.
+List<String> _crumbs(WidgetTester tester) => tester
+    .widgetList<Text>(find.descendant(
+        of: find.byKey(const Key('breadcrumb')), matching: find.byType(Text)))
+    .map((t) => t.data!)
+    .where((t) => t != '/')
+    .toList();
+
+Future<void> _tapKey(WidgetTester tester, String key) async {
+  await tester.tap(find.byKey(Key(key)));
+  await _pumpFor(tester);
+}
+
+Future<void> _goTo(WidgetTester tester, FrameSection section) =>
+    _tapKey(tester, 'nav-${section.name}');
+
+double _width(WidgetTester tester) => tester.getSize(find.byKey(const Key('sidebar'))).width;
+
+String _count(WidgetTester tester, FrameSection s) =>
+    tester.widget<Text>(find.byKey(Key('count-${s.name}'))).data!;
+
+void main() {
+  test('agoLabel says how long ago in words', () {
+    final now = DateTime(2026, 12, 23, 12);
+    String ago(Duration d) => agoLabel(now.subtract(d), now);
+    expect(ago(const Duration(seconds: 20)), 'just now');
+    expect(ago(const Duration(seconds: -5)), 'just now');
+    expect(ago(const Duration(minutes: 1)), '1 minute ago');
+    expect(ago(const Duration(minutes: 59)), '59 minutes ago');
+    expect(ago(const Duration(hours: 1)), '1 hour ago');
+    expect(ago(const Duration(hours: 23)), '23 hours ago');
+    expect(ago(const Duration(days: 1)), '1 day ago');
+    expect(ago(const Duration(days: 40)), '40 days ago');
+  });
+
+  group('breadcrumb', () {
+    testWidgets('names the way to a page, and each part goes back to its screen', (tester) async {
+      final left = await _pump(tester, _Engine());
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Overview']);
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
+
+      Future<void> openTest() async {
+        await tester.tap(onScreen(find.text('Contact')));
+        await _pumpFor(tester);
+        await tester.tap(find.text('New test'));
+        await _pumpFor(tester);
+        expect(_crumbs(tester), ['Projects', 'Bakery', 'Pages', 'Contact', 'New test']);
+      }
+
+      await openTest();
+      await _tapKey(tester, 'crumb-item-0');
+      expect(find.byType(PageScreen), findsOneWidget);
+      expect(find.byType(TestBuilderScreen, skipOffstage: false), findsNothing);
+
+      await tester.tap(find.text('New test'));
+      await _pumpFor(tester);
+      await _tapKey(tester, 'crumb-section');
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Pages']);
+      expect(find.byType(PageScreen, skipOffstage: false), findsNothing);
+
+      await openTest();
+      await _tapKey(tester, 'crumb-project');
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Overview']);
+
+      expect(left.projects, 0);
+      await _tapKey(tester, 'crumb-projects');
+      expect(left.projects, 1);
+    });
+
+    testWidgets('a journey\'s run is under Journeys, and any run opened from Runs under Runs',
+        (tester) async {
+      await _pump(tester, _Engine());
+      await _goTo(tester, FrameSection.journeys);
+      await tester.tap(find.byTooltip('Run test'));
+      await _pumpFor(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Journeys', 'order-journey']);
+
+      await _goTo(tester, FrameSection.runs);
+      await _tapKey(tester, 'run-$_journey');
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Runs', 'order-journey', 'Report']);
+    });
+
+    testWidgets('a report opened on its own still leads back to its test\'s run screen',
+        (tester) async {
+      await _pump(tester, _Engine());
+      await _tapKey(tester, 'next-action-0');
+      expect(find.byType(ReportScreen), findsOneWidget);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'contact-form', 'Report']);
+      await _tapKey(tester, 'crumb-parent-0');
+      expect(find.byType(ReportScreen, skipOffstage: false), findsNothing);
+      expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath, _form);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'contact-form']);
+    });
+
+    testWidgets('Help opens at the section for the screen on view', (tester) async {
+      await _pump(tester, _Engine());
+      final container = ProviderScope.containerOf(tester.element(find.byType(ProjectScreen)));
+      Future<String?> help() async {
+        await tester.tap(find.byKey(const ValueKey('help-button')));
+        await _pumpFor(tester, 2);
+        return container.read(helpProvider).anchor;
+      }
+
+      expect(await help(), HelpTopic.project.slug);
+      await tester.tap(onScreen(find.text('Contact')));
+      await _pumpFor(tester);
+      expect(await help(), HelpTopic.page.slug);
+      await _tapKey(tester, 'nav-overview');
+      await _tapKey(tester, 'next-action-0');
+      expect(await help(), HelpTopic.report.slug);
+      expect(find.byKey(const Key('appearance')), findsOneWidget);
+    });
+  });
+
+  group('⌘[', () {
+    testWidgets('goes back a screen at a time, then out of the project', (tester) async {
+      final left = await _pump(tester, _Engine());
+      await _goTo(tester, FrameSection.pages);
+      await tester.tap(onScreen(find.text('Contact')));
+      await _pumpFor(tester);
+      await goBack(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Pages']);
+      await goBack(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Overview']);
+      expect(left.projects, 0);
+      await goBack(tester);
+      expect(left.projects, 1);
+    });
+
+    testWidgets('sections already passed through are returned to, not stacked', (tester) async {
+      final left = await _pump(tester, _Engine());
+      for (final s in [FrameSection.tests, FrameSection.runs, FrameSection.tests]) {
+        await _goTo(tester, s);
+      }
+      await goBack(tester);
+      expect(_crumbs(tester).last, 'Overview');
+      await goBack(tester);
+      expect(left.projects, 1);
+    });
+
+    testWidgets('does nothing behind a dialog', (tester) async {
+      final left = await _pump(tester, _Engine());
+      await _tapKey(tester, 'scan-open');
+      await goBack(tester);
+      expect(left.projects, 0);
+      expect(find.text('Scan the site'), findsOneWidget);
+    });
+
+    testWidgets('from a project opened over another, goes back to that one', (tester) async {
+      final left = await _pump(tester, _Engine(), ownBack: true);
+      await goBack(tester);
+      expect((left.projects, left.back), (0, 1));
+      await _tapKey(tester, 'crumb-projects');
+      expect((left.projects, left.back), (1, 1));
+    });
+  });
+
+  testWidgets('a run that is going keeps its screen, and says why', (tester) async {
+    final engine = _Engine();
+    final left = await _pump(tester, engine, watch: (testPath: _form, jobId: 'run1'));
+    expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'contact-form']);
+    engine.push({'event': 'started'});
+    await _pumpFor(tester);
+
+    Future<void> refused(Future<void> Function() leave) async {
+      await leave();
+      await _pumpFor(tester);
+      expect(find.byType(RunScreen), findsOneWidget);
+      final message = find.byType(SnackBar);
+      expect(find.descendant(of: message, matching: find.textContaining('This run is still going')),
+          findsOneWidget);
+      expect(tester.getRect(message).left, greaterThanOrEqualTo(_width(tester)),
+          reason: 'a message never covers the scan box');
+      ScaffoldMessenger.of(tester.element(find.byType(RunScreen))).removeCurrentSnackBar();
+      await _pumpFor(tester);
+    }
+
+    await refused(() => goBack(tester));
+    await refused(() => _goTo(tester, FrameSection.pages));
+    await refused(() => _tapKey(tester, 'crumb-projects'));
+    expect(left.projects, 0);
+
+    final reads = engine.calls.where((c) => c == '/api/projects/next').length;
+    engine.push({'event': 'cancelled'});
+    await _pumpFor(tester);
+    expect(engine.calls.where((c) => c == '/api/projects/next'), hasLength(reads + 1),
+        reason: 'the badge is read again as the run ends');
+    await _goTo(tester, FrameSection.pages);
+    expect(find.byType(RunScreen, skipOffstage: false), findsNothing);
+  });
+
+  group('sidebar', () {
+    testWidgets('counts each section and marks runs to look at', (tester) async {
+      await _pump(tester, _Engine());
+      expect(_count(tester, FrameSection.pages), '2');
+      expect(_count(tester, FrameSection.tests), '2');
+      expect(_count(tester, FrameSection.journeys), '1');
+      expect(_count(tester, FrameSection.runs), '2');
+      expect(find.byKey(const Key('count-overview')), findsNothing);
+      expect(
+          find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.text('1')),
+          findsOneWidget);
+
+      await _pump(tester, _Engine()..attention = false);
+      expect(find.byKey(const Key('runs-badge')), findsNothing);
+    });
+
+    testWidgets('each section shows its own part of the project', (tester) async {
+      await _pump(tester, _Engine());
+      await _goTo(tester, FrameSection.pages);
+      expect(find.byType(PagesSection), findsOneWidget);
+      expect(find.byKey(const Key('add-page')), findsOneWidget);
+      await _goTo(tester, FrameSection.tests);
+      expect(find.text(_form), findsOneWidget);
+      expect(find.text(_new), findsOneWidget);
+      expect(find.text(_journey), findsNothing);
+      await _goTo(tester, FrameSection.journeys);
+      expect(find.text(_journey), findsOneWidget);
+      expect(find.text(_form), findsNothing);
+      await _goTo(tester, FrameSection.runs);
+      expect(find.text('14 minutes ago'), findsOneWidget);
+      expect(find.text('1 day ago'), findsOneWidget);
+      expect(find.text('something to look at'), findsOneWidget);
+      expect(find.text('search'), findsNothing, reason: 'it has never run');
+      await _goTo(tester, FrameSection.settings);
+      expect(find.text('Vendor sandboxes'), findsOneWidget);
+    });
+
+    testWidgets('shrinks on the builders and results, with names in tooltips', (tester) async {
+      await _pump(tester, _Engine());
+      expect(_width(tester), ProjectSidebar.wideWidth);
+      await tester.tap(find.text('New journey'));
+      await _pumpFor(tester);
+      expect(find.byType(JourneyBuilderScreen), findsOneWidget);
+      expect(_width(tester), ProjectSidebar.shrunkWidth);
+      expect(find.byTooltip('Pages (2)'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.byTooltip('Runs (2), 1 to look at'), findsOneWidget);
+      expect(find.byTooltip('Re-scan. Scanned 2 hours ago · 2 pages'), findsOneWidget);
+      expect(find.byKey(const Key('runs-badge')), findsOneWidget);
+
+      await _goTo(tester, FrameSection.tests);
+      expect(_width(tester), ProjectSidebar.wideWidth);
+      await tester.tap(find.text('New test'));
+      await _pumpFor(tester);
+      expect(_width(tester), ProjectSidebar.shrunkWidth);
+      await _goTo(tester, FrameSection.runs);
+      await _tapKey(tester, 'run-$_form');
+      expect(find.byType(ReportScreen), findsOneWidget);
+      expect(_width(tester), ProjectSidebar.shrunkWidth);
+    });
+
+    testWidgets('the user can shrink or widen it anywhere, and it is remembered', (tester) async {
+      await _pump(tester, _Engine());
+      await _tapKey(tester, 'sidebar-toggle');
+      expect(_width(tester), ProjectSidebar.shrunkWidth);
+      await tester.tap(find.text('New journey'));
+      await _pumpFor(tester);
+      await _tapKey(tester, 'sidebar-toggle');
+      expect(_width(tester), ProjectSidebar.wideWidth);
+      final prefs = await SharedPreferences.getInstance();
+      final saved = {for (final k in prefs.getKeys()) k: prefs.get(k)!};
+      expect(saved, {
+        SidebarController.readingKey: true,
+        SidebarController.workingKey: false,
+      });
+
+      await _pump(tester, _Engine(), prefs: saved);
+      expect(_width(tester), ProjectSidebar.shrunkWidth);
+      await tester.tap(find.text('New journey'));
+      await _pumpFor(tester);
+      expect(_width(tester), ProjectSidebar.wideWidth);
+    });
+  });
+
+  group('scan box', () {
+    String line(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key(key))).data!;
+
+    testWidgets('says when the last scan ran, then follows a new one and stops it', (tester) async {
+      final engine = _Engine();
+      await _pump(tester, engine);
+      expect(line(tester, 'scan-last'), 'Scanned 2 hours ago · 2 pages');
+      expect(find.text('Re-scan'), findsOneWidget);
+
+      await _goTo(tester, FrameSection.tests);
+      await _tapKey(tester, 'scan-open');
+      await _tapKey(tester, 'scan-go');
+      engine.push({'event': 'page_found', 'url': _base, 'depth': 0});
+      await _pumpFor(tester);
+      expect(line(tester, 'scan-status'), 'Scanning… 1 page found');
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      await _tapKey(tester, 'sidebar-toggle');
+      expect(find.byTooltip('Scanning… 1 page found. Stop'), findsOneWidget);
+      await _tapKey(tester, 'scan-stop');
+      expect(engine.calls, contains('/api/jobs/scan1/cancel'));
+    });
+
+    testWidgets('a project never scanned offers its first scan', (tester) async {
+      await _pump(tester, _Engine()..scanned = false);
+      expect(line(tester, 'scan-last'), 'Not scanned yet');
+      expect(
+          find.descendant(of: find.byKey(const Key('sidebar')), matching: find.text('Scan')),
+          findsOneWidget);
+      expect(find.byKey(const Key('count-pages')), findsNothing);
+    });
+  });
+}

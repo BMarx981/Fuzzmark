@@ -292,7 +292,6 @@ void main() {
               'result': {'test_name': 'Contact', 'captures': [], 'variants': _runVariants},
             }),
             testPath: _test,
-            onClose: () {},
           ),
         ),
       ));

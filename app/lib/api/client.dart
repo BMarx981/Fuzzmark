@@ -879,14 +879,63 @@ class NextUpItem {
 
 /// What `/api/projects/next` answers: up to 5 things to do, how many more
 /// there are, and the marks on the scanned pages they are about.
+/// A test as the sidebar counts it.
+class ProjectTestFacts {
+  const ProjectTestFacts({
+    required this.path,
+    required this.name,
+    this.journey = false,
+    this.ranAt,
+    this.attention = false,
+  });
+
+  /// Project-relative.
+  final String path;
+  final String name;
+
+  /// Whether the test moves through several pages.
+  final bool journey;
+
+  /// When its latest run finished; null when it has never run.
+  final DateTime? ranAt;
+
+  /// Whether that run has findings, or captures to review.
+  final bool attention;
+
+  factory ProjectTestFacts.fromJson(Map<String, dynamic> json) => ProjectTestFacts(
+        path: json['path'] as String,
+        name: json['name'] as String,
+        journey: json['journey'] == true,
+        ranAt: _timeOf(json['ran_at']),
+        attention: json['attention'] == true,
+      );
+}
+
+/// A time the engine gives in seconds since the epoch.
+DateTime? _timeOf(Object? seconds) => seconds is num
+    ? DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round())
+    : null;
+
 class NextUp {
-  const NextUp({this.items = const [], this.more = 0, this.marks = const {}});
+  const NextUp({
+    this.items = const [],
+    this.more = 0,
+    this.marks = const {},
+    this.tests = const [],
+    this.scannedAt,
+  });
 
   final List<NextUpItem> items;
   final int more;
 
   /// Marks by page URL: `finding`, `review`, `untested-form`, `login`.
   final Map<String, List<String>> marks;
+
+  /// Every test of the project that loads.
+  final List<ProjectTestFacts> tests;
+
+  /// When the scan was last saved; null without one.
+  final DateTime? scannedAt;
 
   factory NextUp.fromJson(Map<String, dynamic> json) => NextUp(
         items: (json['items'] as List? ?? const [])
@@ -898,6 +947,11 @@ class NextUp {
           for (final e in (json['marks'] as Map<String, dynamic>? ?? const {}).entries)
             if (e.value is List) e.key: (e.value as List).whereType<String>().toList(growable: false),
         },
+        tests: (json['tests'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ProjectTestFacts.fromJson)
+            .toList(growable: false),
+        scannedAt: _timeOf(json['scanned_at']),
       );
 }
 

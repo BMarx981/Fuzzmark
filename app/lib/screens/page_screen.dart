@@ -3,11 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/providers.dart';
-import '../help/help.dart';
-import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'pages_section.dart';
+import 'project_frame.dart';
 
 /// One scanned page: its form fields at a glance, the tests that visit it,
 /// and the ways on from here.
@@ -16,7 +15,6 @@ class PageScreen extends ConsumerWidget {
     super.key,
     required this.projectPath,
     required this.page,
-    required this.onClose,
     required this.onNewTest,
     required this.onRunTest,
     this.onStartJourney,
@@ -29,7 +27,6 @@ class PageScreen extends ConsumerWidget {
   /// when the scan counted form fields on the page.
   final VoidCallback? onTestForm;
   final ScannedPage page;
-  final VoidCallback onClose;
   final VoidCallback onNewTest;
   final ValueChanged<String> onRunTest;
 
@@ -55,8 +52,8 @@ class PageScreen extends ConsumerWidget {
 
   String _about(ScannedPage page) {
     if (page.access == 'login-required') {
-      return 'The scan saw a login instead of this page. Log in from the scan '
-          'screen, then re-scan.';
+      return 'The scan saw a login instead of this page. Log in from '
+          'Settings, then re-scan.';
     }
     if (page.access == 'access-denied') {
       return 'The site refused to show this page to the scan.';
@@ -81,20 +78,6 @@ class PageScreen extends ConsumerWidget {
         this.page;
     return Scaffold(
       backgroundColor: c.surface0,
-      appBar: AppBar(
-        backgroundColor: c.surface2,
-        foregroundColor: c.textPrimary,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: onClose,
-        ),
-        title: Text(page.label,
-            style: FuzzText.title.copyWith(color: c.textPrimary)),
-        actions: const [HelpButton(HelpTopic.page), SizedBox(width: 8)],
-      ),
       body: SingleChildScrollView(
         child: Center(
           child: ConstrainedBox(
@@ -104,6 +87,8 @@ class PageScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  ScreenHeader(title: page.label),
+                  const SizedBox(height: 2),
                   SelectableText(
                     page.url,
                     style: FuzzText.mono.copyWith(color: c.textSecondary),

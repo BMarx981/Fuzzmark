@@ -42,19 +42,38 @@ Projects you have opened are listed under **Recent projects**, with their enviro
 
 ### Appearance
 
-The appearance button at the top of the projects and project screens chooses **Match macOS**, **Light**, or **Dark**. Fuzzmark remembers the choice, and the size and place of its window, from one launch to the next.
+The appearance button at the top right of every screen chooses **Match macOS**, **Light**, or **Dark**. Fuzzmark remembers the choice, and the size and place of its window, from one launch to the next.
 
 ## A project
 
-A project's screen shows the site's pages, its tests, and what to do next.
+A project opens on its **Overview**: the site's pages, its tests, and what to do next.
 
 ![A project after its first scan: the page tree on the left, Next up and Journey ideas on the right](images/guide/project.png)
 
-Across the top are the site's address, **New journey**, **New test**, and **Scan** (**Re-scan** once the site has been scanned). In a wide window, the pages and tests are on the left and **Next up** and **Journey ideas** are on the right.
+At the head of the overview are the site's address, **New journey**, and **New test**. In a wide window, the pages and tests are on the left and **Next up** and **Journey ideas** are on the right.
+
+### Finding your way around
+
+Every screen of a project has the same frame. The line at the top says where you are, such as Projects / Bakery / Pages / Contact. Click any part of it to go back to that screen, or press **⌘[** to go back one screen.
+
+The sidebar on the left goes to each part of the project:
+
+- **Overview**: everything at once, with what to do next.
+- **Pages**: the page tree on its own, with **Add a page**.
+- **Tests**: the tests of one page or form.
+- **Journeys**: the tests that move through several pages, and journey ideas.
+- **Runs**: each test's latest run, newest first. Click one to open its report. The red number beside **Runs** is how many of them have findings or captures to review.
+- **Settings**: the login and the project's settings.
+
+The numbers count what each part holds. At the foot of the sidebar is the scan: when the site was last scanned, how many pages it has, and **Re-scan** (**Scan** the first time).
+
+On the test builder, the journey builder, a run, and a report, the sidebar shrinks to icons to leave more room; rest the pointer on one to see its name. The arrow at the top of the sidebar shrinks or widens it on any screen. Fuzzmark remembers one choice for those four screens and one for the rest.
+
+> **Tip:** Leaving the test builder or the journey builder drops what you haven't saved, so save first. A run that is going keeps you on its screen until it finishes or you cancel it.
 
 ### Scanning the site
 
-A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear as they are found, and **Stop** ends the scan early, keeping what it found. Scan again whenever the site has changed.
+A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear as they are found. The foot of the sidebar counts them, on whichever screen you are, and **Stop** there ends the scan early, keeping what it found. Scan again whenever the site has changed.
 
 A scan only visits pages on the site's own host, follows the site's `robots.txt`, and stops after a number of pages. It doesn't submit forms.
 
@@ -102,11 +121,11 @@ Some pages only show to someone logged in. Press **Log in…** and give the addr
 
 ![Log in to the site](images/guide/login.png)
 
-Fuzzmark never asks for or saves your password: it keeps the site's cookies in a private file that git ignores. Use a test account with few permissions, because scans follow links and tests submit forms as that account. When a login stops working, the project screen says so; press **Log in again…**.
+Fuzzmark never asks for or saves your password: it keeps the site's cookies in a private file that git ignores. Use a test account with few permissions, because scans follow links and tests submit forms as that account. When a login stops working, the overview says so; press **Log in again…**.
 
 ### Project settings
 
-Open **Settings** on the project screen to see the project's environment, its success signal, its vendor sandboxes, its login, and its files. **Edit** opens **Project settings**.
+Open **Settings** in the sidebar, or on the overview, to see the project's environment, its success signal, its vendor sandboxes, its login, and its files. **Edit** opens **Project settings**.
 
 ![Project settings](images/guide/project-settings.png)
 
@@ -193,7 +212,7 @@ A journey is a test that goes through the site the way a visitor does: open a li
 
 ![The journey builder: the steps on the left, the page on the right](images/guide/journey-builder.png)
 
-**New journey** on the project screen starts at the site's address; **Start a journey here** on a page starts there; a journey idea opens with its steps already walked. Give the journey a name at the top left: it names the test and its captures.
+**New journey** on the overview or under **Journeys** starts at the site's address; **Start a journey here** on a page starts there; a journey idea opens with its steps already walked. Give the journey a name at the top left: it names the test and its captures.
 
 ### Walking the site
 
@@ -232,7 +251,7 @@ Click a step to change its value, its wait, or the text it checks, or to remove 
 
 ## Running a test
 
-The run screen shows a test running. Tests are run from the project screen's play buttons, from **Run now** after saving, or from Next up's **Run…**.
+The run screen shows a test running. Tests are run from the play buttons on the overview, a page, **Tests**, and **Journeys**, from **Run now** after saving, or from Next up's **Run…**.
 
 ![A finished run of the contact form test with its variants](images/guide/run.png)
 
@@ -303,7 +322,7 @@ Baselines are kept in the `baselines` folder beside the project, so they can go 
 
 ### Findings
 
-Findings are counted at the top of the run and report screens and on the project screen's pages. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". **screenshot** shows the page after the submit.
+Findings are counted at the top of the run and report screens and in the page tree. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". **screenshot** shows the page after the submit.
 
 ### Security checks
 
@@ -333,7 +352,7 @@ Requests to form vendors such as HubSpot and Marketo are blocked on every enviro
 
 ## Help
 
-The Help button at the top right of each screen opens this guide beside the screen, at the part about that screen. The guide stays open as you move between screens; press Help again, or the cross, to close it. The contents button at the top of the panel jumps to any part of the guide.
+The Help button at the top right of every screen opens this guide beside the screen, at the part about that screen. The guide stays open as you move between screens; press Help again, or the cross, to close it. The contents button at the top of the panel jumps to any part of the guide.
 
 ![Help open beside the project screen](images/guide/help.png)
 
@@ -408,8 +427,8 @@ The guard's refusals can only be lifted on the command line, for one run: `--all
 ## When something goes wrong
 
 - **"Engine failed to start"**: the app couldn't start its engine. The message says why; press **Retry**.
-- **A page says "needs a login"**: log in from the project screen, then re-scan.
-- **The saved login no longer works**: the project screen says so. Press **Log in again…**, then re-scan.
+- **A page says "needs a login"**: log in from the overview or **Settings**, then re-scan.
+- **The saved login no longer works**: the overview says so. Press **Log in again…**, then re-scan.
 - **An outcome is undetermined with no signal**: set a success selector or success text in [Project settings](#project-settings).
 - **A test is refused on production**: the site's host counts as production. If it's a test copy, set its environment in [Project settings](#project-settings).
 - **Variants were skipped**: the site's spam limit or flood control ran out. Wait a few minutes and run again, or add a wait before the submit.

@@ -34,6 +34,7 @@ import 'package:fuzzmark_app/screens/projects_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
 
+import '../test/frame_helpers.dart';
 import 'guide_site.dart';
 import 'keep_in_front.dart';
 
@@ -102,7 +103,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 Future<void> _back(WidgetTester tester) async {
-  await _tap(tester, find.byIcon(Icons.arrow_back).last);
+  await goBack(tester);
   await _settle(tester);
 }
 
@@ -261,14 +262,14 @@ void main() {
     await _shot(tester, 'login', crop: _card(AlertDialog));
     await _tap(tester, find.text('Cancel'));
     await _settle(tester);
-    await _tap(tester, find.text('Settings').first);
+    await _tap(tester, onScreen(find.text('Settings')));
     await _settle(tester);
     await _tap(tester, find.widgetWithText(TextButton, 'Edit'));
     await _waitFor(tester, find.text('Project settings'));
     await _shot(tester, 'project-settings', crop: _card(AlertDialog));
     await _tap(tester, find.text('Cancel'));
     await _settle(tester);
-    await _tap(tester, find.text('Settings').first);
+    await _tap(tester, onScreen(find.text('Settings')));
     await _settle(tester);
 
     _phase('journey builder');

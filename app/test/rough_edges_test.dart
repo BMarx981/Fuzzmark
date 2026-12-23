@@ -205,7 +205,7 @@ void main() {
                 {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
             testPath: 'tests/signup.json',
             attachJobId: 'job1',
-            onClose: () {},
+            onOpenReport: (_) {},
           ),
         ),
       ));
@@ -213,7 +213,7 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(find.text('Run: signup'), findsOneWidget);
+      expect(find.text('signup'), findsOneWidget);
       expect(find.text('1 capture'), findsOneWidget);
       expect(find.textContaining('1 captures'), findsNothing);
       expect(find.textContaining('tests/signup.json'), findsNothing);

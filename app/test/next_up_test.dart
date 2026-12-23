@@ -17,6 +17,8 @@ import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import 'frame_helpers.dart';
+
 const _path = '/work/site/project.json';
 const _base = 'http://site.test/';
 
@@ -184,7 +186,7 @@ Future<void> _pump(WidgetTester tester, _Engine engine, {Size size = const Size(
 }
 
 Future<void> _back(WidgetTester tester) async {
-  await tester.tap(find.byIcon(Icons.arrow_back).last);
+  await goBack(tester);
   await _pumpFor(tester, 30);
 }
 
@@ -220,14 +222,14 @@ void main() {
   testWidgets('the list sits beside the tree, or above it in a narrow window', (tester) async {
     final engine = _Engine();
     await _pump(tester, engine);
-    final pages = tester.getTopLeft(find.text('Pages'));
+    final pages = tester.getTopLeft(onScreen(find.text('Pages')));
     final next = tester.getTopLeft(find.text('Next up'));
     expect(next.dx, greaterThan(pages.dx + 300));
     expect(next.dy, lessThanOrEqualTo(pages.dy));
 
     await _pump(tester, _Engine(), size: const Size(800, 1400));
     expect(tester.getTopLeft(find.text('Next up')).dy,
-        lessThan(tester.getTopLeft(find.text('Pages')).dy));
+        lessThan(tester.getTopLeft(onScreen(find.text('Pages'))).dy));
   });
 
   testWidgets('nothing waiting says so', (tester) async {
@@ -270,7 +272,7 @@ void main() {
     ));
     await _pumpFor(tester);
     expect(find.text('Could not read what to do next.'), findsOneWidget);
-    expect(find.text('Pages'), findsOneWidget);
+    expect(onScreen(find.text('Pages')), findsOneWidget);
   });
 
   testWidgets('a findings item opens the latest run\'s report, then the list is read again',

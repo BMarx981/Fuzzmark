@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/add_page_dialog.dart';
+import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -380,7 +381,7 @@ void main() {
     await _pumpFor(tester);
     await tester.tap(find.text('Remove from the tree'));
     await _pumpFor(tester);
-    ScaffoldMessenger.of(tester.element(find.byType(ProjectScreen))).clearSnackBars();
+    ScaffoldMessenger.of(tester.element(find.byType(PagesSection))).clearSnackBars();
     await _pumpFor(tester);
     await tester.tap(find.byKey(const Key('restore-pages')));
     await _pumpFor(tester);
@@ -511,7 +512,7 @@ void main() {
       await tester.tap(find.byKey(const Key('add-page-go')));
       await _pumpFor(tester);
       expect(find.text(message), findsOneWidget);
-      ScaffoldMessenger.of(tester.element(find.byType(ProjectScreen))).clearSnackBars();
+      ScaffoldMessenger.of(tester.element(find.byType(PagesSection))).clearSnackBars();
       await _pumpFor(tester);
     }
     expect(find.text('/old'), findsOneWidget);

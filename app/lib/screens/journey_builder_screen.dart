@@ -8,12 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../state/journey.dart';
 import '../state/providers.dart';
-import '../help/help.dart';
-import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'form_choice_dialog.dart';
 import 'page_picture.dart';
+import 'project_frame.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
 
 /// Builds a journey by walking the site: the steps on the left, the page the
@@ -646,61 +645,52 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    return Scaffold(
-      backgroundColor: c.surface0,
-      appBar: AppBar(
-        backgroundColor: c.surface2,
-        foregroundColor: c.textPrimary,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
-        leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: widget.onClose),
-        title: Text(
-            widget.idea == null
-                ? 'New journey: ${_journey.name}'
-                : 'Journey idea: ${widget.idea!.title}',
-            style: FuzzText.title.copyWith(color: c.textPrimary)),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilledButton.icon(
-              onPressed: _busy != null || _saving || _isRecording || _page == null ? null : _save,
-              icon: const Icon(Icons.save_outlined, size: 18),
-              label: const Text('Save'),
-            ),
-          ),
-          const HelpButton(HelpTopic.journeyBuilder),
-          const SizedBox(width: 8),
-        ],
-        bottom: _busy != null || _saving
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(2),
-                child: LinearProgressIndicator(minHeight: 2),
-              )
-            : null,
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_error case final error?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: FuzzErrorBanner(
-                message: error,
-                onDismiss: () => setState(() => _error = null),
+    return LeaveGuard(
+      reason: _saving ? 'Saving the journey. This takes a moment.' : null,
+      child: Scaffold(
+        backgroundColor: c.surface0,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ScreenHeaderBar(
+              header: ScreenHeader(
+                title: widget.idea == null
+                    ? 'New journey: ${_journey.name}'
+                    : 'Journey idea: ${widget.idea!.title}',
+                actions: [
+                  FilledButton.icon(
+                    onPressed:
+                        _busy != null || _saving || _isRecording || _page == null ? null : _save,
+                    icon: const Icon(Icons.save_outlined, size: 18),
+                    label: const Text('Save'),
+                  ),
+                ],
               ),
             ),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(width: 360, child: _stepsPanel(context)),
-                VerticalDivider(width: 1, thickness: 0.5, color: c.border),
-                Expanded(child: _pagePanel(context)),
-              ],
+            SizedBox(
+              height: 2,
+              child: _busy != null || _saving ? const LinearProgressIndicator(minHeight: 2) : null,
             ),
-          ),
-        ],
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: FuzzErrorBanner(
+                  message: error,
+                  onDismiss: () => setState(() => _error = null),
+                ),
+              ),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(width: 360, child: _stepsPanel(context)),
+                  VerticalDivider(width: 1, thickness: 0.5, color: c.border),
+                  Expanded(child: _pagePanel(context)),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

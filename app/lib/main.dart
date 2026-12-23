@@ -6,7 +6,6 @@ import 'help/help_panel.dart';
 import 'screens/agent_jobs_banner.dart';
 import 'screens/project_screen.dart';
 import 'screens/projects_screen.dart';
-import 'screens/run_screen.dart';
 import 'state/appearance.dart';
 import 'state/providers.dart';
 import 'state/recents.dart';
@@ -35,8 +34,17 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   FuzzmarkProject? _open;
   bool _scanOnOpen = false;
+  WatchedRun? _watchOnOpen;
 
-  /// Open a live run screen on a run Claude started.
+  /// New for each project opened, so its screens start afresh.
+  var _projectKey = GlobalKey<ProjectScreenState>();
+
+  /// How many projects are open over the first, each to watch a run.
+  int _over = 0;
+
+  /// Open a live run screen on a run Claude started: in the open project
+  /// when the run is one of its tests, else in its own project on top, so
+  /// what is open stays as it is.
   Future<void> _watchAgentJob(JobSnapshot job) async {
     final projectPath = job.project;
     final testPath = job.test;
@@ -50,22 +58,39 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
       );
       return;
     }
+    final run = (testPath: testPath, jobId: job.jobId);
+    final open = _open;
+    if (open == null) {
+      _openProject(project, watch: run);
+      return;
+    }
+    if (_over == 0 && open.path == project.path) {
+      await _projectKey.currentState?.watchRun(run);
+      return;
+    }
+    _over++;
     await _navigatorKey.currentState?.push(
-      MaterialPageRoute(
-        builder: (ctx) => RunScreen(
+      MaterialPageRoute<void>(
+        builder: (ctx) => ProjectScreen(
           project: project,
-          testPath: testPath,
-          attachJobId: job.jobId,
-          onClose: () => Navigator.of(ctx).pop(),
+          watch: run,
+          onBack: () => Navigator.of(ctx).pop(),
+          onClose: () {
+            Navigator.of(ctx).popUntil((r) => r.isFirst);
+            _closeProject();
+          },
         ),
       ),
     );
+    _over--;
   }
 
-  void _openProject(FuzzmarkProject project, {bool startScan = false}) {
+  void _openProject(FuzzmarkProject project, {bool startScan = false, WatchedRun? watch}) {
     setState(() {
       _open = project;
+      _projectKey = GlobalKey();
       _scanOnOpen = startScan;
+      _watchOnOpen = watch;
     });
   }
 
@@ -111,9 +136,10 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
                     _openProject(project, startScan: created),
               )
             : ProjectScreen(
-                key: ObjectKey(_open),
+                key: _projectKey,
                 project: _open!,
                 startScan: _scanOnOpen,
+                watch: _watchOnOpen,
                 onClose: _closeProject,
               ),
       ),

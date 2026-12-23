@@ -3,13 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/providers.dart';
-import '../help/help.dart';
-import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart' show checkLabel;
 import 'form_choice_dialog.dart';
+import 'project_frame.dart';
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
   const TestBuilderScreen({
@@ -688,67 +687,49 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   Widget build(BuildContext context) {
     final c = context.fuzz;
     final busy = _loadingPages || _extracting || _saving;
-    return Scaffold(
-      backgroundColor: c.surface0,
-      appBar: AppBar(
-        backgroundColor: c.surface2,
-        foregroundColor: c.textPrimary,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: busy ? null : widget.onClose,
-        ),
-        title: Text(
-            _starter != null ? 'New test: ${_starter!.name}' : 'New test',
-            style: FuzzText.title.copyWith(color: c.textPrimary)),
-        actions: [
-          if (busy)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: c.accentFill),
+    return LeaveGuard(
+      reason: _saving ? 'Saving the test. This takes a moment.' : null,
+      child: Scaffold(
+        backgroundColor: c.surface0,
+        body: Column(
+          children: [
+            ScreenHeaderBar(
+              header: ScreenHeader(
+                title: _starter != null ? 'New test: ${_starter!.name}' : 'New test',
+                busy: busy,
               ),
             ),
-          const HelpButton(HelpTopic.testBuilder),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: FuzzErrorBanner(
-                message: _error!,
-                onDismiss: () => setState(() => _error = null),
-              ),
-            ),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: 320,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: c.surface2,
-                      border: Border(
-                        right: BorderSide(color: c.border, width: 0.5),
-                      ),
-                    ),
-                    child: _pagesPane(context),
-                  ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: FuzzErrorBanner(
+                  message: _error!,
+                  onDismiss: () => setState(() => _error = null),
                 ),
-                Expanded(child: _fieldsPane(context)),
-              ],
+              ),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 320,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: c.surface2,
+                        border: Border(
+                          right: BorderSide(color: c.border, width: 0.5),
+                        ),
+                      ),
+                      child: _pagesPane(context),
+                    ),
+                  ),
+                  Expanded(child: _fieldsPane(context)),
+                ],
+              ),
             ),
-          ),
-          _footer(context),
-        ],
+            _footer(context),
+          ],
+        ),
       ),
     );
   }

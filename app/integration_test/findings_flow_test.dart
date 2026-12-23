@@ -25,6 +25,8 @@ import 'package:fuzzmark_app/main.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
 
+import '../test/frame_helpers.dart';
+
 const _bin = String.fromEnvironment('FUZZMARK_BIN');
 const _site = String.fromEnvironment(
   'FUZZMARK_SITE',
@@ -166,7 +168,7 @@ void main() {
     await _tap(tester, find.text(projectPath));
     await _waitFor(tester, find.text('Settings'));
     expect(find.textContaining('local environment'), findsOneWidget);
-    await _tap(tester, find.text('Settings'));
+    await _tap(tester, onScreen(find.text('Settings')));
     await _waitFor(tester, find.text('Success signal'));
     expect(find.textContaining('local · ${Uri.parse(_site).host} (from the host table)'), findsOneWidget);
     expect(find.text('(none: CMS rules only)'), findsOneWidget);

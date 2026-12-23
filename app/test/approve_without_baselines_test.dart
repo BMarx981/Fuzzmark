@@ -85,7 +85,6 @@ void main() {
             'result': {'test_name': 'home', 'captures': []},
           }),
           testPath: 'tests/home.json',
-          onClose: () {},
         ),
       ),
     ));

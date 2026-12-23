@@ -4,7 +4,10 @@
 latest run, captures in it that need review, forms no test submits, pages
 that need a login, and tests that have never run. Each item says what to
 do about it in `action`. `marks` tags the scan's pages the same items are
-about, so the page tree can show them.
+about, so the page tree can show them. `tests` and `scanned_at` are what the
+app's sidebar counts: each test with whether it is a journey, when it last
+ran, and whether that run has something to look at, and when the saved scan
+was written. Both times are the files' own, so nothing more is saved.
 
 A test's latest run is `runs/<test-stem>/result.json`, where the run job
 saves it. A capture needs review when its verdict against the project's
@@ -29,13 +32,14 @@ the project's saved login.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
 from .driver import INTERACT, SUBMIT, VISIT, Test, load_test
-from .driver.models import CLICK
+from .driver.models import CAPTURE, CLICK, FILL, SCROLL
 from .naming import safe_name
 from .project import DEFAULT_BASELINES_DIR, Project
 from .report.models import FINDING_VERDICTS
@@ -76,6 +80,43 @@ def _read_json(path: Path) -> Optional[dict]:
     except (OSError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None
+
+
+def _modified_at(path: Optional[Path]) -> Optional[float]:
+    """When the file was last written, in seconds since the epoch; None without one."""
+    try:
+        return path.stat().st_mtime if path is not None else None
+    except OSError:
+        return None
+
+
+def is_journey(test: Test) -> bool:
+    """Whether a test moves through the site, rather than testing one page.
+
+    The journey builder numbers its captures after the journey
+    (`<name>-1-<page>`). A test written by hand is a journey when it visits
+    more than one page, scrolls for more of a list, or clicks on from a page
+    it captured to another it captures. A click after a filled field is taken
+    for the form's submit, which stays a test of that form.
+    """
+    numbered = re.compile(rf"{re.escape(safe_name(test.name))}-\d+-")
+    captured = clicked = filled = False
+    visits = 0
+    for step in test.flow:
+        if step.kind == VISIT:
+            visits += 1
+        elif step.kind == SCROLL:
+            return True
+        elif step.kind == INTERACT and (step.action or CLICK) == CLICK:
+            clicked = clicked or (captured and not filled)
+            filled = False
+        elif step.kind == FILL or step.kind == INTERACT:
+            filled = True
+        elif step.kind == CAPTURE:
+            if clicked or numbered.match(step.name or ""):
+                return True
+            captured = True
+    return visits > 1
 
 
 def _plural(n: int, one: str, many: Optional[str] = None) -> str:
@@ -133,10 +174,11 @@ def _scan(project: Project) -> Optional[dict]:
 
 
 class _TestInfo:
-    def __init__(self, rel: str, test: Test, run: Optional[dict]) -> None:
+    def __init__(self, rel: str, test: Test, run: Optional[dict], ran_at: Optional[float]) -> None:
         self.rel = rel
         self.test = test
         self.run = run
+        self.ran_at = ran_at
 
     @property
     def name(self) -> str:
@@ -167,7 +209,9 @@ def _load_tests(project: Project) -> list[_TestInfo]:
             test = load_test(resolved)
         except (ValueError, OSError):
             continue
-        out.append(_TestInfo(rel, test, _read_json(last_run_path(project, resolved))))
+        run_path = last_run_path(project, resolved)
+        run = _read_json(run_path)
+        out.append(_TestInfo(rel, test, run, _modified_at(run_path) if run is not None else None))
     return out
 
 
@@ -263,8 +307,9 @@ def next_up(
 ) -> dict:
     """The project's next things to do, up to `limit`, and the pages they mark.
 
-    Returns `items`, `more` (how many things did not fit), and `marks`, a map
-    from a scanned page's URL to the sorted marks on it.
+    Returns `items`, `more` (how many things did not fit), `marks`, a map
+    from a scanned page's URL to the sorted marks on it, `tests`, every test
+    that loads, and `scanned_at`, null without a saved scan.
     """
     cache = cache or VerdictCache(project_file, clock=clock)
     deadline = clock() + compare_budget_s
@@ -280,6 +325,7 @@ def next_up(
             if page is not None:
                 marks.setdefault(page, set()).add(tag)
 
+    attention: set[str] = set()
     items: list[dict] = []
     for info in tests:
         if info.run is None:
@@ -296,6 +342,7 @@ def next_up(
                 }
             )
             mark(info.urls(), MARK_FINDING)
+            attention.add(info.rel)
 
     baselines = project.baselines_resolved or (project.source_dir / DEFAULT_BASELINES_DIR)
     for info in tests:
@@ -304,6 +351,8 @@ def next_up(
         review, unchecked = _review_counts(info.run, baselines, cache, deadline)
         if not review and not unchecked:
             continue
+        if review:
+            attention.add(info.rel)
         if review and unchecked:
             title = (
                 f"{_plural(review, 'capture')} to review in {info.name}, "
@@ -384,4 +433,15 @@ def next_up(
         "items": items[:limit],
         "more": max(0, len(items) - limit),
         "marks": {url: sorted(tags) for url, tags in marks.items()},
+        "tests": [
+            {
+                "path": info.rel,
+                "name": info.name,
+                "journey": is_journey(info.test),
+                "ran_at": info.ran_at,
+                "attention": info.rel in attention,
+            }
+            for info in tests
+        ],
+        "scanned_at": _modified_at(project.scan_resolved),
     }

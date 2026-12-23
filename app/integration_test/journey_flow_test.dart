@@ -33,6 +33,8 @@ import 'package:fuzzmark_app/screens/projects_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
 
+import '../test/frame_helpers.dart';
+
 const _bin = String.fromEnvironment('FUZZMARK_BIN');
 const _shots = String.fromEnvironment('FUZZMARK_SHOTS');
 const _site = String.fromEnvironment('FUZZMARK_SITE');
@@ -232,10 +234,10 @@ void main() {
     await _waitFor(tester, find.text('Start a journey here'));
     await _tap(tester, find.text('Start a journey here'));
     await _at(tester, '/journey/contact');
-    await _tap(tester, find.byIcon(Icons.arrow_back).last);
+    await goBack(tester);
     await _waitFor(tester, find.textContaining('> you are here ('), gone: true);
     await _settle(tester);
-    await _tap(tester, find.byIcon(Icons.arrow_back).last);
+    await goBack(tester);
     await _waitFor(tester, find.text('Start a journey here'), gone: true);
     await _settle(tester);
 

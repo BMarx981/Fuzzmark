@@ -87,10 +87,16 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — current phase: none planned after item 22 (spec §11)
+## Scope guardrails — current phase: item 23, navigation and layout (spec §11)
 
-- Next: nothing is planned; the roadmap the user chose after item 18 is
-  done. Plan the next item with the user.
+- Now: navigation and layout, the spec's §11, item 23, in its build order.
+  Step 1 (the frame) is done; each later step waits for the user's
+  go-ahead. Every screen past the projects screen opens inside
+  `ProjectFrame` as a `FrameRoute`, never with a push of its own, and a
+  screen that can't be left yet says why with `LeaveGuard`.
+- Next: page thumbnails (item 24), then journeys as a filmstrip (item 25).
+  Both are planned and wait for the user's go-ahead. Item 24's pictures
+  never reach the agent, and item 25 saves only ordinary steps.
 - Done: a user guide with Help in the app, the spec's §11, item 22 (all 4
   steps, acceptance included). `docs/user-guide.md` is written for someone
   with the app installed, and the app bundles it with its screenshots from

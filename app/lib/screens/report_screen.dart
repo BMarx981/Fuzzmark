@@ -5,8 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/providers.dart';
-import '../help/help.dart';
-import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
@@ -14,6 +12,7 @@ import 'findings_panel.dart';
 import 'diff_viewer.dart';
 import 'page_strip.dart';
 import 'paths.dart';
+import 'project_frame.dart';
 import 'variant_grid.dart';
 
 /// A capture as approval sees it: its name in one variant. Its viewports
@@ -36,13 +35,11 @@ class ReportScreen extends ConsumerStatefulWidget {
     super.key,
     required this.project,
     required this.runResult,
-    required this.onClose,
     this.testPath,
   });
 
   final FuzzmarkProject project;
   final RunResult runResult;
-  final VoidCallback onClose;
 
   /// Project-relative path of the test this report belongs to, when known.
   final String? testPath;
@@ -189,6 +186,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         ),
       );
       await _renderReport();
+      if (mounted) ref.invalidate(nextUpProvider(widget.project.path));
     } on EngineApiException catch (e) {
       _setError(e.message);
     } catch (e) {
@@ -207,54 +205,33 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   Widget build(BuildContext context) {
     final c = context.fuzz;
     final busy = _loading || _approving;
-    return Scaffold(
-      backgroundColor: c.surface0,
-      appBar: AppBar(
-        backgroundColor: c.surface2,
-        foregroundColor: c.textPrimary,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        shape: Border(bottom: BorderSide(color: c.border, width: 0.5)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: busy ? null : widget.onClose,
-        ),
-        title: Text('Report: ${widget.runResult.testName}',
-            style: FuzzText.title.copyWith(color: c.textPrimary)),
-        actions: [
-          if (busy)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: c.accentFill),
-              ),
-            ),
-          const HelpButton(HelpTopic.report),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_error != null) ...[
-                  _errorBanner(context, _error!),
+    return LeaveGuard(
+      reason: _approving ? 'Approving captures. This takes a moment.' : null,
+      child: Scaffold(
+        backgroundColor: c.surface0,
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1100),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ScreenHeader(title: 'Report: ${widget.runResult.testName}', busy: busy),
                   const SizedBox(height: FuzzSpace.sm),
+                  if (_error != null) ...[
+                    _errorBanner(context, _error!),
+                    const SizedBox(height: FuzzSpace.sm),
+                  ],
+                  if (_loading)
+                    LinearProgressIndicator(
+                      minHeight: 4,
+                      backgroundColor: c.surface1,
+                      valueColor: AlwaysStoppedAnimation(c.accentFill),
+                    ),
+                  Expanded(child: _body(context)),
                 ],
-                if (_loading)
-                  LinearProgressIndicator(
-                    minHeight: 4,
-                    backgroundColor: c.surface1,
-                    valueColor: AlwaysStoppedAnimation(c.accentFill),
-                  ),
-                Expanded(child: _body(context)),
-              ],
+              ),
             ),
           ),
         ),

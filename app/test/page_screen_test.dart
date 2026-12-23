@@ -14,6 +14,8 @@ import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import 'frame_helpers.dart';
+
 const _base = 'https://site.test/';
 
 Map<String, dynamic> _page(
@@ -152,7 +154,7 @@ Future<void> _newTest(WidgetTester tester) async {
 }
 
 Future<void> _back(WidgetTester tester) async {
-  await tester.tap(find.byIcon(Icons.arrow_back));
+  await goBack(tester);
   await tester.pumpAndSettle();
 }
 
@@ -240,7 +242,7 @@ void main() {
       (tester) async {
     final engine = _Engine([_page('', title: 'Home', fields: 0)]);
     await _openProject(tester, engine);
-    expect(find.text('Pages'), findsOneWidget);
+    expect(onScreen(find.text('Pages')), findsOneWidget);
     expect(find.text('Journey ideas'), findsNothing);
 
     engine.ideas = [];

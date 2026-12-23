@@ -15,6 +15,8 @@ import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import 'frame_helpers.dart';
+
 const _made = '/home/me/Fuzzmark/shop.test/project.json';
 const _old = '/work/shop/project.json';
 
@@ -294,7 +296,7 @@ void main() {
       ),
     ));
     await _pumpFor(tester);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(onScreen(find.text('Settings')));
     await _pumpFor(tester);
     await tester.ensureVisible(find.text('Edit'));
     await tester.tap(find.text('Edit'));

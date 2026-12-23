@@ -183,7 +183,6 @@ void main() {
             'result': {'test_name': 'blog-tour', 'captures': []},
           }),
           testPath: 'tests/blog-tour.json',
-          onClose: () {},
         ),
       ),
     ));

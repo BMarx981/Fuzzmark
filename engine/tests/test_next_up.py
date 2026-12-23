@@ -10,7 +10,8 @@ import pytest
 from PIL import Image
 
 import fuzzmark.verdicts as verdicts_mod
-from fuzzmark.next_up import next_up
+from fuzzmark.driver.flow import parse_test
+from fuzzmark.next_up import is_journey, next_up
 from fuzzmark.project import load_project
 from fuzzmark.server import RouteError, dispatch
 from fuzzmark.verdicts import VerdictCache, cache_path, remember_report
@@ -379,7 +380,8 @@ class TestForms:
         proj = _Project(tmp_path, removed_pages=[f"{BASE}contact"])
         proj.scan([_page(BASE), _page(f"{BASE}contact", parent=BASE, field_count=2,
                                       ctas=[_submit("#c", "#send", "Send")])])
-        assert proj.next() == {"items": [], "more": 0, "marks": {}}
+        out = proj.next()
+        assert (out["items"], out["more"], out["marks"]) == ([], 0, {})
 
 
 class TestLoginAndNeverRun:
@@ -413,7 +415,8 @@ class TestLoginAndNeverRun:
                                          "test": "tests/a.json", "action": "run"}]
 
     def test_a_project_with_nothing_to_do(self, proj: _Project) -> None:
-        assert proj.next() == {"items": [], "more": 0, "marks": {}}
+        out = proj.next()
+        assert (out["items"], out["more"], out["marks"]) == ([], 0, {})
 
 
 class TestOrderAndLimit:
@@ -489,6 +492,78 @@ class TestDefaultBaselines:
                      {"path": path, "result": run, "test": "tests/second.json"})
         assert exc.value.status == 409
         assert "baselines" not in json.loads(Path(path).read_text())
+
+
+def _flow_is_journey(*steps: tuple, name: str = "t") -> bool:
+    keys = {"visit": "url", "capture": "name", "fill": "selector", "submit": "selector",
+            "click": "selector", "check": "selector", "scroll": "to"}
+    flow = []
+    for kind, value in steps:
+        step = {"kind": kind if kind in ("visit", "capture", "fill", "submit", "scroll") else "interact"}
+        if step["kind"] == "interact":
+            step["action"] = kind
+        if kind == "fill":
+            step["value"] = "x"
+        step[keys[kind]] = value
+        flow.append(step)
+    return is_journey(parse_test({"name": name, "flow": flow}))
+
+
+class TestIsJourney:
+    def test_a_test_of_one_form_is_not(self) -> None:
+        assert not _flow_is_journey(("visit", BASE), ("capture", "home"))
+        assert not _flow_is_journey(("visit", BASE), ("fill", "#a"), ("click", "#go"), ("capture", "after"))
+        assert not _flow_is_journey(("visit", BASE), ("capture", "before"), ("fill", "#a"),
+                                    ("submit", "#go"), ("capture", "after"))
+
+    def test_a_click_that_submits_the_form_is_not_moving_on(self) -> None:
+        assert not _flow_is_journey(("visit", BASE), ("capture", "before"), ("fill", "#a"),
+                                    ("check", "#b"), ("click", "#go"), ("capture", "after"))
+
+    def test_moving_between_pages_is(self) -> None:
+        assert _flow_is_journey(("visit", BASE), ("capture", "a"), ("click", "#posts"), ("capture", "b"))
+        assert _flow_is_journey(("visit", BASE), ("visit", BASE + "b"), ("capture", "b"))
+        assert _flow_is_journey(("visit", BASE), ("scroll", "bottom"), ("capture", "a"))
+
+    def test_the_journey_builders_captures_name_a_journey_of_one_page(self) -> None:
+        assert _flow_is_journey(("visit", BASE), ("capture", "blog-tour-1-home"), name="blog tour")
+        assert not _flow_is_journey(("visit", BASE), ("capture", "blog-tour-home"), name="blog tour")
+
+
+class TestSidebar:
+    def test_each_test_says_when_it_ran_and_what_needs_a_look(self, proj: _Project) -> None:
+        for name in ("found", "changed", "clean", "new"):
+            proj.test(name)
+        proj.run("found", outcomes=[{"verdict": "accepted-invalid"}])
+        proj.run("changed", [proj.capture("changed", "a")])
+        proj.run("clean", outcomes=[{"verdict": "pass"}])
+        tests = {t["name"]: t for t in proj.next()["tests"]}
+        assert [n for n, t in tests.items() if t["attention"]] == ["found", "changed"]
+        assert tests["new"] == {"path": "tests/new.json", "name": "new", "journey": False,
+                                "ran_at": None, "attention": False}
+        ran = (proj.root / "runs" / "clean" / "result.json").stat().st_mtime
+        assert tests["clean"]["ran_at"] == ran
+
+    def test_every_test_is_listed_past_the_items_limit(self, proj: _Project) -> None:
+        for i in range(7):
+            proj.test(f"t{i}")
+            proj.run(f"t{i}", outcomes=[{"verdict": "accepted-invalid"}])
+        body = proj.next()
+        assert len(body["items"]) == 5
+        assert sum(t["attention"] for t in body["tests"]) == 7
+
+    def test_a_capture_not_compared_yet_is_not_something_to_look_at(self, proj: _Project) -> None:
+        proj.test("slow")
+        proj.baseline("a")
+        proj.run("slow", [proj.capture("slow", "a", block=True)])
+        body = proj.next(compare_budget_s=0)
+        assert body["items"][0]["unchecked"] == 1
+        assert body["tests"][0]["attention"] is False
+
+    def test_scanned_at_is_when_the_scan_was_saved(self, proj: _Project) -> None:
+        assert proj.next()["scanned_at"] is None
+        proj.scan([_page(BASE)])
+        assert proj.next()["scanned_at"] == (proj.root / "scan.json").stat().st_mtime
 
 
 class TestRoutes:
