@@ -209,30 +209,25 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       reason: _approving ? 'Approving captures. This takes a moment.' : null,
       child: Scaffold(
         backgroundColor: c.surface0,
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1100),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ScreenHeader(title: 'Report: ${widget.runResult.testName}', busy: busy),
-                  const SizedBox(height: FuzzSpace.sm),
-                  if (_error != null) ...[
-                    _errorBanner(context, _error!),
-                    const SizedBox(height: FuzzSpace.sm),
-                  ],
-                  if (_loading)
-                    LinearProgressIndicator(
-                      minHeight: 4,
-                      backgroundColor: c.surface1,
-                      valueColor: AlwaysStoppedAnimation(c.accentFill),
-                    ),
-                  Expanded(child: _body(context)),
-                ],
-              ),
-            ),
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ScreenHeader(title: 'Report: ${widget.runResult.testName}', busy: busy),
+              const SizedBox(height: FuzzSpace.sm),
+              if (_error != null) ...[
+                _errorBanner(context, _error!),
+                const SizedBox(height: FuzzSpace.sm),
+              ],
+              if (_loading)
+                LinearProgressIndicator(
+                  minHeight: 4,
+                  backgroundColor: c.surface1,
+                  valueColor: AlwaysStoppedAnimation(c.accentFill),
+                ),
+              Expanded(child: _body(context)),
+            ],
           ),
         ),
       ),

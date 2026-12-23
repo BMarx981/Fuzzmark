@@ -89,127 +89,122 @@ class _RunScreenState extends ConsumerState<RunScreen> {
           : null,
       child: Scaffold(
         backgroundColor: c.surface0,
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 960),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ScreenHeader(title: testNameOf(widget.testPath), busy: busy),
+                        const SizedBox(height: 2),
+                        Row(
                           children: [
-                            ScreenHeader(title: testNameOf(widget.testPath), busy: busy),
-                            const SizedBox(height: 2),
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(widget.project.name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: FuzzText.caption
-                                          .copyWith(color: c.textSecondary)),
-                                ),
-                                const SizedBox(width: 4),
-                                RevealPath(
-                                  key: const Key('reveal-test'),
-                                  path: resolveInProject(widget.project.path, widget.testPath),
-                                  label: 'Test file',
-                                ),
-                              ],
+                            Flexible(
+                              child: Text(widget.project.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: FuzzText.caption
+                                      .copyWith(color: c.textSecondary)),
+                            ),
+                            const SizedBox(width: 4),
+                            RevealPath(
+                              key: const Key('reveal-test'),
+                              path: resolveInProject(widget.project.path, widget.testPath),
+                              label: 'Test file',
                             ),
                           ],
                         ),
-                      ),
-                      Row(
-                        children: [
-                          Tooltip(
-                            message: _headed
-                                ? 'A visible Chromium window opens so you can '
-                                    'watch the run. Clicks are slowed slightly '
-                                    'so they are easy to follow.'
-                                : 'The run is headless — faster, but you cannot '
-                                    'see what is happening.',
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _headed
-                                      ? Icons.visibility
-                                      : Icons.visibility_off,
-                                  size: 16,
-                                  color: c.textSecondary,
-                                ),
-                                const SizedBox(width: 6),
-                                Text('Watch run',
-                                    style: FuzzText.label
-                                        .copyWith(color: c.textSecondary)),
-                              ],
+                      ],
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Tooltip(
+                        message: _headed
+                            ? 'A visible Chromium window opens so you can '
+                                'watch the run. Clicks are slowed slightly '
+                                'so they are easy to follow.'
+                            : 'The run is headless — faster, but you cannot '
+                                'see what is happening.',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _headed
+                                  ? Icons.visibility
+                                  : Icons.visibility_off,
+                              size: 16,
+                              color: c.textSecondary,
                             ),
-                          ),
-                          Switch(
-                            value: _headed,
-                            onChanged:
-                                busy ? null : (v) => setState(() => _headed = v),
-                          ),
-                          const SizedBox(width: 12),
-                          if (busy)
-                            OutlinedButton.icon(
-                              onPressed: state.handle == null ? null : _cancel,
-                              icon: const Icon(Icons.stop_circle_outlined),
-                              label: const Text('Cancel'),
-                            ),
-                          if (!busy && result != null) ...[
-                            OutlinedButton.icon(
-                              onPressed: () => widget.onOpenReport(result),
-                              icon: const Icon(Icons.assessment_outlined),
-                              label: const Text('View report'),
-                            ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
+                            Text('Watch run',
+                                style: FuzzText.label
+                                    .copyWith(color: c.textSecondary)),
                           ],
-                          if (!busy)
-                            FilledButton.icon(
-                              onPressed: _run,
-                              icon: const Icon(Icons.play_arrow),
-                              label: Text(
-                                  result == null ? 'Run test' : 'Re-run'),
-                            ),
-                        ],
+                        ),
                       ),
+                      Switch(
+                        value: _headed,
+                        onChanged:
+                            busy ? null : (v) => setState(() => _headed = v),
+                      ),
+                      const SizedBox(width: 12),
+                      if (busy)
+                        OutlinedButton.icon(
+                          onPressed: state.handle == null ? null : _cancel,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                          label: const Text('Cancel'),
+                        ),
+                      if (!busy && result != null) ...[
+                        OutlinedButton.icon(
+                          onPressed: () => widget.onOpenReport(result),
+                          icon: const Icon(Icons.assessment_outlined),
+                          label: const Text('View report'),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      if (!busy)
+                        FilledButton.icon(
+                          onPressed: _run,
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text(
+                              result == null ? 'Run test' : 'Re-run'),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  if (busy) _progressBar(context, state),
-                  if (state.errorMessage != null) ...[
-                    const SizedBox(height: FuzzSpace.sm),
-                    FuzzErrorBanner(message: state.errorMessage!),
-                  ],
-                  if (state.attached) ...[
-                    const SizedBox(height: FuzzSpace.sm),
-                    _statusBanner(
-                      context,
-                      icon: Icons.smart_toy_outlined,
-                      text: busy
-                          ? 'Claude started this run. You are watching it live.'
-                          : 'Claude started this run.',
-                    ),
-                  ],
-                  if (state.phase == RunPhase.cancelled) ...[
-                    const SizedBox(height: FuzzSpace.sm),
-                    _statusBanner(
-                      context,
-                      icon: Icons.stop_circle_outlined,
-                      text: 'Run cancelled',
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Expanded(child: _resultBody(context, state)),
                 ],
               ),
-            ),
+              const SizedBox(height: 12),
+              if (busy) _progressBar(context, state),
+              if (state.errorMessage != null) ...[
+                const SizedBox(height: FuzzSpace.sm),
+                FuzzErrorBanner(message: state.errorMessage!),
+              ],
+              if (state.attached) ...[
+                const SizedBox(height: FuzzSpace.sm),
+                _statusBanner(
+                  context,
+                  icon: Icons.smart_toy_outlined,
+                  text: busy
+                      ? 'Claude started this run. You are watching it live.'
+                      : 'Claude started this run.',
+                ),
+              ],
+              if (state.phase == RunPhase.cancelled) ...[
+                const SizedBox(height: FuzzSpace.sm),
+                _statusBanner(
+                  context,
+                  icon: Icons.stop_circle_outlined,
+                  text: 'Run cancelled',
+                ),
+              ],
+              const SizedBox(height: 12),
+              Expanded(child: _resultBody(context, state)),
+            ],
           ),
         ),
       ),

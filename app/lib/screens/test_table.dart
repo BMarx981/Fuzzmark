@@ -1,0 +1,166 @@
+import 'package:flutter/material.dart';
+
+import '../api/client.dart';
+import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_verdicts.dart';
+import '../theme/fuzzmark_widgets.dart';
+import 'paths.dart';
+import 'project_sidebar.dart';
+
+/// What a test is, in words: `Form · 15 variants`, `Journey · 7 captures`.
+String testKindLabel(ProjectTestFacts test) {
+  String some(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';
+  final kind = switch (test.kind) { 'journey' => 'Journey', 'form' => 'Form', _ => 'Page' };
+  if (test.variants > 0) return '$kind · ${some(test.variants, 'variant')}';
+  if (test.journey) return '$kind · ${some(test.captures, 'capture')}';
+  return kind;
+}
+
+/// A latest run as badges: what went wrong first, then what waits; one green
+/// badge when there is neither.
+List<Widget> resultBadges(BuildContext context, TestRunSummary r) {
+  String some(int n, String one, [String? many]) => n == 1 ? '1 $one' : '$n ${many ?? '${one}s'}';
+  final badges = [
+    if (r.security > 0)
+      VerdictBadge.outcome(context, 'script-executed', text: some(r.security, 'security finding')),
+    if (r.findings > 0)
+      VerdictBadge.outcome(context, 'accepted-invalid', text: some(r.findings, 'finding')),
+    if (r.failedChecks > 0)
+      VerdictBadge.outcome(context, 'assertion-failed', text: some(r.failedChecks, 'failed check')),
+    if (r.stopped > 0) VerdictBadge.outcome(context, 'stopped', text: '${r.stopped} stopped early'),
+    if (r.review > 0)
+      VerdictBadge.visual(context, 'content-change', text: '${r.review} to review'),
+    if (r.unchecked > 0)
+      VerdictBadge.outcome(context, 'undetermined', text: '${r.unchecked} not compared yet'),
+    if (r.skipped > 0) VerdictBadge.outcome(context, 'undetermined', text: '${r.skipped} not run'),
+  ];
+  return badges.isEmpty ? [VerdictBadge.visual(context, 'pass', text: 'All pass')] : badges;
+}
+
+/// Tests with their kind, latest result, and when they ran. Overview, Tests,
+/// Journeys, Runs, and a page's screen all list theirs this way.
+class TestTable extends StatelessWidget {
+  const TestTable({
+    super.key,
+    required this.tests,
+    required this.facts,
+    required this.onOpen,
+    this.onRun,
+  });
+
+  /// Project-relative paths, in the order to show.
+  final List<String> tests;
+
+  /// What the engine says of each test; null until it has answered. A test
+  /// it leaves out then has a file that can't be read.
+  final List<ProjectTestFacts>? facts;
+
+  /// Opens a test's latest result, or its run screen when it has none.
+  final ValueChanged<String> onOpen;
+
+  /// Opens a test's run screen; without it the rows have no Run button.
+  final ValueChanged<String>? onRun;
+
+  static const _whenWidth = 116.0;
+  static const _actionWidth = 84.0;
+
+  /// Below this the time joins the kind, under the name.
+  static const _narrow = 560.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final byPath = {for (final f in facts ?? const <ProjectTestFacts>[]) f.path: f};
+    final now = DateTime.now();
+    return LayoutBuilder(builder: (context, box) {
+      final wide = box.maxWidth >= _narrow;
+      Widget row(Widget test, Widget result, Widget when, Widget action) => Row(children: [
+            Expanded(flex: 5, child: test),
+            const SizedBox(width: FuzzSpace.md),
+            Expanded(flex: 4, child: result),
+            if (wide) ...[
+              const SizedBox(width: FuzzSpace.md),
+              SizedBox(width: _whenWidth, child: when),
+            ],
+            const SizedBox(width: FuzzSpace.sm),
+            SizedBox(
+              width: onRun == null ? 18 : _actionWidth,
+              child: Align(alignment: Alignment.centerRight, child: action),
+            ),
+          ]);
+      Widget head(String text) => Text(text, style: FuzzText.caption.copyWith(color: c.textMuted));
+      return FuzzListCard(children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: FuzzSpace.lg, vertical: FuzzSpace.sm),
+          child: row(head('Test'), head('Latest result'), head('Last run'), const SizedBox.shrink()),
+        ),
+        for (final path in tests)
+          InkWell(
+            key: Key('test-$path'),
+            onTap: () => onOpen(path),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: FuzzSpace.lg, vertical: 10),
+              child: row(
+                _name(context, path, byPath[path], wide ? null : now),
+                _result(context, byPath[path]),
+                Text(
+                  switch (byPath[path]?.ranAt) { final at? => agoLabel(at, now), null => '' },
+                  style: FuzzText.label.copyWith(color: c.textSecondary),
+                ),
+                switch (onRun) {
+                  final run? => OutlinedButton(
+                      key: Key('run-$path'),
+                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: () => run(path),
+                      child: const Text('Run…'),
+                    ),
+                  null => Icon(Icons.chevron_right, size: 18, color: c.textMuted),
+                },
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+
+  Widget _name(BuildContext context, String path, ProjectTestFacts? test, DateTime? now) {
+    final c = context.fuzz;
+    final under = [
+      if (test != null) testKindLabel(test),
+      if (test?.ranAt case final at? when now != null) agoLabel(at, now),
+    ].join(' · ');
+    return Tooltip(
+      message: path,
+      waitDuration: const Duration(milliseconds: 600),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            test?.name ?? testNameOf(path),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: FuzzText.heading.copyWith(color: c.textPrimary),
+          ),
+          if (under.isNotEmpty)
+            Text(
+              under,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: FuzzText.caption.copyWith(color: c.textMuted),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _result(BuildContext context, ProjectTestFacts? test) {
+    final c = context.fuzz;
+    Widget note(String text) => Text(text, style: FuzzText.label.copyWith(color: c.textMuted));
+    if (test == null) return facts == null ? const SizedBox.shrink() : note('Its file can\'t be read');
+    if (test.ranAt == null) return note('Never run');
+    return switch (test.result) {
+      final r? => Wrap(spacing: 6, runSpacing: 4, children: resultBadges(context, r)),
+      null => const SizedBox.shrink(),
+    };
+  }
+}

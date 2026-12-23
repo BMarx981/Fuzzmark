@@ -23,6 +23,8 @@ import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import '../test/frame_helpers.dart';
+
 const _bin = String.fromEnvironment('FUZZMARK_BIN');
 const _shots = String.fromEnvironment('FUZZMARK_SHOTS');
 
@@ -160,11 +162,12 @@ void main() {
     await tester.pump();
 
     await _scan(tester);
+    await openSection(tester, 'pages');
     await _waitFor(tester, find.textContaining('1 page asked for a login'));
     await _waitFor(tester, find.byKey(const Key('scan-open')));
     await _shot(tester, '1-anonymous');
 
-    await tester.tap(find.text('Log in…'));
+    await tester.tap(find.byKey(const Key('note-log-in')));
     await _waitFor(tester, find.text('Open browser'));
     await tester.enterText(find.widgetWithText(TextField, 'Login page'), '${base}login');
     await tester.pump();
@@ -174,7 +177,7 @@ void main() {
     await _shot(tester, '3-waiting');
     await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
     await tester.tap(find.text('I\'m logged in'));
-    await _waitFor(tester, find.text('Login saved'));
+    await _waitFor(tester, find.textContaining('Login saved'));
 
     final saved = jsonDecode(projectFile.readAsStringSync()) as Map<String, dynamic>;
     expect(saved['login_landing'], '${base}account');

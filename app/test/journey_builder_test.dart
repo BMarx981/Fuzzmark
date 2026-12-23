@@ -969,6 +969,7 @@ void main() {
           page: ScannedPage.fromJson({'url': '$_site/posts', 'depth': 1, 'title': 'Posts'}),
           onNewTest: () {},
           onRunTest: (_) {},
+          onOpenTest: (_) {},
           onStartJourney: () => started++,
         ),
       ),

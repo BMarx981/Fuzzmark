@@ -4,9 +4,10 @@
 latest run, captures in it that need review, forms no test submits, pages
 that need a login, and tests that have never run. Each item says what to
 do about it in `action`. `marks` tags the scan's pages the same items are
-about, so the page tree can show them. `tests` and `scanned_at` are what the
-app's sidebar counts: each test with whether it is a journey, when it last
-ran, and whether that run has something to look at, and when the saved scan
+about, so the page tree can show them. Findings and captures to review are
+listed with the latest run first. `tests` and `scanned_at` are what the app's
+sidebar counts and its lists of tests show: each test with what kind it is,
+when it last ran, and what that run has to look at, and when the saved scan
 was written. Both times are the files' own, so nothing more is saved.
 
 A test's latest run is `runs/<test-stem>/result.json`, where the run job
@@ -39,7 +40,7 @@ from typing import Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
 from .driver import INTERACT, SUBMIT, VISIT, Test, load_test
-from .driver.models import CAPTURE, CLICK, FILL, SCROLL
+from .driver.models import ASSERTION_FAILED, CAPTURE, CLICK, FILL, SCROLL
 from .naming import safe_name
 from .project import DEFAULT_BASELINES_DIR, Project
 from .report.models import FINDING_VERDICTS
@@ -62,6 +63,10 @@ OPEN_REPORT = "open-report"
 TEST_FORM = "test-form"
 LOG_IN = "log-in"
 RUN = "run"
+
+JOURNEY_KIND = "journey"
+FORM_KIND = "form"
+PAGE_KIND = "page"
 
 MARK_FINDING = "finding"
 MARK_REVIEW = "review"
@@ -117,6 +122,15 @@ def is_journey(test: Test) -> bool:
                 return True
             captured = True
     return visits > 1
+
+
+def kind_of(test: Test) -> str:
+    """`journey`, `form` for a test that fills or submits one, or `page`."""
+    if is_journey(test):
+        return JOURNEY_KIND
+    if any(step.kind in (FILL, SUBMIT) for step in test.flow):
+        return FORM_KIND
+    return PAGE_KIND
 
 
 def _plural(n: int, one: str, many: Optional[str] = None) -> str:
@@ -222,6 +236,24 @@ def _finding_count(run: dict) -> int:
     return len(outcomes) + len(run.get("security_findings") or ())
 
 
+def _result(run: dict, review: int, unchecked: int) -> dict:
+    """A run in counts: what went wrong in it, what waits, and what never ran."""
+
+    def items(key: str) -> list[dict]:
+        return [i for i in run.get(key) or () if isinstance(i, dict)]
+
+    security = len(run.get("security_findings") or ())
+    return {
+        "security": security,
+        "findings": _finding_count(run) - security,
+        "failed_checks": sum(a.get("verdict") == ASSERTION_FAILED for a in items("assertions")),
+        "stopped": len(items("stops")),
+        "review": review,
+        "unchecked": unchecked,
+        "skipped": len(items("skipped_runs")),
+    }
+
+
 def _review_counts(
     run: dict, baselines: Path, cache: VerdictCache, deadline: float
 ) -> tuple[int, int]:
@@ -239,6 +271,14 @@ def _review_counts(
         else:
             review += 1
     return review, unchecked
+
+
+def _needs_a_look(result: Optional[dict]) -> bool:
+    """Whether a run went wrong or has captures to review. Captures not
+    compared yet and contexts that never ran are not a reason to look."""
+    return result is not None and any(
+        result[key] for key in ("security", "findings", "failed_checks", "stopped", "review")
+    )
 
 
 def _forms(pages: list[dict]) -> list[dict]:
@@ -325,9 +365,10 @@ def next_up(
             if page is not None:
                 marks.setdefault(page, set()).add(tag)
 
-    attention: set[str] = set()
+    results: dict[str, dict] = {}
     items: list[dict] = []
-    for info in tests:
+    latest_first = sorted(tests, key=lambda info: -(info.ran_at or 0))
+    for info in latest_first:
         if info.run is None:
             continue
         n = _finding_count(info.run)
@@ -342,17 +383,15 @@ def next_up(
                 }
             )
             mark(info.urls(), MARK_FINDING)
-            attention.add(info.rel)
 
     baselines = project.baselines_resolved or (project.source_dir / DEFAULT_BASELINES_DIR)
-    for info in tests:
+    for info in latest_first:
         if info.run is None:
             continue
         review, unchecked = _review_counts(info.run, baselines, cache, deadline)
+        results[info.rel] = _result(info.run, review, unchecked)
         if not review and not unchecked:
             continue
-        if review:
-            attention.add(info.rel)
         if review and unchecked:
             title = (
                 f"{_plural(review, 'capture')} to review in {info.name}, "
@@ -437,9 +476,13 @@ def next_up(
             {
                 "path": info.rel,
                 "name": info.name,
+                "kind": kind_of(info.test),
                 "journey": is_journey(info.test),
+                "variants": len(info.test.variants),
+                "captures": sum(step.kind == CAPTURE for step in info.test.flow),
                 "ran_at": info.ran_at,
-                "attention": info.rel in attention,
+                "attention": _needs_a_look(results.get(info.rel)),
+                "result": results.get(info.rel),
             }
             for info in tests
         ],

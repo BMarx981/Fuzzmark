@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -539,10 +540,56 @@ class TestSidebar:
         proj.run("clean", outcomes=[{"verdict": "pass"}])
         tests = {t["name"]: t for t in proj.next()["tests"]}
         assert [n for n, t in tests.items() if t["attention"]] == ["found", "changed"]
-        assert tests["new"] == {"path": "tests/new.json", "name": "new", "journey": False,
-                                "ran_at": None, "attention": False}
+        assert tests["new"] == {"path": "tests/new.json", "name": "new", "kind": "page", "journey": False,
+                                "variants": 0, "captures": 1, "ran_at": None, "attention": False,
+                                "result": None}
         ran = (proj.root / "runs" / "clean" / "result.json").stat().st_mtime
         assert tests["clean"]["ran_at"] == ran
+
+    def test_a_result_counts_what_went_wrong_and_what_waits(self, proj: _Project) -> None:
+        proj.test("t")
+        proj.run(
+            "t",
+            [proj.capture("t", "a"), proj.capture("t", "b")],
+            outcomes=[{"verdict": "accepted-invalid"}, {"verdict": "pass"}],
+            security_findings=[{"oracle": "script-executed"}, {"oracle": "markup-injected"}],
+            assertions=[{"verdict": "pass"}, {"verdict": "assertion-failed"}],
+            stops=[{"step_index": 1}],
+            skipped_runs=[{"reason": "rate-limit"}],
+        )
+        assert proj.next()["tests"][0]["result"] == {
+            "security": 2, "findings": 1, "failed_checks": 1, "stopped": 1,
+            "review": 2, "unchecked": 0, "skipped": 1,
+        }
+
+    @pytest.mark.parametrize("extra, attention", [
+        ({"assertions": [{"verdict": "assertion-failed"}]}, True),
+        ({"stops": [{"step_index": 1}]}, True),
+        ({"assertions": [{"verdict": "pass"}]}, False),
+        ({"skipped_runs": [{"reason": "rate-limit"}]}, False),
+    ])
+    def test_a_failed_check_or_a_stopped_flow_needs_a_look(self, proj: _Project, extra, attention) -> None:
+        proj.test("t")
+        proj.run("t", **extra)
+        assert proj.next()["tests"][0]["attention"] is attention
+
+    def test_kinds_and_sizes(self, proj: _Project) -> None:
+        proj.test("page")
+        proj.test("form", [{"kind": "visit", "url": BASE}, {"kind": "fill", "selector": "#a", "value": "x"},
+                           {"kind": "submit", "selector": "#go"}, {"kind": "capture", "name": "form-after"}])
+        proj.test("tour", [{"kind": "visit", "url": BASE}, {"kind": "capture", "name": "tour-1-home"},
+                           {"kind": "visit", "url": BASE + "b"}, {"kind": "capture", "name": "tour-2-b"}])
+        assert [(t["kind"], t["journey"], t["captures"]) for t in proj.next()["tests"]] == [
+            ("page", False, 1), ("form", False, 1), ("journey", True, 2)]
+
+    def test_the_latest_run_comes_first(self, proj: _Project) -> None:
+        for name, at in (("old", 1000), ("new", 3000), ("mid", 2000)):
+            proj.test(name)
+            proj.run(name, [proj.capture(name, f"{name}-home")], outcomes=[{"verdict": "accepted-invalid"}])
+            os.utime(proj.root / "runs" / name / "result.json", (at, at))
+        items = proj.next(limit=10)["items"]
+        assert [(i["kind"], i["test"]) for i in items] == [
+            (kind, f"tests/{name}.json") for kind in ("findings", "review") for name in ("new", "mid", "old")]
 
     def test_every_test_is_listed_past_the_items_limit(self, proj: _Project) -> None:
         for i in range(7):

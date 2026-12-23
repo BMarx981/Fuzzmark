@@ -120,7 +120,7 @@ void main() {
     });
   });
 
-  testWidgets('pages show their fields and tests; other tests are apart',
+  testWidgets('pages show their fields and tests; a test on none is under Tests',
       (tester) async {
     await _pump(
       tester,
@@ -133,6 +133,7 @@ void main() {
       ],
       tests: ['tests/contact.json', 'tests/old.json'],
     );
+    await openSection(tester, 'pages');
     expect(find.text('4 pages · 2 with form fields'), findsOneWidget);
     expect(find.text('no fields'), findsOneWidget);
     expect(find.text('4 fields'), findsOneWidget);
@@ -141,27 +142,27 @@ void main() {
     expect(find.text('/contact'), findsOneWidget);
     expect(find.text('/search?q=1'), findsOneWidget);
 
-    final other = tester.getTopLeft(find.text('Other tests')).dy;
-    expect(tester.getTopLeft(find.text('tests/contact.json')).dy, lessThan(other));
-    expect(tester.getTopLeft(find.text('tests/old.json')).dy, greaterThan(other));
+    expect(find.text('tests/contact.json'), findsOneWidget);
+    expect(find.text('tests/old.json'), findsNothing);
 
     await tester.tap(find.byTooltip('Run test').first);
     await tester.pumpAndSettle();
     expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath,
         'tests/contact.json');
+
+    await openSection(tester, 'tests');
+    expect(find.byKey(const Key('test-tests/contact.json')), findsOneWidget);
+    expect(find.byKey(const Key('test-tests/old.json')), findsOneWidget);
   });
 
   testWidgets('a scan without counts asks for a re-scan instead of saying zero',
       (tester) async {
     await _pump(tester, () => [_page('', title: 'Home')]);
+    expect(find.text('No tests yet'), findsOneWidget);
+    await openSection(tester, 'pages');
     expect(find.textContaining('re-scan to see which have form fields'),
         findsOneWidget);
     expect(find.text('no fields'), findsNothing);
-    expect(find.textContaining('No tests yet'), findsOneWidget);
-    expect(tester.getTopLeft(find.byKey(const Key('no-tests'))).dy,
-        greaterThan(tester.getTopLeft(onScreen(find.text('Pages'))).dy),
-        reason: 'the hint sits under the pages, where tests would be');
-    expect(find.text('Other tests'), findsNothing);
   });
 
   testWidgets('tests stay reachable when the scan cannot be read',
@@ -172,8 +173,9 @@ void main() {
       () => broken ? null : [_page('', title: 'Home', tests: ['tests/a.json'])],
       tests: ['tests/a.json'],
     );
+    expect(find.byKey(const Key('test-tests/a.json')), findsOneWidget);
+    await openSection(tester, 'pages');
     expect(find.text('scan file not found'), findsOneWidget);
-    expect(find.text('tests/a.json'), findsOneWidget);
 
     broken = false;
     await tester.tap(find.text('Try again'));
@@ -188,7 +190,9 @@ void main() {
     await _pump(tester, () => fail('asked for pages'),
         scan: null, tests: ['tests/a.json']);
     expect(find.text('No pages yet'), findsOneWidget);
-    expect(find.text('tests/a.json'), findsOneWidget);
+    expect(find.byKey(const Key('test-tests/a.json')), findsOneWidget);
+    await openSection(tester, 'pages');
+    expect(find.text('No pages yet'), findsOneWidget);
   });
 
   testWidgets('a long site scrolls, and deep pages keep their title',
@@ -200,26 +204,33 @@ void main() {
             parent: i == 1 ? '' : 'p${i - 1}', title: 'Page $i', fields: 1),
     ];
     await _pump(tester, () => pages);
+    await openSection(tester, 'pages');
     await tester.scrollUntilVisible(find.text('Page 59'), 400,
-        scrollable: find.byType(Scrollable).first);
+        scrollable: onScreen(find.byType(Scrollable)).first);
     expect(tester.getSize(find.text('Page 59')).width, greaterThan(40));
   });
 
-  testWidgets('settings start closed and open with everything in them',
+  testWidgets('settings hold the environment, the login, the scan, and the files',
       (tester) async {
     await _pump(tester, () => [_page('')]);
     expect(find.text('Vendor sandboxes'), findsNothing);
-    await tester.tap(onScreen(find.text('Settings')));
-    await tester.pumpAndSettle();
+    await openSection(tester, 'settings');
+    expect(find.text('at most 50 pages · the rest at their defaults'), findsOneWidget);
+    expect(onScreen(find.byType(FilledButton)), findsNothing);
     for (final label in [
       'Environment',
       'Success signal',
       'Vendor sandboxes',
-      'Login',
+      'Not logged in',
+      'Scan starts at',
+      'Scan settings',
       'Project file',
       'Scan file',
     ]) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
+    await tester.tap(find.byKey(const Key('settings-scan')));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan the site'), findsOneWidget);
   });
 }

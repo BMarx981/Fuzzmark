@@ -81,6 +81,7 @@ Future<void> _waitFor(WidgetTester tester, Finder finder,
   final end = DateTime.now().add(Duration(seconds: seconds));
   while (finder.evaluate().isEmpty != gone) {
     if (DateTime.now().isAfter(end)) {
+      if (_shots.isNotEmpty) await _shot(tester, 'timed-out');
       fail('timed out after ${seconds}s waiting for $finder${gone ? ' to go' : ''}');
     }
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
@@ -244,6 +245,7 @@ void main() {
     await _settle(tester);
 
     _phase('add a page');
+    await openSection(tester, 'pages');
     await _tap(tester, find.byKey(const Key('add-page')));
     await _waitFor(tester, find.byKey(const Key('add-page-url')));
     await tester.enterText(find.byKey(const Key('add-page-url')), '/spring');
@@ -253,30 +255,25 @@ void main() {
     await _waitFor(tester, find.byKey(Key('source-added-$base/spring')), seconds: 60);
     await _waitFor(tester, find.byKey(const Key('scan-status')), gone: true);
     await _settle(tester);
+    await _shot(tester, 'pages');
+    await openSection(tester, 'overview');
     await _helpAt(tester, HelpTopic.project, shot: 'help');
-    await _shot(tester, 'project');
 
     _phase('login and settings');
-    await _tap(tester, find.text('Log in…').first);
+    await openSection(tester, 'settings');
+    await _tap(tester, find.text('Log in…'));
     await _waitFor(tester, find.text('Log in to the site'));
     await _shot(tester, 'login', crop: _card(AlertDialog));
     await _tap(tester, find.text('Cancel'));
     await _settle(tester);
-    await _tap(tester, onScreen(find.text('Settings')));
-    await _settle(tester);
-    await _tap(tester, find.widgetWithText(TextButton, 'Edit'));
+    await _tap(tester, find.byKey(const Key('settings-edit')));
     await _waitFor(tester, find.text('Project settings'));
     await _shot(tester, 'project-settings', crop: _card(AlertDialog));
     await _tap(tester, find.text('Cancel'));
     await _settle(tester);
-    await _tap(tester, onScreen(find.text('Settings')));
-    await _settle(tester);
 
     _phase('journey builder');
-    for (var i = 0; i < 4 && find.text('New journey').evaluate().isEmpty; i++) {
-      await _back(tester);
-    }
-    await _waitFor(tester, find.text('New journey'));
+    await openSection(tester, 'journeys');
     await _tap(tester, find.text('New journey'));
     await _at(tester, '/');
     await tester.enterText(find.widgetWithText(TextField, 'Journey name'), 'order-journey');
@@ -299,6 +296,7 @@ void main() {
     await _settle(tester);
 
     _phase('page');
+    await openSection(tester, 'pages');
     await _tap(tester, find.text('/contact').first);
     await _waitFor(tester, find.text('Test this form'));
     await _helpAt(tester, HelpTopic.page);
@@ -389,10 +387,10 @@ void main() {
     await _settle(tester);
 
     _phase('projects again');
-    for (var i = 0; i < 4 && find.text('New journey').evaluate().isEmpty; i++) {
-      await _back(tester);
-    }
-    await _waitFor(tester, find.text('New journey'));
+    await openSection(tester, 'overview');
+    await _waitFor(tester, find.text('Review'));
+    await _settle(tester);
+    await _shot(tester, 'project');
     await _back(tester);
     await _waitFor(tester, find.text('Recent projects'));
     await _shot(tester, 'projects');

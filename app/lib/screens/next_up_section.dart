@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
+import '../theme/fuzzmark_widgets.dart';
+import 'project_sidebar.dart';
 
-/// The project's next things to do, numbered, each with the button that
-/// does it. The engine orders them: findings, captures to review, forms no
-/// test submits, pages that need a login, and tests never run.
+/// The project's next things to do as cards, the most urgent first, each
+/// with the button that does it. The engine orders them: findings, captures
+/// to review, forms no test submits, pages that need a login, and tests never
+/// run.
 class NextUpSection extends StatelessWidget {
   const NextUpSection({
     super.key,
@@ -23,90 +26,109 @@ class NextUpSection extends StatelessWidget {
   final ValueChanged<NextUpItem> onAction;
   final bool loading;
 
+  /// The narrowest a card gets before the cards take one column fewer.
+  static const _cardWidth = 260.0;
+
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final next = this.next;
     return Column(
       key: const Key('next-up'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('Next up', style: FuzzText.title.copyWith(color: c.textPrimary)),
         const SizedBox(height: FuzzSpace.sm),
-        Container(
-          decoration: BoxDecoration(
-            color: c.surface2,
-            borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-            border: Border.all(color: c.border, width: 0.5),
+        switch (next) {
+          null when loading => const FuzzListCard(
+              children: [
+                Padding(
+                  padding: EdgeInsets.all(FuzzSpace.lg),
+                  child: Center(
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          null => _note(context, 'Could not read what to do next.'),
+          NextUp(items: []) when scanning => _note(
+              context,
+              'Forms to test show up here once the scan is done.',
+              key: const Key('next-scanning'),
+            ),
+          NextUp(items: []) => _note(
+              context,
+              'Nothing waiting: no findings, captures to review, or untested '
+              'forms.',
+              key: const Key('next-empty'),
+            ),
+          final next => _cards(next),
+        },
+        if (next case NextUp(:final more) when more > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: FuzzSpace.sm),
+            child: Text(
+              more == 1 ? '1 more after these' : '$more more after these',
+              key: const Key('next-more'),
+              style: FuzzText.caption.copyWith(color: c.textMuted),
+            ),
           ),
-          child: next == null
-              ? Padding(
-                  padding: const EdgeInsets.all(FuzzSpace.md),
-                  child: loading
-                      ? const Center(
-                          child: SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : Text(
-                          'Could not read what to do next.',
-                          style: FuzzText.caption.copyWith(color: c.textMuted),
-                        ),
-                )
-              : next.items.isEmpty && scanning
-              ? Padding(
-                  key: const Key('next-scanning'),
-                  padding: const EdgeInsets.all(FuzzSpace.md),
-                  child: Text(
-                    'Forms to test show up here as the scan finds them.',
-                    style: FuzzText.body.copyWith(color: c.textSecondary),
-                  ),
-                )
-              : next.items.isEmpty
-              ? Padding(
-                  key: const Key('next-empty'),
-                  padding: const EdgeInsets.all(FuzzSpace.md),
-                  child: Text(
-                    'Nothing waiting: no findings, captures to review, or '
-                    'untested forms.',
-                    style: FuzzText.body.copyWith(color: c.textSecondary),
-                  ),
-                )
-              : Column(
+      ],
+    );
+  }
+
+  Widget _note(BuildContext context, String text, {Key? key}) => FuzzListCard(
+        key: key,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(FuzzSpace.lg),
+            child: Text(
+              text,
+              style: FuzzText.body.copyWith(color: context.fuzz.textSecondary),
+            ),
+          ),
+        ],
+      );
+
+  /// Up to three cards to a row; the cards of a row are as tall as its
+  /// tallest.
+  Widget _cards(NextUp next) => LayoutBuilder(builder: (context, box) {
+        const gap = FuzzSpace.lg;
+        final columns = ((box.maxWidth + gap) / (_cardWidth + gap)).floor().clamp(1, 3);
+        final ranAt = {for (final t in next.tests) t.path: t.ranAt};
+        final items = next.items;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var start = 0; start < items.length; start += columns) ...[
+              if (start > 0) const SizedBox(height: gap),
+              IntrinsicHeight(
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (i, item) in next.items.indexed) ...[
-                      if (i > 0) Divider(height: 1, color: c.border),
-                      _ItemRow(
-                        index: i,
-                        item: item,
-                        onAction: () => onAction(item),
-                      ),
-                    ],
-                    if (next.more > 0) ...[
-                      Divider(height: 1, color: c.border),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: FuzzSpace.md,
-                          vertical: FuzzSpace.sm,
-                        ),
-                        child: Text(
-                          next.more == 1
-                              ? '1 more after these'
-                              : '${next.more} more after these',
-                          key: const Key('next-more'),
-                          style: FuzzText.caption.copyWith(color: c.textMuted),
-                        ),
+                    for (var i = start; i < start + columns; i++) ...[
+                      if (i > start) const SizedBox(width: gap),
+                      Expanded(
+                        child: i < items.length
+                            ? _ItemCard(
+                                index: i,
+                                item: items[i],
+                                ranAt: ranAt[items[i].test],
+                                onAction: () => onAction(items[i]),
+                              )
+                            : const SizedBox.shrink(),
                       ),
                     ],
                   ],
                 ),
-        ),
-      ],
-    );
-  }
+              ),
+            ],
+          ],
+        );
+      });
 }
 
 /// The button label for an item's action.
@@ -126,50 +148,74 @@ IconData _icon(String kind) => switch (kind) {
   _ => Icons.play_circle_outline,
 };
 
-class _ItemRow extends StatelessWidget {
-  const _ItemRow({
+String _kindLabel(String kind) => switch (kind) {
+  'findings' => 'Findings',
+  'review' => 'Visual changes',
+  'untested-form' => 'Form without a test',
+  'login' => 'Login',
+  'never-run' => 'Never run',
+  _ => 'To do',
+};
+
+class _ItemCard extends StatelessWidget {
+  const _ItemCard({
     required this.index,
     required this.item,
+    required this.ranAt,
     required this.onAction,
   });
 
   final int index;
   final NextUpItem item;
+
+  /// When the item's test last ran, if it is about one that has.
+  final DateTime? ranAt;
   final VoidCallback onAction;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final color = item.kind == 'findings' ? c.dangerText : c.textSecondary;
-    return Padding(
+    final color = switch (item.kind) {
+      'findings' => c.dangerText,
+      'review' => c.warningText,
+      _ => c.textPrimary,
+    };
+    final about = [
+      _kindLabel(item.kind),
+      if (ranAt case final at?) agoLabel(at, DateTime.now()),
+    ].join(' · ');
+    return Container(
       key: Key('next-item-$index'),
-      padding: const EdgeInsets.fromLTRB(
-        FuzzSpace.md,
-        FuzzSpace.sm,
-        FuzzSpace.sm,
-        FuzzSpace.sm,
+      padding: const EdgeInsets.fromLTRB(FuzzSpace.lg, FuzzSpace.lg, FuzzSpace.lg, FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 18,
-            child: Text(
-              '${index + 1}',
-              style: FuzzText.caption.copyWith(color: c.textMuted),
-            ),
+          Row(
+            children: [
+              Icon(_icon(item.kind), size: 16, color: c.textMuted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  about,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                ),
+              ),
+            ],
           ),
-          Icon(_icon(item.kind), size: 18, color: color),
-          const SizedBox(width: FuzzSpace.sm),
-          Expanded(
-            child: Text(
-              item.title,
-              style: FuzzText.body.copyWith(color: c.textPrimary),
-            ),
-          ),
-          const SizedBox(width: FuzzSpace.sm),
-          TextButton(
+          const SizedBox(height: 6),
+          Text(item.title, style: FuzzText.title.copyWith(color: color)),
+          const SizedBox(height: FuzzSpace.md),
+          const Spacer(),
+          OutlinedButton(
             key: Key('next-action-$index'),
-            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: onAction,
             child: Text(nextActionLabel(item)),
           ),

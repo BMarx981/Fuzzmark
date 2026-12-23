@@ -5,8 +5,8 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
-import 'pages_section.dart';
 import 'project_frame.dart';
+import 'test_table.dart';
 
 /// One scanned page: its form fields at a glance, the tests that visit it,
 /// and the ways on from here.
@@ -17,6 +17,7 @@ class PageScreen extends ConsumerWidget {
     required this.page,
     required this.onNewTest,
     required this.onRunTest,
+    required this.onOpenTest,
     this.onStartJourney,
     this.onTestForm,
   });
@@ -29,6 +30,9 @@ class PageScreen extends ConsumerWidget {
   final ScannedPage page;
   final VoidCallback onNewTest;
   final ValueChanged<String> onRunTest;
+
+  /// Opens a test's latest result.
+  final ValueChanged<String> onOpenTest;
 
   /// Opens the journey builder with a walk that starts on this page.
   final VoidCallback? onStartJourney;
@@ -76,73 +80,67 @@ class PageScreen extends ConsumerWidget {
             ?.where((p) => p.url == this.page.url)
             .firstOrNull ??
         this.page;
-    return Scaffold(
-      backgroundColor: c.surface0,
-      body: SingleChildScrollView(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 840),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ScreenHeader(title: page.label),
-                  const SizedBox(height: 2),
-                  SelectableText(
-                    page.url,
-                    style: FuzzText.mono.copyWith(color: c.textSecondary),
-                  ),
-                  const SizedBox(height: FuzzSpace.sm),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _openInBrowser(context, ref),
-                        icon: const Icon(Icons.open_in_new, size: 18),
-                        label: const Text('Open in browser'),
-                      ),
-                      if (onStartJourney != null)
-                        OutlinedButton.icon(
-                          onPressed: onStartJourney,
-                          icon: const Icon(Icons.route, size: 18),
-                          label: const Text('Start a journey here'),
-                        ),
-                      if (onTestForm != null && (page.fieldCount ?? 0) > 0)
-                        FilledButton.tonalIcon(
-                          onPressed: onTestForm,
-                          icon: const Icon(Icons.edit_note, size: 18),
-                          label: const Text('Test this form'),
-                        ),
-                      FilledButton.icon(
-                        onPressed: onNewTest,
-                        icon: const Icon(Icons.add),
-                        label: const Text('New test'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: FuzzSpace.sm),
-                  Text(_about(page),
-                      style: FuzzText.body.copyWith(color: c.textSecondary)),
-                  const SizedBox(height: 24),
-                  if (page.tests.isEmpty)
-                    const FuzzStateCard(
-                      kind: FuzzStateKind.empty,
-                      title: 'No tests for this page yet',
-                      message: '"New test" opens the test builder on this page.',
-                    )
-                  else
-                    TestsSection(
-                        title: 'Tests',
-                        tests: page.tests,
-                        onRunTest: onRunTest),
-                ],
-              ),
-            ),
-          ),
+    final testForm = (page.fieldCount ?? 0) > 0 ? onTestForm : null;
+    const newTestIcon = Icon(Icons.add, size: 18);
+    const newTestLabel = Text('New test');
+    return ReadingScroll(
+      children: [
+        ScreenHeader(title: page.label),
+        const SizedBox(height: 2),
+        SelectableText(
+          page.url,
+          style: FuzzText.mono.copyWith(color: c.textSecondary),
         ),
-      ),
+        const SizedBox(height: FuzzSpace.sm),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _openInBrowser(context, ref),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open in browser'),
+            ),
+            if (onStartJourney != null)
+              OutlinedButton.icon(
+                onPressed: onStartJourney,
+                icon: const Icon(Icons.route, size: 18),
+                label: const Text('Start a journey here'),
+              ),
+            if (testForm != null) ...[
+              OutlinedButton.icon(
+                  onPressed: onNewTest, icon: newTestIcon, label: newTestLabel),
+              FilledButton.icon(
+                onPressed: testForm,
+                icon: const Icon(Icons.edit_note, size: 18),
+                label: const Text('Test this form'),
+              ),
+            ] else
+              FilledButton.icon(
+                  onPressed: onNewTest, icon: newTestIcon, label: newTestLabel),
+          ],
+        ),
+        const SizedBox(height: FuzzSpace.sm),
+        Text(_about(page),
+            style: FuzzText.body.copyWith(color: c.textSecondary)),
+        const SizedBox(height: 24),
+        if (page.tests.isEmpty)
+          const FuzzStateCard(
+            kind: FuzzStateKind.empty,
+            title: 'No tests for this page yet',
+            message: '"New test" opens the test builder on this page.',
+          )
+        else ...[
+          Text('Tests', style: FuzzText.title.copyWith(color: c.textPrimary)),
+          const SizedBox(height: FuzzSpace.sm),
+          TestTable(
+            tests: page.tests,
+            facts: ref.watch(nextUpProvider(projectPath)).valueOrNull?.tests,
+            onOpen: onOpenTest,
+            onRun: onRunTest,
+          ),
+        ],
+      ],
     );
   }
 }

@@ -10,17 +10,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/help/help.dart';
+import 'package:fuzzmark_app/help/help_panel.dart';
 import 'package:fuzzmark_app/screens/journey_builder_screen.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
 import 'package:fuzzmark_app/screens/pages_section.dart';
+import 'package:fuzzmark_app/screens/project_frame.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/project_sidebar.dart';
 import 'package:fuzzmark_app/screens/report_screen.dart';
 import 'package:fuzzmark_app/screens/run_screen.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
+import 'package:fuzzmark_app/screens/test_table.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/sidebar.dart';
 import 'package:fuzzmark_app/theme.dart';
+import 'package:fuzzmark_app/theme/fuzzmark_widgets.dart';
 
 import 'frame_helpers.dart';
 
@@ -35,6 +39,9 @@ double _ago(Duration d) => DateTime.now().subtract(d).millisecondsSinceEpoch / 1
 class _Engine {
   bool scanned = true;
   bool attention = true;
+
+  /// A test of the project whose file the engine can't read.
+  String? unreadable;
   final jobEvents = StreamController<List<int>>();
   final calls = <String>[];
 
@@ -46,7 +53,7 @@ class _Engine {
         'name': 'Bakery',
         'base_url': _base,
         if (scanned) 'scan': 'scan.json',
-        'tests': [_form, _journey, _new],
+        'tests': [_form, _journey, _new, ?unreadable],
       };
 
   Map<String, dynamic> _page(String path, String title, int fields) => {
@@ -74,16 +81,23 @@ class _Engine {
           {
             'path': _form,
             'name': 'contact-form',
+            'kind': 'form',
             'journey': false,
+            'variants': 15,
+            'captures': 1,
             'ran_at': _ago(const Duration(minutes: 14)),
             'attention': attention,
+            'result': {'security': 2, 'findings': 1, 'review': 3},
           },
           {
             'path': _journey,
             'name': 'order-journey',
+            'kind': 'journey',
             'journey': true,
+            'captures': 7,
             'ran_at': _ago(const Duration(days: 1, minutes: 1)),
             'attention': false,
+            'result': <String, Object>{},
           },
           {'path': _new, 'name': 'search', 'journey': false, 'ran_at': null, 'attention': false},
         ],
@@ -212,6 +226,7 @@ void main() {
       expect(find.byIcon(Icons.arrow_back), findsNothing);
 
       Future<void> openTest() async {
+        await _goTo(tester, FrameSection.pages);
         await tester.tap(onScreen(find.text('Contact')));
         await _pumpFor(tester);
         await tester.tap(find.text('New test'));
@@ -243,12 +258,11 @@ void main() {
         (tester) async {
       await _pump(tester, _Engine());
       await _goTo(tester, FrameSection.journeys);
-      await tester.tap(find.byTooltip('Run test'));
-      await _pumpFor(tester);
+      await _tapKey(tester, 'run-$_journey');
       expect(_crumbs(tester), ['Projects', 'Bakery', 'Journeys', 'order-journey']);
 
       await _goTo(tester, FrameSection.runs);
-      await _tapKey(tester, 'run-$_journey');
+      await _tapKey(tester, 'test-$_journey');
       expect(_crumbs(tester), ['Projects', 'Bakery', 'Runs', 'order-journey', 'Report']);
     });
 
@@ -274,6 +288,7 @@ void main() {
       }
 
       expect(await help(), HelpTopic.project.slug);
+      await _goTo(tester, FrameSection.pages);
       await tester.tap(onScreen(find.text('Contact')));
       await _pumpFor(tester);
       expect(await help(), HelpTopic.page.slug);
@@ -382,18 +397,21 @@ void main() {
       await _goTo(tester, FrameSection.pages);
       expect(find.byType(PagesSection), findsOneWidget);
       expect(find.byKey(const Key('add-page')), findsOneWidget);
+      Finder row(String test) => find.byKey(Key('test-$test'));
       await _goTo(tester, FrameSection.tests);
-      expect(find.text(_form), findsOneWidget);
-      expect(find.text(_new), findsOneWidget);
-      expect(find.text(_journey), findsNothing);
+      expect(row(_form), findsOneWidget);
+      expect(row(_new), findsOneWidget);
+      expect(row(_journey), findsNothing);
       await _goTo(tester, FrameSection.journeys);
-      expect(find.text(_journey), findsOneWidget);
-      expect(find.text(_form), findsNothing);
+      expect(row(_journey), findsOneWidget);
+      expect(row(_form), findsNothing);
       await _goTo(tester, FrameSection.runs);
       expect(find.text('14 minutes ago'), findsOneWidget);
       expect(find.text('1 day ago'), findsOneWidget);
-      expect(find.text('something to look at'), findsOneWidget);
-      expect(find.text('search'), findsNothing, reason: 'it has never run');
+      expect(tester.getTopLeft(row(_form)).dy, lessThan(tester.getTopLeft(row(_journey)).dy),
+          reason: 'the newest run comes first');
+      expect(row(_new), findsNothing, reason: 'it has never run');
+      expect(find.text('Run…'), findsNothing);
       await _goTo(tester, FrameSection.settings);
       expect(find.text('Vendor sandboxes'), findsOneWidget);
     });
@@ -417,7 +435,7 @@ void main() {
       await _pumpFor(tester);
       expect(_width(tester), ProjectSidebar.shrunkWidth);
       await _goTo(tester, FrameSection.runs);
-      await _tapKey(tester, 'run-$_form');
+      await _tapKey(tester, 'test-$_form');
       expect(find.byType(ReportScreen), findsOneWidget);
       expect(_width(tester), ProjectSidebar.shrunkWidth);
     });
@@ -442,6 +460,114 @@ void main() {
       await tester.tap(find.text('New journey'));
       await _pumpFor(tester);
       expect(_width(tester), ProjectSidebar.wideWidth);
+    });
+  });
+
+  group('the project\'s screens', () {
+    Finder inRow(String test, String text) =>
+        find.descendant(of: find.byKey(Key('test-$test')), matching: find.text(text));
+
+    testWidgets('Overview lists every test with its kind, latest result, and when it ran',
+        (tester) async {
+      await _pump(tester, _Engine());
+      for (final (test, texts) in [
+        (_form, ['contact-form', 'Form · 15 variants', '2 security findings', '1 finding', '3 to review', '14 minutes ago']),
+        (_journey, ['order-journey', 'Journey · 7 captures', 'All pass', '1 day ago']),
+        (_new, ['search', 'Page', 'Never run']),
+      ]) {
+        for (final text in texts) {
+          expect(inRow(test, text), findsOneWidget, reason: '$test: $text');
+        }
+        expect(inRow(test, 'Run…'), findsOneWidget);
+      }
+    });
+
+    testWidgets('a row opens the latest result, or the run screen of a test never run; Run… never starts one',
+        (tester) async {
+      final engine = _Engine();
+      await _pump(tester, engine);
+      await _tapKey(tester, 'test-$_form');
+      expect(find.byType(ReportScreen), findsOneWidget);
+      await goBack(tester);
+      await _pumpFor(tester);
+      await _tapKey(tester, 'test-$_new');
+      expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath, _new);
+      await goBack(tester);
+      await _pumpFor(tester);
+      await _tapKey(tester, 'run-$_form');
+      expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath, _form);
+      expect(engine.calls, isNot(contains('/api/jobs/run')));
+    });
+
+    testWidgets('a test the engine leaves out says its file can\'t be read', (tester) async {
+      final engine = _Engine()..unreadable = 'tests/broken.json';
+      await _pump(tester, engine);
+      expect(inRow('tests/broken.json', 'broken'), findsOneWidget);
+      expect(inRow('tests/broken.json', 'Its file can\'t be read'), findsOneWidget);
+    });
+
+    testWidgets('each has one filled button at most, for what it is for', (tester) async {
+      await _pump(tester, _Engine());
+      for (final (section, label) in [
+        (FrameSection.overview, 'New test'),
+        (FrameSection.pages, 'Add a page'),
+        (FrameSection.tests, 'New test'),
+        (FrameSection.journeys, 'New journey'),
+        (FrameSection.runs, null),
+        (FrameSection.settings, null),
+      ]) {
+        await _goTo(tester, section);
+        final filled = onScreen(find.byWidgetPredicate((w) => w is FilledButton));
+        expect(filled, label == null ? findsNothing : findsOneWidget, reason: section.name);
+        if (label != null) {
+          expect(find.descendant(of: filled, matching: find.text(label)), findsOneWidget);
+        }
+      }
+    });
+
+    testWidgets('before the first scan, Overview\'s one filled button is Scan', (tester) async {
+      await _pump(tester, _Engine()..scanned = false);
+      expect(onScreen(find.byWidgetPredicate((w) => w is FilledButton)), findsNothing);
+      expect(onScreen(find.text('Scan')), findsOneWidget);
+      expect(find.text('Not logged in'), findsOneWidget);
+    });
+
+    testWidgets('screens to read are 1120 wide, and results take the whole window', (tester) async {
+      await _pump(tester, _Engine());
+      tester.view.physicalSize = const Size(1800, 1000);
+      await _pumpFor(tester);
+      double width(Finder f) => tester.getSize(f).width;
+      for (final s in [FrameSection.overview, FrameSection.tests, FrameSection.runs]) {
+        await _goTo(tester, s);
+        expect(width(onScreen(find.byType(TestTable))), readingWidth, reason: s.name);
+      }
+      await _goTo(tester, FrameSection.pages);
+      expect(width(find.byType(PagesSection)), readingWidth);
+      await _goTo(tester, FrameSection.tests);
+      await _tapKey(tester, 'test-$_form');
+      expect(width(onScreen(find.byType(ScreenHeader))), 1800 - ProjectSidebar.shrunkWidth - 48);
+    });
+
+    testWidgets('in a narrow window the time joins the kind', (tester) async {
+      await _pump(tester, _Engine());
+      tester.view.physicalSize = const Size(760, 1000);
+      await _pumpFor(tester);
+      expect(inRow(_form, 'Form · 15 variants · 14 minutes ago'), findsOneWidget);
+      expect(find.text('Last run'), findsNothing);
+    });
+
+    testWidgets('every screen fits the smallest window with Help open', (tester) async {
+      await _pump(tester, _Engine());
+      tester.view.physicalSize = const Size(960 - helpPanelWidth, 640);
+      await _pumpFor(tester);
+      for (final section in FrameSection.values) {
+        await _goTo(tester, section);
+        expect(tester.takeException(), isNull, reason: section.name);
+      }
+      await _goTo(tester, FrameSection.pages);
+      await tester.tap(onScreen(find.text('Contact')));
+      await _pumpFor(tester);
+      expect(tester.takeException(), isNull);
     });
   });
 

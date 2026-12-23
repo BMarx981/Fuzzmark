@@ -90,8 +90,26 @@ class ScreenHeader extends StatelessWidget {
   final bool busy;
   final List<Widget> actions;
 
+  /// Below this the actions go under the title.
+  static const _narrow = 380.0;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => actions.isEmpty
+      ? _row(context, actions)
+      : LayoutBuilder(
+          builder: (context, box) => box.maxWidth >= _narrow
+              ? _row(context, actions)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _row(context, const []),
+                    const SizedBox(height: FuzzSpace.sm),
+                    Wrap(runSpacing: FuzzSpace.sm, children: actions),
+                  ],
+                ),
+        );
+
+  Widget _row(BuildContext context, List<Widget> actions) {
     final c = context.fuzz;
     return Row(
       children: [

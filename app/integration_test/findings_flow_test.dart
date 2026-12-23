@@ -166,9 +166,8 @@ void main() {
     // Projects screen: open the project from recents.
     await _waitFor(tester, find.text(projectPath));
     await _tap(tester, find.text(projectPath));
-    await _waitFor(tester, find.text('Settings'));
-    expect(find.textContaining('local environment'), findsOneWidget);
-    await _tap(tester, onScreen(find.text('Settings')));
+    await _waitFor(tester, find.byKey(const Key('nav-settings')));
+    await openSection(tester, 'settings');
     await _waitFor(tester, find.text('Success signal'));
     expect(find.textContaining('local · ${Uri.parse(_site).host} (from the host table)'), findsOneWidget);
     expect(find.text('(none: CMS rules only)'), findsOneWidget);
@@ -208,7 +207,8 @@ void main() {
     await _shot(tester, '2-project');
 
     // Test builder: known-good values, one fuzzed field, its expectation flipped.
-    await _tap(tester, find.text('New test').first);
+    await openSection(tester, 'tests');
+    await _tap(tester, find.text('New test'));
     final page = find.widgetWithText(ListTile, 'Contact');
     await _waitFor(tester, page);
     await _tap(tester, page);

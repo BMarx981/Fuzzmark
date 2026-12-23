@@ -211,7 +211,8 @@ void main() {
     final project = jsonDecode(File(projectPath).readAsStringSync()) as Map<String, dynamic>;
     expect(project['base_url'], '$base/journey/');
     expect(project['baselines'], 'baselines');
-    expect(find.text('/journey/posts'), findsWidgets);
+    await openSection(tester, 'pages');
+    await _waitFor(tester, find.text('/journey/posts'));
 
     // Add a page: the contact page, which no page links to, joins the tree
     // tagged "added" and the project's start pages, and a journey can
@@ -245,6 +246,7 @@ void main() {
     // as this item, and its comment form with a starter test. Each new
     // page gets its capture; one more keeps the list once it is all shown.
     _phase('the journey builder');
+    await openSection(tester, 'overview');
     await _tap(tester, find.text('New journey'));
     await _at(tester, '/journey/');
     await tester.enterText(find.widgetWithText(TextField, 'Journey name'), _name);

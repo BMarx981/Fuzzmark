@@ -46,11 +46,11 @@ The appearance button at the top right of every screen chooses **Match macOS**, 
 
 ## A project
 
-A project opens on its **Overview**: the site's pages, its tests, and what to do next.
+A project opens on its **Overview**: what needs you first, then its tests, then ideas for journeys.
 
-![A project after its first scan: the page tree on the left, Next up and Journey ideas on the right](images/guide/project.png)
+![The overview of a project: Next up's cards at the top, then the tests with their latest results](images/guide/project.png)
 
-At the head of the overview are the site's address, **New journey**, and **New test**. In a wide window, the pages and tests are on the left and **Next up** and **Journey ideas** are on the right.
+At the head of the overview are **New journey** and **New test**, with the site's address below. Before the first scan, the overview offers **Scan** and **Log in…** instead of what's next.
 
 ### Finding your way around
 
@@ -58,12 +58,12 @@ Every screen of a project has the same frame. The line at the top says where you
 
 The sidebar on the left goes to each part of the project:
 
-- **Overview**: everything at once, with what to do next.
-- **Pages**: the page tree on its own, with **Add a page**.
+- **Overview**: what to do next, every test, and journey ideas.
+- **Pages**: the page tree, with **Add a page**.
 - **Tests**: the tests of one page or form.
 - **Journeys**: the tests that move through several pages, and journey ideas.
-- **Runs**: each test's latest run, newest first. Click one to open its report. The red number beside **Runs** is how many of them have findings or captures to review.
-- **Settings**: the login and the project's settings.
+- **Runs**: each test's latest run, newest first. Click one to open its report. The red number beside **Runs** is how many of them went wrong or have captures to review.
+- **Settings**: the environment, the login, the scan settings, and the project's files.
 
 The numbers count what each part holds. At the foot of the sidebar is the scan: when the site was last scanned, how many pages it has, and **Re-scan** (**Scan** the first time).
 
@@ -71,9 +71,15 @@ On the test builder, the journey builder, a run, and a report, the sidebar shrin
 
 > **Tip:** Leaving the test builder or the journey builder drops what you haven't saved, so save first. A run that is going keeps you on its screen until it finishes or you cancel it.
 
+### The lists of tests
+
+**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Click a test to open its latest report, or its run screen if it has never run. **Run…** opens the run screen, where you start it.
+
+The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the report does.
+
 ### Scanning the site
 
-A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear as they are found. The foot of the sidebar counts them, on whichever screen you are, and **Stop** there ends the scan early, keeping what it found. Scan again whenever the site has changed.
+A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear under **Pages** as they are found. The foot of the sidebar counts them, on whichever screen you are, and **Stop** there ends the scan early, keeping what it found. Scan again whenever the site has changed.
 
 A scan only visits pages on the site's own host, follows the site's `robots.txt`, and stops after a number of pages. It doesn't submit forms.
 
@@ -87,15 +93,17 @@ A scan only visits pages on the site's own host, follows the site's `robots.txt`
 - **Most pages** stops the scan after that many pages. It starts at 50.
 - **More settings** shows the rest: **Link depth** (how many clicks from the start address to follow, 3 to start with), **Seconds between pages** (to go easy on a slow server), **Ignore robots.txt**, **Follow links to other hosts**, and **Read the sitemap**.
 
-The settings are saved with the project, so the next scan starts with them. **Use the defaults** puts the hidden ones back.
+The settings are saved with the project when the scan starts, so the next one starts with them. **Settings** shows the ones saved now, and **Change and scan…** there opens the same window. **Use the defaults** puts the hidden ones back.
 
 ### The page tree
 
+![The page tree, with a page from the sitemap and one added by hand](images/guide/pages.png)
+
 **Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
 
-The tests that visit a page are listed under it, each with a play button to run it. Tests that visit no page in the scan are under **Other tests**.
+The tests that visit a page are listed under it, each with a play button that opens its run screen. A test that visits no page in the scan is still under **Tests** or **Journeys**.
 
-To leave a page out, use the **⋮** menu beside it and **Remove from the tree**. Later scans skip it and the links on it. **Restore…** in the header brings removed pages back.
+To leave a page out, use the **⋮** menu beside it and **Remove from the tree**. Later scans skip it and the links on it. **Restore…** at the top brings removed pages back.
 
 ### Adding a page
 
@@ -107,7 +115,7 @@ Fuzzmark visits it at once and adds it to the tree with the tag **added**, and e
 
 ### Next up
 
-**Next up** lists what is waiting, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. Each item has a button that takes you there: **Review**, **Open report**, **Test it**, **Log in**, or **Run…**.
+**Next up**, at the top of the overview, has a card for each thing that is waiting, up to five, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card has a button that takes you there: **Review**, **Open report**, **Test it**, **Log in**, or **Run…**.
 
 > **Tip:** After the first scan, Next up usually offers **Test it** on a form. That's the quickest way to a first test: it opens the test builder with a test already drafted.
 
@@ -117,15 +125,15 @@ Fuzzmark visits it at once and adds it to the tree with the tag **added**, and e
 
 ### Logging in
 
-Some pages only show to someone logged in. Press **Log in…** and give the address of the site's login page, then **Open browser**. A browser window opens: log in as you normally would, two-factor step included, and once you can see your account, press **I'm logged in** in Fuzzmark. Fuzzmark checks that the login works and saves it with the project. Scans, tests, and journeys then open the site logged in. Re-scan to reach the pages behind the login.
+Some pages only show to someone logged in. Press **Log in…** under **Settings**, or on the note above the page tree when a scan met a login, and give the address of the site's login page, then **Open browser**. A browser window opens: log in as you normally would, two-factor step included, and once you can see your account, press **I'm logged in** in Fuzzmark. Fuzzmark checks that the login works and saves it with the project. Scans, tests, and journeys then open the site logged in. Re-scan to reach the pages behind the login.
 
 ![Log in to the site](images/guide/login.png)
 
-Fuzzmark never asks for or saves your password: it keeps the site's cookies in a private file that git ignores. Use a test account with few permissions, because scans follow links and tests submit forms as that account. When a login stops working, the overview says so; press **Log in again…**.
+Fuzzmark never asks for or saves your password: it keeps the site's cookies in a private file that git ignores. Use a test account with few permissions, because scans follow links and tests submit forms as that account. When a login stops working, Next up and **Pages** say so, and you can log in again from either.
 
 ### Project settings
 
-Open **Settings** in the sidebar, or on the overview, to see the project's environment, its success signal, its vendor sandboxes, its login, and its files. **Edit** opens **Project settings**.
+Open **Settings** in the sidebar to see the project's environment, its success signal, its login, its scan settings, its vendor sandboxes, and its files. **Edit**, beside the environment, opens **Project settings**.
 
 ![Project settings](images/guide/project-settings.png)
 
@@ -251,7 +259,7 @@ Click a step to change its value, its wait, or the text it checks, or to remove 
 
 ## Running a test
 
-The run screen shows a test running. Tests are run from the play buttons on the overview, a page, **Tests**, and **Journeys**, from **Run now** after saving, or from Next up's **Run…**.
+The run screen shows a test running. It opens from **Run…** beside a test, the play buttons in the page tree, **Run now** after saving, or Next up's **Run…**.
 
 ![A finished run of the contact form test with its variants](images/guide/run.png)
 
@@ -427,8 +435,8 @@ The guard's refusals can only be lifted on the command line, for one run: `--all
 ## When something goes wrong
 
 - **"Engine failed to start"**: the app couldn't start its engine. The message says why; press **Retry**.
-- **A page says "needs a login"**: log in from the overview or **Settings**, then re-scan.
-- **The saved login no longer works**: the overview says so. Press **Log in again…**, then re-scan.
+- **A page says "needs a login"**: log in from **Pages** or **Settings**, then re-scan.
+- **The saved login no longer works**: Next up and **Pages** say so. Log in again from either, then re-scan.
 - **An outcome is undetermined with no signal**: set a success selector or success text in [Project settings](#project-settings).
 - **A test is refused on production**: the site's host counts as production. If it's a test copy, set its environment in [Project settings](#project-settings).
 - **Variants were skipped**: the site's spam limit or flood control ran out. Wait a few minutes and run again, or add a wait before the submit.

@@ -8,9 +8,12 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/login_panel.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
+
+import 'frame_helpers.dart';
 
 const _project = '/work/shop/project.json';
 const _base = 'http://shop.test/';
@@ -151,7 +154,7 @@ void main() {
     expect(find.text('Not logged in'), findsOneWidget);
   });
 
-  testWidgets('pages behind a login are marked, and the project screen says so', (tester) async {
+  testWidgets('pages behind a login are marked, and a note there logs in', (tester) async {
     final engine = _Engine()
       ..siteMap = {
         'base_url': _base,
@@ -159,13 +162,24 @@ void main() {
       };
     await _pumpScan(tester, engine, project: {..._anonymous, 'scan': 'scan.json'});
     await _settle(tester);
+    await openSection(tester, 'pages');
     expect(find.text('needs a login'), findsOneWidget);
-    expect(find.textContaining('1 page asked for a login. Log in above'), findsOneWidget);
-    expect(find.text('Not logged in'), findsOneWidget, reason: 'the card stays where a login is needed');
-    expect(find.byKey(const Key('settings-log-in')), findsNothing);
+    expect(find.textContaining('1 page asked for a login. Log in, then re-scan'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('note-log-in')));
+    await _settle(tester);
+    expect(find.byType(LoginDialog), findsOneWidget);
+
+    await tester.tap(find.text('Open browser'));
+    engine.push({'event': 'login_window_opened', 'url': '${_base}login'});
+    await _settle(tester);
+    await tester.tap(find.text('I\'m logged in'));
+    engine.push({'event': 'finished', 'result': {'project': {..._loggedIn, 'scan': 'scan.json'}}});
+    await _settle(tester);
+    expect(find.textContaining('Re-scan with the saved login to see what is behind it'), findsOneWidget);
+    expect(find.byKey(const Key('note-log-in')), findsNothing);
   });
 
-  testWidgets('a scanned site with no login has Log in beside Settings, not a card', (tester) async {
+  testWidgets('a scanned site with no login offers one under Settings, not on Overview', (tester) async {
     final engine = _Engine()
       ..siteMap = {
         'base_url': _base,
@@ -174,8 +188,10 @@ void main() {
     await _pumpScan(tester, engine, project: {..._anonymous, 'scan': 'scan.json'});
     await _settle(tester);
     expect(find.text('Not logged in'), findsNothing);
-    expect(find.textContaining('no login'), findsOneWidget);
-    expect(find.byKey(const Key('settings-log-in')), findsOneWidget);
+    await openSection(tester, 'pages');
+    expect(find.byKey(const Key('scan-note')), findsNothing);
+    await openSection(tester, 'settings');
+    expect(find.text('Not logged in'), findsOneWidget);
     await _openBrowser(tester, engine);
     expect(engine.calls.firstWhere((c) => c.$1 == '/api/jobs/login').$2['login_url'], '${_base}login');
   });
@@ -190,6 +206,8 @@ void main() {
       };
     await _pumpScan(tester, engine, project: {..._loggedIn, 'scan': 'scan.json'});
     await _settle(tester);
+    await openSection(tester, 'pages');
     expect(find.textContaining('The saved login no longer works'), findsOneWidget);
+    expect(find.text('Log in again…'), findsOneWidget);
   });
 }

@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import '../api/client.dart';
 import '../state/page_tree.dart';
 import '../theme/fuzzmark_tokens.dart';
-import 'project_sidebar.dart';
+import '../theme/fuzzmark_widgets.dart';
+import 'project_frame.dart';
 
 /// Past this depth pages stop indenting, so their titles keep their room.
 const _maxIndentLevel = 6;
@@ -58,8 +59,14 @@ class PagesSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Pages', style: FuzzText.title.copyWith(color: c.textPrimary)),
-        const SizedBox(height: 2),
+        ScreenHeader(title: 'Pages', actions: [
+          FilledButton.icon(
+            key: const Key('add-page'),
+            onPressed: onAddPage,
+            icon: const Icon(Icons.add_link, size: 18),
+            label: const Text('Add a page'),
+          ),
+        ]),
         Row(children: [
           Flexible(
             child: Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
@@ -77,18 +84,10 @@ class PagesSection extends StatelessWidget {
                 child: const Text('Restore…'),
               ),
           ],
-          const Spacer(),
-          TextButton.icon(
-            key: const Key('add-page'),
-            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-            onPressed: onAddPage,
-            icon: const Icon(Icons.add_link, size: 16),
-            label: const Text('Add a page'),
-          ),
         ]),
         const SizedBox(height: FuzzSpace.sm),
         if (pages.isNotEmpty)
-          _Card(children: [
+          FuzzListCard(children: [
             for (final (:page, :level) in buildPageTree(pages))
               _PageRow(
                 page: page,
@@ -125,7 +124,7 @@ class JourneyIdeasSection extends StatelessWidget {
           style: FuzzText.caption.copyWith(color: c.textMuted),
         ),
         const SizedBox(height: FuzzSpace.sm),
-        _Card(children: [
+        FuzzListCard(children: [
           for (final idea in ideas)
             InkWell(
               key: Key('idea-${idea.name}'),
@@ -159,120 +158,6 @@ class JourneyIdeasSection extends StatelessWidget {
             ),
         ]),
       ],
-    );
-  }
-}
-
-/// Tests as a plain list, for the ones no scanned page can show.
-class TestsSection extends StatelessWidget {
-  const TestsSection({
-    super.key,
-    this.title,
-    required this.tests,
-    required this.onRunTest,
-    this.note,
-  });
-
-  final String? title;
-  final String? note;
-  final List<String> tests;
-  final ValueChanged<String> onRunTest;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fuzz;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title case final title?)
-          Text(title, style: FuzzText.title.copyWith(color: c.textPrimary)),
-        if (note case final note?) ...[
-          const SizedBox(height: 2),
-          Text(note, style: FuzzText.caption.copyWith(color: c.textMuted)),
-        ],
-        if (title != null || note != null) const SizedBox(height: FuzzSpace.sm),
-        _Card(children: [
-          for (final t in tests)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: FuzzSpace.md, vertical: 4),
-              child: _TestRow(test: t, onRun: () => onRunTest(t)),
-            ),
-        ]),
-      ],
-    );
-  }
-}
-
-/// Each test's latest run, opening its report.
-class RunsSection extends StatelessWidget {
-  const RunsSection({super.key, required this.runs, required this.onOpen});
-
-  final List<ProjectTestFacts> runs;
-  final ValueChanged<String> onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fuzz;
-    final now = DateTime.now();
-    return _Card(children: [
-      for (final run in runs)
-        InkWell(
-          key: Key('run-${run.path}'),
-          onTap: () => onOpen(run.path),
-          child: Padding(
-            padding: const EdgeInsets.all(FuzzSpace.md),
-            child: Row(children: [
-              Expanded(
-                child: Text(run.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: FuzzText.heading.copyWith(color: c.textPrimary)),
-              ),
-              if (run.attention) ...[
-                const SizedBox(width: FuzzSpace.sm),
-                Text('something to look at',
-                    style: FuzzText.label.copyWith(color: c.dangerText)),
-              ],
-              const SizedBox(width: FuzzSpace.lg),
-              Text(agoLabel(run.ranAt!, now),
-                  style: FuzzText.label.copyWith(color: c.textMuted)),
-              const SizedBox(width: FuzzSpace.sm),
-              Icon(Icons.chevron_right, size: 16, color: c.textMuted),
-            ]),
-          ),
-        ),
-    ]);
-  }
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fuzz;
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surface2,
-        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-        border: Border.all(color: c.border, width: 0.5),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        clipBehavior: Clip.antiAlias,
-        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (i, child) in children.indexed) ...[
-              if (i > 0) Divider(height: 1, color: c.border),
-              child,
-            ],
-          ],
-        ),
-      ),
     );
   }
 }

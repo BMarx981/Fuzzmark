@@ -133,8 +133,9 @@ Future<void> _openPage(WidgetTester tester, _Engine engine, String label) async 
     ),
   ));
   await tester.pumpAndSettle();
+  await openSection(tester, 'pages');
   await tester.scrollUntilVisible(find.text(label), 400,
-      scrollable: find.byType(Scrollable).first);
+      scrollable: onScreen(find.byType(Scrollable)).first);
   await tester.tap(find.text(label));
   await tester.pumpAndSettle();
   expect(find.byType(PageScreen), findsOneWidget);
@@ -176,7 +177,7 @@ Future<void> _openProject(WidgetTester tester, _Engine engine) async {
 }
 
 void main() {
-  testWidgets('the project screen lists the scan\'s journey ideas beside its pages',
+  testWidgets('Overview lists the scan\'s journey ideas after what is next and the tests',
       (tester) async {
     final engine = _Engine([
       _page('', title: 'Home', fields: 0),
@@ -202,14 +203,11 @@ void main() {
     await _openProject(tester, engine);
     expect(find.text('Journey ideas'), findsOneWidget);
     expect(find.text('Home › Contact › test the form'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('Journey ideas')).dx,
-      greaterThan(tester.getTopRight(find.text('Contact').first).dx),
-    );
-    expect(
-      tester.getTopLeft(find.text('Next up')).dy,
-      lessThan(tester.getTopLeft(find.text('Journey ideas')).dy),
-    );
+    double top(String text) => tester.getTopLeft(onScreen(find.text(text))).dy;
+    expect(top('Next up'), lessThan(top('Tests')));
+    expect(top('Tests'), lessThan(top('Journey ideas')));
+    await openSection(tester, 'journeys');
+    expect(find.text('Journey ideas'), findsOneWidget);
   });
 
   testWidgets('a page with form fields offers Test this form, which opens a starter test',
@@ -220,11 +218,12 @@ void main() {
     ]);
     await _openPage(tester, engine, 'Home');
     expect(find.text('Test this form'), findsNothing, reason: 'Home has no fields');
+    expect(find.widgetWithText(FilledButton, 'New test'), findsOneWidget);
     await _back(tester);
-    await tester.scrollUntilVisible(find.text('Contact'), 400,
-        scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('Contact'));
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(OutlinedButton, 'New test'), findsOneWidget);
+    expect(onScreen(find.byType(FilledButton)), findsOneWidget, reason: 'one filled button');
     await tester.tap(find.text('Test this form'));
     await tester.pump();
     for (var i = 0; i < 10; i++) {
@@ -242,7 +241,7 @@ void main() {
       (tester) async {
     final engine = _Engine([_page('', title: 'Home', fields: 0)]);
     await _openProject(tester, engine);
-    expect(onScreen(find.text('Pages')), findsOneWidget);
+    expect(onScreen(find.text('Tests')), findsOneWidget);
     expect(find.text('Journey ideas'), findsNothing);
 
     engine.ideas = [];
@@ -275,7 +274,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TestBuilderScreen), findsNothing);
     expect(find.byType(PageScreen), findsOneWidget);
-    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+    expect(find.byKey(const Key('test-tests/contact-smoke.json')), findsOneWidget);
     expect(find.text('No tests for this page yet'), findsNothing);
 
     await _back(tester);
@@ -305,7 +304,7 @@ void main() {
     expect(engine.runs, ['tests/contact-smoke.json']);
     await _back(tester);
     expect(find.byType(PageScreen), findsOneWidget);
-    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+    expect(find.byKey(const Key('test-tests/contact-smoke.json')), findsOneWidget);
   });
 
   testWidgets('running a test comes back to the page', (tester) async {
@@ -317,8 +316,8 @@ void main() {
       ]),
       'Contact',
     );
-    expect(find.text('tests/home.json'), findsNothing);
-    await tester.tap(find.byTooltip('Run test'));
+    expect(find.byKey(const Key('test-tests/home.json')), findsNothing);
+    await tester.tap(find.byKey(const Key('run-tests/contact.json')));
     await tester.pumpAndSettle();
     expect(tester.widget<RunScreen>(find.byType(RunScreen)).testPath,
         'tests/contact.json');

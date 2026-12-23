@@ -884,31 +884,96 @@ class ProjectTestFacts {
   const ProjectTestFacts({
     required this.path,
     required this.name,
+    this.kind = 'page',
     this.journey = false,
+    this.variants = 0,
+    this.captures = 0,
     this.ranAt,
     this.attention = false,
+    this.result,
   });
 
   /// Project-relative.
   final String path;
   final String name;
 
+  /// `journey`, `form`, or `page`.
+  final String kind;
+
   /// Whether the test moves through several pages.
   final bool journey;
+
+  /// How many variants it has, and how many captures its flow takes.
+  final int variants;
+  final int captures;
 
   /// When its latest run finished; null when it has never run.
   final DateTime? ranAt;
 
-  /// Whether that run has findings, or captures to review.
+  /// Whether that run went wrong, or has captures to review.
   final bool attention;
+
+  /// That run in counts; null when it has never run.
+  final TestRunSummary? result;
 
   factory ProjectTestFacts.fromJson(Map<String, dynamic> json) => ProjectTestFacts(
         path: json['path'] as String,
         name: json['name'] as String,
+        kind: json['kind'] as String? ?? (json['journey'] == true ? 'journey' : 'page'),
         journey: json['journey'] == true,
+        variants: (json['variants'] as num?)?.toInt() ?? 0,
+        captures: (json['captures'] as num?)?.toInt() ?? 0,
         ranAt: _timeOf(json['ran_at']),
         attention: json['attention'] == true,
+        result: switch (json['result']) {
+          final Map<String, dynamic> r => TestRunSummary.fromJson(r),
+          _ => null,
+        },
       );
+}
+
+/// A test's latest run in counts.
+class TestRunSummary {
+  const TestRunSummary({
+    this.security = 0,
+    this.findings = 0,
+    this.failedChecks = 0,
+    this.stopped = 0,
+    this.review = 0,
+    this.unchecked = 0,
+    this.skipped = 0,
+  });
+
+  final int security;
+
+  /// Outcomes that broke their expectation.
+  final int findings;
+  final int failedChecks;
+
+  /// Runs of the flow that stopped at a step that could not run.
+  final int stopped;
+
+  /// Captures whose comparison is anything but a pass.
+  final int review;
+
+  /// Captures not compared yet.
+  final int unchecked;
+
+  /// Runs of the flow that never started.
+  final int skipped;
+
+  factory TestRunSummary.fromJson(Map<String, dynamic> json) {
+    int n(String key) => (json[key] as num?)?.toInt() ?? 0;
+    return TestRunSummary(
+      security: n('security'),
+      findings: n('findings'),
+      failedChecks: n('failed_checks'),
+      stopped: n('stopped'),
+      review: n('review'),
+      unchecked: n('unchecked'),
+      skipped: n('skipped'),
+    );
+  }
 }
 
 /// A time the engine gives in seconds since the epoch.

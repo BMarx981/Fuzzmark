@@ -14,6 +14,8 @@ import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import 'frame_helpers.dart';
+
 const _path = '/work/site/project.json';
 const _base = 'http://site.test/';
 
@@ -141,7 +143,8 @@ Future<void> _pumpFor(WidgetTester tester, [int frames = 10]) async {
   }
 }
 
-Future<void> _pump(WidgetTester tester, _Engine engine, {bool startScan = false}) async {
+Future<void> _pump(WidgetTester tester, _Engine engine,
+    {bool startScan = false, String section = 'overview'}) async {
   tester.view.physicalSize = const Size(1400, 1400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -157,6 +160,7 @@ Future<void> _pump(WidgetTester tester, _Engine engine, {bool startScan = false}
     ),
   ));
   await _pumpFor(tester);
+  if (section != 'overview') await openSection(tester, section);
 }
 
 Future<void> _openSettings(WidgetTester tester, {bool more = false}) async {
@@ -300,7 +304,7 @@ void main() {
 
   testWidgets('pages fill the tree while the first scan runs, and any page opens', (tester) async {
     final engine = _Engine();
-    await _pump(tester, engine, startScan: true);
+    await _pump(tester, engine, startScan: true, section: 'pages');
     expect(find.text('Scanning… 0 pages found'), findsOneWidget);
     expect(find.text('Pages appear here as they are found.'), findsOneWidget);
 
@@ -321,7 +325,7 @@ void main() {
 
   testWidgets('Stop cancels, and the pages found are kept', (tester) async {
     final engine = _Engine();
-    await _pump(tester, engine, startScan: true);
+    await _pump(tester, engine, startScan: true, section: 'pages');
     engine.find(_page(''));
     engine.find(_page('about', parent: ''));
     await _pumpFor(tester, 20);
@@ -352,7 +356,7 @@ void main() {
 
   testWidgets('a saved scan that did not finish says so', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')])..incomplete = true;
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     expect(find.textContaining('The last scan stopped before it finished'), findsOneWidget);
   });
 
@@ -362,7 +366,7 @@ void main() {
       _page('calendar', parent: ''),
       _page('about', parent: ''),
     ]);
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     await tester.tap(find.byKey(const Key('page-menu-${_base}calendar')));
     await _pumpFor(tester);
     await tester.tap(find.text('Remove from the tree'));
@@ -395,7 +399,7 @@ void main() {
 
   testWidgets('Add a page scans that page alone, and the tree tags it', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page(''), _page('map', source: 'sitemap')]);
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     expect(find.byKey(const Key('source-sitemap-${_base}map')), findsOneWidget);
     await tester.tap(find.byKey(const Key('add-page')));
     await _pumpFor(tester);
@@ -406,7 +410,7 @@ void main() {
     expect(engine.body('/api/projects/pages/add'), {'path': _path, 'url': '${_base}contact'});
     expect(find.text('Add a page'), findsOneWidget, reason: 'the dialog closed; the button stays');
     expect(find.text('Adding /contact…'), findsOneWidget);
-    expect(tester.widget<TextButton>(find.byKey(const Key('add-page'))).onPressed, isNull,
+    expect(tester.widget<FilledButton>(find.byKey(const Key('add-page'))).onPressed, isNull,
         reason: 'no adding while a scan runs');
 
     final contact = _page('contact', fields: 4, source: 'added');
@@ -427,7 +431,7 @@ void main() {
   testWidgets('a page robots.txt refuses says so in plain words and the project is read again',
       (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     await tester.tap(find.byKey(const Key('add-page')));
     await _pumpFor(tester);
     await tester.enterText(find.byKey(const Key('add-page-url')), 'private');
@@ -460,7 +464,7 @@ void main() {
 
   testWidgets('a page skipped at the page limit says so without the reason code', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     await tester.tap(find.byKey(const Key('add-page')));
     await _pumpFor(tester);
     await tester.enterText(find.byKey(const Key('add-page-url')), 'big');
@@ -485,7 +489,7 @@ void main() {
   testWidgets('a refused address says why in the dialog', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')])
       ..addRefusal = 'That page is on another site. Add pages on http://site.test.';
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     await tester.tap(find.byKey(const Key('add-page')));
     await _pumpFor(tester);
     await tester.tap(find.byKey(const Key('add-page-go')));
@@ -503,7 +507,7 @@ void main() {
   testWidgets('a page already in the tree, or removed, is not scanned again', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page(''), _page('about', parent: ''), _page('old', parent: '')])
       ..removed.add('${_base}old');
-    await _pump(tester, engine);
+    await _pump(tester, engine, section: 'pages');
     expect(find.text('/old'), findsNothing);
     for (final (path, message) in [('/about', '/about is already in the tree.'), ('/old', 'Restored /old.')]) {
       await tester.tap(find.byKey(const Key('add-page')));

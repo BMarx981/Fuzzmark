@@ -353,3 +353,68 @@ class _StateAction extends StatelessWidget {
     );
   }
 }
+
+/// How wide a screen to read gets. The builders and results use the whole
+/// window instead: those are the app's only two content widths.
+const double readingWidth = 1120;
+
+/// A screen to read: one column, [readingWidth] at most, that scrolls.
+class ReadingScroll extends StatelessWidget {
+  const ReadingScroll({super.key, required this.children});
+
+  final List<Widget> children;
+
+  static const _padding = EdgeInsets.symmetric(horizontal: 32, vertical: 24);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: context.fuzz.surface0,
+        body: SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: readingWidth + _padding.horizontal),
+              child: Padding(
+                padding: _padding,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Rows in one card, with a line between them.
+class FuzzListCard extends StatelessWidget {
+  const FuzzListCard({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, child) in children.indexed) ...[
+              if (i > 0) Divider(height: 1, color: c.border),
+              child,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

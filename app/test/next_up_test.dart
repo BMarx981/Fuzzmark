@@ -191,15 +191,14 @@ Future<void> _back(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('the list shows up to 5 things, numbered, with their actions', (tester) async {
+  testWidgets('cards show up to 5 things, in order, with their actions', (tester) async {
     final engine = _Engine();
     await _pump(tester, engine);
     expect(engine.calls.firstWhere((c) => c.$1 == '/api/projects/next').$2, {'path': _path});
     expect(find.text('Next up'), findsOneWidget);
     for (final (i, item) in _items.indexed) {
-      final row = find.byKey(Key('next-item-$i'));
-      expect(find.descendant(of: row, matching: find.text('${i + 1}')), findsOneWidget);
-      expect(find.descendant(of: row, matching: find.text(item['title'] as String)), findsOneWidget);
+      final card = find.byKey(Key('next-item-$i'));
+      expect(find.descendant(of: card, matching: find.text(item['title'] as String)), findsOneWidget);
     }
     String label(int i) => tester
         .widget<Text>(find.descendant(of: find.byKey(Key('next-action-$i')), matching: find.byType(Text)))
@@ -212,6 +211,7 @@ void main() {
   testWidgets('the tree marks the same pages', (tester) async {
     final engine = _Engine();
     await _pump(tester, engine);
+    await openSection(tester, 'pages');
     expect(find.byKey(const Key('mark-untested-form-${_base}contact')), findsOneWidget);
     expect(find.byKey(const Key('mark-login-${_base}admin')), findsOneWidget);
     expect(find.byKey(const Key('mark-finding-$_base')), findsOneWidget);
@@ -219,17 +219,21 @@ void main() {
     expect(find.byKey(const Key('mark-untested-form-$_base')), findsNothing);
   });
 
-  testWidgets('the list sits beside the tree, or above it in a narrow window', (tester) async {
-    final engine = _Engine();
-    await _pump(tester, engine);
-    final pages = tester.getTopLeft(onScreen(find.text('Pages')));
-    final next = tester.getTopLeft(find.text('Next up'));
-    expect(next.dx, greaterThan(pages.dx + 300));
-    expect(next.dy, lessThanOrEqualTo(pages.dy));
+  testWidgets('the cards sit three to a row, fewer in a narrow window, above the tests', (tester) async {
+    Rect card(int i) => tester.getRect(find.byKey(Key('next-item-$i')));
+    await _pump(tester, _Engine());
+    expect({for (var i = 0; i < 3; i++) card(i).top}, hasLength(1));
+    expect({for (var i = 0; i < 3; i++) card(i).height}, hasLength(1));
+    expect(card(3).top, greaterThan(card(0).bottom));
+    expect(card(3).width, card(0).width);
+    expect(tester.getTopLeft(onScreen(find.text('Tests'))).dy, greaterThan(card(4).bottom));
 
-    await _pump(tester, _Engine(), size: const Size(800, 1400));
-    expect(tester.getTopLeft(find.text('Next up')).dy,
-        lessThan(tester.getTopLeft(onScreen(find.text('Pages'))).dy));
+    await _pump(tester, _Engine(), size: const Size(860, 1400));
+    expect(card(1).top, card(0).top);
+    expect(card(2).top, greaterThan(card(0).bottom));
+
+    await _pump(tester, _Engine(), size: const Size(700, 1800));
+    expect(card(1).top, greaterThan(card(0).bottom));
   });
 
   testWidgets('nothing waiting says so', (tester) async {
@@ -272,7 +276,9 @@ void main() {
     ));
     await _pumpFor(tester);
     expect(find.text('Could not read what to do next.'), findsOneWidget);
-    expect(onScreen(find.text('Pages')), findsOneWidget);
+    expect(find.byKey(const Key('test-tests/search.json')), findsOneWidget);
+    await openSection(tester, 'pages');
+    expect(find.text('Home'), findsOneWidget);
   });
 
   testWidgets('a findings item opens the latest run\'s report, then the list is read again',

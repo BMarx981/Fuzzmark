@@ -296,9 +296,7 @@ void main() {
       ),
     ));
     await _pumpFor(tester);
-    await tester.tap(onScreen(find.text('Settings')));
-    await _pumpFor(tester);
-    await tester.ensureVisible(find.text('Edit'));
+    await openSection(tester, 'settings');
     await tester.tap(find.text('Edit'));
     await _pumpFor(tester);
     expect(find.textContaining('The project is in /home/me/Fuzzmark/shop.test. To move it'),
