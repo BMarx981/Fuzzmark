@@ -90,11 +90,12 @@ playwright install chromium
 ## Scope guardrails — current phase: item 23, navigation and layout (spec §11)
 
 - Now: navigation and layout, the spec's §11, item 23, in its build order.
-  Steps 1 (the frame), 2 (the project's screens), and 3 (results) are done;
-  each later step waits for the user's go-ahead. Every screen past the projects
+  Steps 1 (the frame), 2 (the project's screens), 3 (results), and 4 (Jump
+  to) are done; step 5 (acceptance) waits for the user's go-ahead. Every screen past the projects
   screen opens inside `ProjectFrame` as a `FrameRoute`, never with a push
   of its own, and a screen that can't be left yet says why with
-  `LeaveGuard`. A screen has one filled button at most. Screens to read
+  `LeaveGuard`. ⌘K lists its targets in `_jumpTargets`, and each opens in the
+  section that lists it. A screen has one filled button at most. Screens to read
   use `ReadingScroll` (1120 px); the builders and results fill the
   window. Lists of tests are a `TestTable`. A test has one results screen,
   `ResultsScreen`, live during a run and compared with the baselines after

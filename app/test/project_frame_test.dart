@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,7 @@ import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/help/help.dart';
 import 'package:fuzzmark_app/help/help_panel.dart';
 import 'package:fuzzmark_app/screens/journey_builder_screen.dart';
+import 'package:fuzzmark_app/screens/jump_dialog.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
 import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/screens/project_frame.dart';
@@ -204,6 +206,36 @@ double _width(WidgetTester tester) => tester.getSize(find.byKey(const Key('sideb
 String _count(WidgetTester tester, FrameSection s) =>
     tester.widget<Text>(find.byKey(Key('count-${s.name}'))).data!;
 
+/// Presses ⌘K, and types [query] when there is one.
+Future<void> _jumpTo(WidgetTester tester, [String query = '']) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+  await _pumpFor(tester);
+  if (query.isEmpty) return;
+  await tester.enterText(find.byKey(const Key('jump-query')), query);
+  await _pumpFor(tester, 2);
+}
+
+Future<void> _enter(WidgetTester tester) async {
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await _pumpFor(tester);
+}
+
+/// What the search lists, as `kind label`, in order.
+List<String> _listed(WidgetTester tester) => [
+      for (final row in tester.widgetList<InkWell>(
+          find.descendant(of: find.byType(JumpDialog), matching: find.byType(InkWell))))
+        if (row.key case final key?)
+          () {
+            final texts = tester
+                .widgetList<Text>(find.descendant(of: find.byKey(key), matching: find.byType(Text)))
+                .map((t) => t.data!)
+                .toList();
+            return '${texts.last} ${texts.first}';
+          }(),
+    ];
+
 void main() {
   test('agoLabel says how long ago in words', () {
     final now = DateTime(2026, 12, 23, 12);
@@ -352,6 +384,11 @@ void main() {
     await refused(() => goBack(tester));
     await refused(() => _goTo(tester, FrameSection.pages));
     await refused(() => _tapKey(tester, 'crumb-projects'));
+    await refused(() async {
+      await _jumpTo(tester, 'contact');
+      await _enter(tester);
+    });
+    expect(find.byType(PageScreen, skipOffstage: false), findsNothing);
     expect(left.projects, 0);
 
     final reads = engine.calls.where((c) => c == '/api/projects/next').length;
@@ -361,6 +398,175 @@ void main() {
         reason: 'the badge is read again as the run ends');
     await _goTo(tester, FrameSection.pages);
     expect(find.byType(ResultsScreen, skipOffstage: false), findsNothing);
+  });
+
+  group('matchTargets', () {
+    JumpTarget target(String label, {String kind = 'Page', List<String> addresses = const []}) =>
+        JumpTarget(
+          id: label,
+          kind: kind,
+          icon: Icons.search,
+          label: label,
+          addresses: addresses,
+          open: () {},
+        );
+    final targets = [
+      target('Order for collection', addresses: ['/order/contact']),
+      target('Our contact details'),
+      target('contact-form', kind: 'Test'),
+      target('Contact', addresses: ['/contact']),
+    ];
+    List<String> match(String query) =>
+        [for (final t in matchTargets(targets, query)) t.label];
+
+    test('puts the names most like the query first', () {
+      expect(match('CONTACT '),
+          ['Contact', 'contact-form', 'Order for collection', 'Our contact details']);
+      expect(match('/contact').first, 'Contact');
+    });
+
+    test('takes words in any order, and what a thing is', () {
+      expect(match('details our'), ['Our contact details']);
+      expect(match('test contact'), ['contact-form']);
+      expect(match('nothing'), isEmpty);
+      expect(match('  '), [for (final t in targets) t.label]);
+    });
+  });
+
+  group('⌘K', () {
+    testWidgets('lists the screens, pages, tests, journeys, and runs, newest run first',
+        (tester) async {
+      await _pump(tester, _Engine());
+      await _jumpTo(tester);
+      final listed = _listed(tester);
+      expect(listed.take(8), [
+        for (final s in FrameSection.values) 'Screen ${s.label}',
+        'Page Home',
+        'Page Contact',
+      ]);
+      await _jumpTo(tester, 'contact');
+      expect(find.byType(JumpDialog), findsOneWidget, reason: '⌘K does nothing behind a dialog');
+      expect(_listed(tester), ['Page Contact', 'Test contact-form', 'Run contact-form']);
+      expect(find.text('/contact'), findsOneWidget);
+      expect(find.text('14 minutes ago'), findsWidgets);
+      await _jumpTo(tester, 'run');
+      expect(_listed(tester), ['Screen Runs', 'Run contact-form', 'Run order-journey']);
+      await _jumpTo(tester, 'search');
+      expect(_listed(tester), ['Test search'], reason: 'it has never run');
+    });
+
+    testWidgets('Enter opens the first match, in the section that lists it', (tester) async {
+      final engine = _Engine();
+      await _pump(tester, engine);
+      ResultsStart start() => tester.widget<ResultsScreen>(find.byType(ResultsScreen)).start;
+
+      await _jumpTo(tester, 'contact');
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Pages', 'Contact']);
+      expect(find.byType(PageScreen), findsOneWidget);
+
+      await _jumpTo(tester, 'settings');
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Settings']);
+
+      await _jumpTo(tester, 'journey order');
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Journeys', 'order-journey']);
+      expect(start(), ResultsStart.latest);
+
+      await _jumpTo(tester, 'run order');
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Runs', 'order-journey']);
+      expect(start(), ResultsStart.latest);
+
+      await _jumpTo(tester, 'search');
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'search']);
+      expect(start(), ResultsStart.ready);
+      expect(engine.calls, isNot(contains('/api/jobs/run')));
+    });
+
+    testWidgets('the arrow keys choose another, and scroll to it', (tester) async {
+      await _pump(tester, _Engine());
+      await _jumpTo(tester, 'contact');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Tests', 'contact-form']);
+
+      tester.view.physicalSize = const Size(1280, 640);
+      await _jumpTo(tester);
+      const last = Key('jump-runs-$_journey');
+      expect(find.byKey(last).hitTestable(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await _pumpFor(tester, 2);
+      expect(find.byKey(last).hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _pumpFor(tester, 2);
+      expect(find.byKey(const Key('jump-overview')).hitTestable(), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('with no match says so, and Enter keeps the search open', (tester) async {
+      await _pump(tester, _Engine());
+      await _jumpTo(tester, 'croissant');
+      expect(find.byKey(const Key('jump-none')), findsOneWidget);
+      await _enter(tester);
+      expect(find.byType(JumpDialog), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('jump-query')), 'pages');
+      await _pumpFor(tester, 2);
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Pages']);
+    });
+
+    testWidgets('Escape closes it and stays; a click opens a row', (tester) async {
+      await _pump(tester, _Engine());
+      await _goTo(tester, FrameSection.tests);
+      await _tapKey(tester, 'jump-open');
+      expect(find.byType(JumpDialog), findsOneWidget);
+      // macOS answers Escape in a text field with this selector.
+      tester
+          .state<EditableTextState>(
+              find.descendant(of: find.byType(JumpDialog), matching: find.byType(EditableText)))
+          .performSelector('cancelOperation:');
+      await _pumpFor(tester);
+      expect(find.byType(JumpDialog), findsNothing);
+      expect(_crumbs(tester).last, 'Tests');
+      await _tapKey(tester, 'jump-open');
+      await _tapKey(tester, 'jump-pages');
+      expect(_crumbs(tester).last, 'Pages');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('works while typing in a builder, and leaves it', (tester) async {
+      await _pump(tester, _Engine());
+      await _tapKey(tester, 'nav-journeys');
+      await tester.tap(onScreen(find.text('New journey')));
+      await _pumpFor(tester);
+      await tester.showKeyboard(onScreen(find.byType(TextField)).first);
+      await _jumpTo(tester, 'contact');
+      await _enter(tester);
+      expect(_crumbs(tester), ['Projects', 'Bakery', 'Pages', 'Contact']);
+      expect(find.byType(JourneyBuilderScreen, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('a project never scanned lists no pages', (tester) async {
+      final engine = _Engine()..scanned = false;
+      await _pump(tester, engine);
+      await _jumpTo(tester, 'page');
+      expect(_listed(tester), ['Screen Pages', 'Test search']);
+      expect(engine.calls, isNot(contains('/api/projects/pages')));
+    });
+
+    testWidgets('the box is only its icon in a narrow window', (tester) async {
+      await _pump(tester, _Engine());
+      expect(find.text('Jump to a page, test, or run'), findsOneWidget);
+      tester.view.physicalSize = const Size(760, 640);
+      await _pumpFor(tester);
+      expect(find.text('Jump to a page, test, or run'), findsNothing);
+      expect(find.byTooltip('Jump to (⌘K)'), findsOneWidget);
+      await _tapKey(tester, 'jump-open');
+      expect(find.byType(JumpDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('sidebar', () {

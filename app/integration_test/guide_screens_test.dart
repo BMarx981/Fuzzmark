@@ -2,7 +2,7 @@
 // of the user guide, walking the real app against a real engine on a small
 // made-up site the test serves itself (`guide_site.dart`): Start and its
 // scan, the scan settings, Add a page, the login and project settings
-// dialogs, a page, its starter test with a security value added, a run, its
+// dialogs, Jump to, a page, its starter test with a security value added, a run, its
 // results, an approval, a second run after the site changes and its capture
 // viewer, a journey and a recording, and the projects screen with the
 // project in its list. Run from app/:
@@ -30,6 +30,7 @@ import 'package:fuzzmark_app/help/help.dart';
 import 'package:fuzzmark_app/main.dart';
 import 'package:fuzzmark_app/screens/findings_panel.dart';
 import 'package:fuzzmark_app/screens/diff_viewer.dart';
+import 'package:fuzzmark_app/screens/jump_dialog.dart';
 import 'package:fuzzmark_app/screens/projects_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
@@ -361,6 +362,16 @@ void main() {
       await tester.ensureVisible(outcomes.first);
       await _shot(tester, 'expected-outcomes', crop: outcomes);
     }
+
+    _phase('jump to');
+    await _tap(tester, find.byKey(const Key('jump-open')));
+    await _waitFor(tester, find.byKey(const Key('jump-query')));
+    await tester.enterText(find.byKey(const Key('jump-query')), 'contact');
+    await _settle(tester);
+    expect(find.byKey(const Key('jump-runs-tests/contact-form.json')), findsOneWidget);
+    await _shot(tester, 'jump-to', crop: _card(JumpDialog));
+    await tester.tapAt(const Offset(640, 700));
+    await _waitFor(tester, find.byType(JumpDialog), gone: true);
 
     _phase('capture viewer');
     await _tap(tester, review);

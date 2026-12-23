@@ -11,6 +11,7 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
 import 'journey_builder_screen.dart';
+import 'jump_dialog.dart';
 import 'login_panel.dart';
 import 'next_up_section.dart';
 import 'page_screen.dart';
@@ -498,6 +499,70 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     _refreshNext();
   }
 
+  /// Searches the project and opens what is chosen, in the section that
+  /// lists it.
+  Future<void> _jump() async {
+    final target = await showDialog<JumpTarget>(
+      context: context,
+      builder: (_) => JumpDialog(targets: _jumpTargets),
+    );
+    if (target != null && mounted) target.open();
+  }
+
+  /// The frame's screens, then the project's pages, tests, journeys, and
+  /// latest runs. Each opens as a click on it in its section does.
+  List<JumpTarget> _jumpTargets(WidgetRef ref) {
+    final facts = {
+      for (final t in _allFacts(ref) ?? const <ProjectTestFacts>[]) t.path: t,
+    };
+    final pages = _project.scan == null
+        ? const <ScannedPage>[]
+        : ref.watch(savedScanProvider(_project.path)).valueOrNull?.pages ?? const <ScannedPage>[];
+    final now = DateTime.now();
+    JumpTarget test(String path, FrameSection section, String kind) => JumpTarget(
+          id: '${section.name}-$path',
+          kind: kind,
+          icon: section.icon,
+          label: facts[path]?.name ?? testNameOf(path),
+          detail: switch (facts[path]) {
+            final t? when section == FrameSection.runs => agoLabel(t.ranAt!, now),
+            final t? => testKindLabel(t),
+            null => '',
+          },
+          open: () {
+            if (_frame.goTo(section)) _openLatest(path);
+          },
+        );
+    bool journey(String path) => facts[path]?.journey ?? false;
+    return [
+      for (final s in FrameSection.values)
+        JumpTarget(
+          id: s.name,
+          kind: 'Screen',
+          icon: s.icon,
+          label: s.label,
+          open: () => _frame.goTo(s),
+        ),
+      for (final p in pages)
+        JumpTarget(
+          id: 'pages-${p.url}',
+          kind: 'Page',
+          icon: FrameSection.pages.icon,
+          label: p.label,
+          detail: p.label == p.path ? '' : p.path,
+          addresses: [p.path, p.url],
+          open: () {
+            if (_frame.goTo(FrameSection.pages)) _openPage(p);
+          },
+        ),
+      for (final t in _project.tests)
+        if (!journey(t)) test(t, FrameSection.tests, 'Test'),
+      for (final t in _project.tests)
+        if (journey(t)) test(t, FrameSection.journeys, 'Journey'),
+      for (final t in _latestRuns(ref)) test(t.path, FrameSection.runs, 'Run'),
+    ];
+  }
+
   /// Follows a run Claude started, on top of what is open.
   Future<void> watchRun(WatchedRun run) => _openResults(run.testPath, attach: run.jobId);
 
@@ -526,6 +591,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       attention: facts.where((t) => t.attention).length,
       onProjects: widget.onClose,
       onBack: widget.onBack ?? widget.onClose,
+      onJump: _jump,
       scanBox: (shrunk) => ScanBox(
         shrunk: shrunk,
         state: scanState,
@@ -697,11 +763,14 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     ];
   }
 
+  /// The tests that have run, the newest run first.
+  List<ProjectTestFacts> _latestRuns(WidgetRef ref) => [
+        for (final t in _allFacts(ref) ?? const <ProjectTestFacts>[]) if (t.ranAt != null) t,
+      ]..sort((a, b) => b.ranAt!.compareTo(a.ranAt!));
+
   /// Each test's latest run, the newest first.
   List<Widget> _runs(WidgetRef ref) {
-    final runs = [
-      for (final t in _allFacts(ref) ?? const <ProjectTestFacts>[]) if (t.ranAt != null) t,
-    ]..sort((a, b) => b.ranAt!.compareTo(a.ranAt!));
+    final runs = _latestRuns(ref);
     return [
       _head('Runs'),
       if (runs.isEmpty)

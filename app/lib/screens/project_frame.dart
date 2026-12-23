@@ -55,7 +55,7 @@ class FrameRoute extends PageRouteBuilder<void> {
 }
 
 /// Keeps a screen from being left while [reason] is set: the breadcrumb,
-/// the sidebar, and ⌘[ all say why instead.
+/// the sidebar, ⌘[, and ⌘K all say why instead.
 class LeaveGuard extends StatelessWidget {
   const LeaveGuard({super.key, required this.reason, required this.child});
 
@@ -173,6 +173,7 @@ class ProjectFrame extends ConsumerStatefulWidget {
     required this.scanBox,
     required this.onProjects,
     required this.onBack,
+    required this.onJump,
   });
 
   final String projectName;
@@ -189,6 +190,9 @@ class ProjectFrame extends ConsumerStatefulWidget {
 
   /// Goes back from the frame's first screen.
   final VoidCallback onBack;
+
+  /// Opens the search over the project.
+  final VoidCallback onJump;
 
   @override
   ConsumerState<ProjectFrame> createState() => ProjectFrameState();
@@ -235,18 +239,24 @@ class ProjectFrameState extends ConsumerState<ProjectFrame> {
     }
   }
 
-  /// ⌘[ goes back wherever the focus is, unless a dialog is open.
+  /// ⌘[ goes back and ⌘K opens Jump to wherever the focus is, unless a
+  /// dialog is open.
   bool _onKey(KeyEvent event) {
     final keys = HardwareKeyboard.instance;
+    final action = switch (event.logicalKey) {
+      LogicalKeyboardKey.bracketLeft => back,
+      LogicalKeyboardKey.keyK => widget.onJump,
+      _ => null,
+    };
     if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.bracketLeft ||
+        action == null ||
         !keys.isMetaPressed ||
         keys.isShiftPressed ||
         keys.isControlPressed ||
         !(ModalRoute.isCurrentOf(context) ?? true)) {
       return false;
     }
-    back();
+    action();
     return true;
   }
 
@@ -272,16 +282,18 @@ class ProjectFrameState extends ConsumerState<ProjectFrame> {
 
   /// Leaves what is open and shows [section]. Going to a section already
   /// passed through returns to it, so the way back never grows.
-  void goTo(FrameSection section) {
+  /// False when what is open can't be left; it has then said why.
+  bool goTo(FrameSection section) {
     final items = _stack.reversed.takeWhile((r) => !r.isSection).toList();
-    if (!_mayLeave(items)) return;
+    if (!_mayLeave(items)) return false;
     _nav.popUntil((r) => r is FrameRoute && r.isSection);
-    if (top?.section == section) return;
+    if (top?.section == section) return true;
     if (_stack.any((r) => r.isSection && r.section == section)) {
       _nav.popUntil((r) => r is FrameRoute && r.isSection && r.section == section);
     } else {
       _nav.push(widget.sectionRoute(section));
     }
+    return true;
   }
 
   void _backTo(FrameRoute route) {
@@ -323,7 +335,11 @@ class ProjectFrameState extends ConsumerState<ProjectFrame> {
       backgroundColor: c.surface0,
       body: Column(
         children: [
-          _TopBar(crumbs: _crumbs(), help: top?.help ?? HelpTopic.project),
+          _TopBar(
+            crumbs: _crumbs(),
+            help: top?.help ?? HelpTopic.project,
+            onJump: widget.onJump,
+          ),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -392,10 +408,15 @@ class _Crumb {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.crumbs, required this.help});
+  const _TopBar({required this.crumbs, required this.help, required this.onJump});
 
   final List<_Crumb> crumbs;
   final HelpTopic help;
+  final VoidCallback onJump;
+
+  /// Below this width the Jump to box is only its icon, to leave room for
+  /// the breadcrumb.
+  static const _narrow = 900.0;
 
   @override
   Widget build(BuildContext context) {
@@ -407,50 +428,106 @@ class _TopBar extends StatelessWidget {
         color: c.surface2,
         border: Border(bottom: BorderSide(color: c.border, width: 0.5)),
       ),
-      child: Row(
-        children: [
-          Image.asset('assets/logo.png', width: 26, height: 26, excludeFromSemantics: true),
-          const SizedBox(width: FuzzSpace.sm),
-          Expanded(
-            child: Row(
-              key: const Key('breadcrumb'),
-              children: [
-                for (final (i, crumb) in crumbs.indexed) ...[
-                  if (i > 0) Text('/', style: FuzzText.heading.copyWith(color: c.borderStrong)),
-                  if (i < crumbs.length - 1)
-                    Flexible(
-                      child: TextButton(
-                        key: Key('crumb-${crumb.id}'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: c.textMuted,
-                          minimumSize: Size.zero,
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                          textStyle: FuzzText.heading,
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            Image.asset('assets/logo.png', width: 26, height: 26, excludeFromSemantics: true),
+            const SizedBox(width: FuzzSpace.sm),
+            Expanded(
+              child: Row(
+                key: const Key('breadcrumb'),
+                children: [
+                  for (final (i, crumb) in crumbs.indexed) ...[
+                    if (i > 0) Text('/', style: FuzzText.heading.copyWith(color: c.borderStrong)),
+                    if (i < crumbs.length - 1)
+                      Flexible(
+                        child: TextButton(
+                          key: Key('crumb-${crumb.id}'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.textMuted,
+                            minimumSize: Size.zero,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            textStyle: FuzzText.heading,
+                          ),
+                          onPressed: crumb.open,
+                          child: Text(crumb.label, maxLines: 1, overflow: TextOverflow.ellipsis),
                         ),
-                        onPressed: crumb.open,
-                        child: Text(crumb.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(
-                          crumb.label,
-                          key: const Key('crumb-current'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: FuzzText.heading.copyWith(color: c.textPrimary),
+                      )
+                    else
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(
+                            crumb.label,
+                            key: const Key('crumb-current'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: FuzzText.heading.copyWith(color: c.textPrimary),
+                          ),
                         ),
                       ),
-                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          const AppearanceMenu(),
-          HelpButton(help),
-        ],
+            const SizedBox(width: FuzzSpace.sm),
+            _JumpBox(onPressed: onJump, small: box.maxWidth < _narrow),
+            const SizedBox(width: FuzzSpace.sm),
+            const AppearanceMenu(),
+            HelpButton(help),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the search over the project, and says which keys do.
+class _JumpBox extends StatelessWidget {
+  const _JumpBox({required this.onPressed, required this.small});
+
+  final VoidCallback onPressed;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    const key = Key('jump-open');
+    if (small) {
+      return IconButton(
+        key: key,
+        tooltip: 'Jump to (⌘K)',
+        icon: const Icon(Icons.search),
+        onPressed: onPressed,
+      );
+    }
+    final c = context.fuzz;
+    return SizedBox(
+      width: 260,
+      height: 34,
+      child: OutlinedButton(
+        key: key,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: c.surface1,
+          foregroundColor: c.textMuted,
+          padding: const EdgeInsets.symmetric(horizontal: FuzzSpace.md),
+          textStyle: FuzzText.label,
+        ),
+        onPressed: onPressed,
+        child: Row(
+          children: [
+            const Icon(Icons.search, size: 16),
+            const SizedBox(width: FuzzSpace.sm),
+            const Expanded(
+              child: Text(
+                'Jump to a page, test, or run',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: FuzzSpace.sm),
+            Text('⌘K', style: FuzzText.caption.copyWith(color: c.textMuted)),
+          ],
+        ),
       ),
     );
   }

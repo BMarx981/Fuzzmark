@@ -71,6 +71,16 @@ On the test builder, the journey builder, and results, the sidebar shrinks to ic
 
 > **Tip:** Leaving the test builder or the journey builder drops what you haven't saved, so save first. A run that is going keeps you on its screen until it finishes or you cancel it.
 
+### Jump to
+
+Press **⌘K** on any screen of a project, or click **Jump to a page, test, or run** at the top, to go straight to something by name. In a narrow window that box is only a magnifying glass.
+
+![Jump to, with what matches "contact"](images/guide/jump-to.png)
+
+Type part of a name, or of a page's address. The list has the project's pages, tests, journeys, latest runs, and the parts of the sidebar, and what each one is shows on the right; adding a word such as **test** or **run** keeps only those. Press Enter to open the one marked, the up and down arrows to mark another, or click one. Escape closes the list.
+
+Each opens where the sidebar lists it, so a page opens under **Pages**. A test or a run opens its latest results, and a test that has never run opens ready to run.
+
 ### The lists of tests
 
 **Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
