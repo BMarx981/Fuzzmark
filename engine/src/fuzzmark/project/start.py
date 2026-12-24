@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Iterable, Optional
 from urllib.parse import urlsplit, urlunsplit
 
+from ..scanner.normalize import normalize_url
+from ..scanner.pictures import page_picture
 from .environment import LOCAL, classify_url
 from .init import init_project
 from .load import ProjectError, load_project
@@ -195,7 +197,8 @@ def start_project(
 
 
 def summarize_project(path: str | Path) -> dict:
-    """A recent-projects row: name, base URL, environment, and test count.
+    """A recent-projects row: name, base URL, environment, test count, and
+    the `picture` a scan took of its home page, when there is one.
 
     A file that is gone gives `missing: true`; one that does not load gives
     its `error`.
@@ -216,4 +219,14 @@ def summarize_project(path: str | Path) -> dict:
         environment=project.environment_resolved.environment,
         tests=len(project.tests),
     )
+    picture = _home_picture(p.parent, project.base_url)
+    if picture is not None:
+        out["picture"] = picture
     return out
+
+
+def _home_picture(folder: Path, base_url: str) -> Optional[dict]:
+    try:
+        return page_picture(folder, normalize_url(base_url))
+    except ValueError:
+        return None

@@ -92,6 +92,7 @@ from ..scanner import (
     normalize_url,
     same_origin,
 )
+from ..scanner.pictures import saved_picture
 from ..scanner.titles import page_title_suffix, short_title
 from ..sessions import (
     LoginResult,
@@ -221,7 +222,7 @@ def _projects_start(payload: dict) -> dict:
 
 
 def _projects_summaries(payload: dict) -> dict:
-    """Name, base URL, environment, and test count of each listed project file."""
+    """Name, base URL, environment, test count, and home page picture of each listed project file."""
     paths = payload.get("paths")
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         raise RouteError(400, "'paths' must be a list of project file paths")
@@ -726,7 +727,8 @@ def _projects_pages(payload: dict) -> dict:
 
     The Test builder uses this to populate its page picker without re-running
     the crawl, and the project screen to show the site as a tree. Each page
-    lists the project-relative paths of the `tests` that visit it. Titles
+    lists the project-relative paths of the `tests` that visit it, and its
+    `picture`: the file's absolute path and when it was written, or null. Titles
     come without the site name they share, which `title_suffix` gives (null
     when they share none); the saved scan keeps them whole. Its
     `field_count` is null when the scan did not count fields, as in scans
@@ -756,6 +758,7 @@ def _projects_pages(payload: dict) -> dict:
                 "ctas": ctas,
                 "error": raw.get("error"),
                 "source": raw.get("source"),
+                "picture": saved_picture(project.source_dir, raw),
                 "tests": [],
             }
         )

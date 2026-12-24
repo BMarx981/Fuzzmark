@@ -15,6 +15,7 @@ import 'jump_dialog.dart';
 import 'login_panel.dart';
 import 'next_up_section.dart';
 import 'page_screen.dart';
+import 'page_thumb.dart';
 import 'pages_section.dart';
 import 'paths.dart';
 import 'project_frame.dart';
@@ -643,6 +644,14 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   List<ProjectTestFacts>? _allFacts(WidgetRef ref) =>
       ref.watch(nextUpProvider(_project.path)).valueOrNull?.tests;
 
+  /// The scan's pages by URL, for their pictures; none without a scan.
+  PagesByUrl _pagesByUrl(WidgetRef ref) => {
+        if (_project.scan != null)
+          for (final p in ref.watch(savedScanProvider(_project.path)).valueOrNull?.pages ??
+              const <ScannedPage>[])
+            p.url: p,
+      };
+
   Widget _head(String title, [List<Widget> actions = const []]) => Padding(
         padding: const EdgeInsets.only(bottom: FuzzSpace.lg),
         child: ScreenHeader(title: title, actions: actions),
@@ -657,6 +666,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   Widget _table(WidgetRef ref, List<String> tests, {bool run = true}) => TestTable(
         tests: tests,
         facts: _allFacts(ref),
+        pages: _pagesByUrl(ref),
         onOpen: _openLatest,
         onRun: run ? _openResults : null,
       );
@@ -697,6 +707,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           next: next.valueOrNull,
           loading: next.isLoading,
           scanning: scanState.isBusy,
+          pages: _pagesByUrl(ref),
           onAction: _doNext,
         ),
       ],
@@ -935,6 +946,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       gap,
       JourneyIdeasSection(
         ideas: ideas,
+        pages: _pagesByUrl(ref),
         onOpenIdea: (idea) => _openJourneyBuilder(idea: idea),
       ),
     ];

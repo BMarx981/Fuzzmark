@@ -31,6 +31,7 @@ import 'package:fuzzmark_app/main.dart';
 import 'package:fuzzmark_app/screens/findings_panel.dart';
 import 'package:fuzzmark_app/screens/diff_viewer.dart';
 import 'package:fuzzmark_app/screens/jump_dialog.dart';
+import 'package:fuzzmark_app/screens/page_thumb.dart';
 import 'package:fuzzmark_app/screens/projects_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/recents.dart';
@@ -392,6 +393,20 @@ void main() {
     await _waitFor(tester, find.text('Review'));
     await _settle(tester);
     await _shot(tester, 'project');
+    await openSection(tester, 'pages');
+    await _tap(tester, find.text('Grid'));
+    await _settle(tester);
+    await _shot(tester, 'pages-grid');
+    await _tap(tester, find.text('Tree'));
+    await _settle(tester);
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.byType(PagePeek).first));
+    await _waitFor(tester, find.byKey(const ValueKey('page-peek')));
+    await _settle(tester);
+    await _shot(tester, 'pages-hover');
+    await mouse.removePointer();
+    await _settle(tester);
     for (final section in ['tests', 'journeys', 'runs', 'settings']) {
       await openSection(tester, section);
       await _shot(tester, section);

@@ -32,7 +32,7 @@ Type the address of a site you can test under **Test a site**, such as `http://l
 
 ### Recent projects
 
-Projects you have opened are listed under **Recent projects**, with their environment and how many tests they have. Click one to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
+Projects you have opened are listed under **Recent projects**, with a picture of their home page, their environment, and how many tests they have. Click one to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
 
 ![Recent projects, with the bakery site's project](images/guide/projects.png)
 
@@ -59,7 +59,7 @@ Every screen of a project has the same frame. The line at the top says where you
 The sidebar on the left goes to each part of the project:
 
 - **Overview**: what to do next, every test, and journey ideas.
-- **Pages**: the page tree, with **Add a page**.
+- **Pages**: the pages of the site, as a tree or a grid, with **Add a page**.
 - **Tests**: the tests of one page or form.
 - **Journeys**: the tests that move through several pages, and journey ideas.
 - **Runs**: each test's latest run, newest first. Click one to open its results. The red number beside **Runs** is how many of them went wrong or have captures to review.
@@ -83,7 +83,7 @@ Each opens where the sidebar lists it, so a page opens under **Pages**. A test o
 
 ### The lists of tests
 
-**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
+**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Everywhere but on a page's own screen, small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
 
 The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
 
@@ -103,7 +103,7 @@ A scan only visits pages on the site's own host, follows the site's `robots.txt`
 - **Most pages** stops the scan after that many pages. It starts at 50.
 - **More settings** shows the rest: **Link depth** (how many clicks from the start address to follow, 3 to start with), **Seconds between pages** (to go easy on a slow server), **Ignore robots.txt**, **Follow links to other hosts**, **Read the sitemap**, and **Page pictures**.
 
-With **Page pictures** ticked, as it is to start with, the scan keeps a small picture of the top of each page in the project's `thumbnails` folder, and the next scan replaces it. A page that didn't load, refused the scan, or is a login page gets none. Pictures of pages behind a login may show account details, so git ignores the folder. If you untick it, no pictures are taken, and the old ones are deleted when the next scan finishes.
+With **Page pictures** ticked, as it is to start with, the scan keeps a small picture of the top of each page in the project's `thumbnails` folder, and the next scan replaces it. A page that didn't load, refused the scan, or is a login page gets none, and Fuzzmark shows an icon in its place. So does a project last scanned before Fuzzmark took pictures: re-scan it to get them. Pictures of pages behind a login may show account details, so git ignores the folder. If you untick it, no pictures are taken, and the old ones are deleted when the next scan finishes.
 
 The settings are saved with the project when the scan starts, so the next one starts with them. **Settings** shows the ones saved now, and **Change and scan…** there opens the same window. **Use the defaults** puts the hidden ones back.
 
@@ -113,7 +113,13 @@ The settings are saved with the project when the scan starts, so the next one st
 
 **Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
 
-The tests that visit a page are listed under it, each with a play button that opens it ready to run. A test that visits no page in the scan is still under **Tests** or **Journeys**.
+Each page has a small picture from the last scan. Rest the pointer on it to see it larger.
+
+**Grid**, at the top right, shows the pages as cards with bigger pictures instead, and **Tree** goes back. Fuzzmark remembers which you chose. The cards leave out the tests and the number of links.
+
+![The same pages as a grid of cards](images/guide/pages-grid.png)
+
+In the tree, the tests that visit a page are listed under it, each with a play button that opens it ready to run. A test that visits no page in the scan is still under **Tests** or **Journeys**.
 
 To leave a page out, use the **⋮** menu beside it and **Remove from the tree**. Later scans skip it and the links on it. **Restore…** at the top brings removed pages back.
 
@@ -127,13 +133,13 @@ Fuzzmark visits it at once and adds it to the tree with the tag **added**, and e
 
 ### Next up
 
-**Next up**, at the top of the overview, has a card for each thing that is waiting, up to five, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card has a button that takes you there: **Review**, **Open results**, **Test it**, **Log in**, or **Run…**.
+**Next up**, at the top of the overview, has a card for each thing that is waiting, up to five, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card shows the page it is about, and for a test the first page it visits. Its button takes you there: **Review**, **Open results**, **Test it**, **Log in**, or **Run…**.
 
 > **Tip:** After the first scan, Next up usually offers **Test it** on a form. That's the quickest way to a first test: it opens the test builder with a test already drafted.
 
 ### Journey ideas
 
-**Journey ideas** suggests a few paths through the site from what the scan found, such as a list and one of its items, or a page with a form. Click one to open it in the journey builder, already walked.
+**Journey ideas** suggests a few paths through the site from what the scan found, such as a list and one of its items, or a page with a form, each with a picture of that list or form page. Click one to open it in the journey builder, already walked.
 
 ### Logging in
 

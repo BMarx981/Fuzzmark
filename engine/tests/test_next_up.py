@@ -542,7 +542,7 @@ class TestSidebar:
         assert [n for n, t in tests.items() if t["attention"]] == ["found", "changed"]
         assert tests["new"] == {"path": "tests/new.json", "name": "new", "kind": "page", "journey": False,
                                 "variants": 0, "captures": 1, "ran_at": None, "attention": False,
-                                "result": None}
+                                "result": None, "pages": [BASE]}
         ran = (proj.root / "runs" / "clean" / "result.json").stat().st_mtime
         assert tests["clean"]["ran_at"] == ran
 
@@ -660,3 +660,70 @@ class TestRoutes:
         dispatch("POST", "/api/projects/tests/report",
                  {"path": proj.file, "result": run, "threshold": 0.5})
         assert not cache_path(proj.file).exists()
+
+
+class TestPagesVisited:
+    def _link(self, selector: str, href: str, **extra) -> dict:
+        return {"kind": "link", "selector": selector, "label": href, "href": href, **extra}
+
+    def _tour(self, proj: _Project, *middle: dict) -> None:
+        proj.test("tour", [
+            {"kind": "visit", "url": BASE}, {"kind": "capture", "name": "tour-1-home"},
+            {"kind": "interact", "selector": "#blog", "action": "click"}, *middle,
+            {"kind": "interact", "selector": ".posts >> nth=0", "action": "click"},
+            {"kind": "capture", "name": "tour-2-post"}])
+
+    def _scan(self, proj: _Project) -> None:
+        proj.scan([
+            _page(BASE, ctas=[self._link("#blog", "/blog/")]),
+            _page(f"{BASE}blog", ctas=[
+                self._link("#a", "/blog/a", list={"index": 1, "selector": ".posts >> nth=0"})]),
+            _page(f"{BASE}blog/a")])
+
+    def _pages(self, proj: _Project) -> list[str]:
+        return [u.removeprefix(BASE) for u in proj.next(compare=_Compare())["tests"][0]["pages"]]
+
+    def test_a_journey_never_run_follows_the_scan_s_links(self, proj: _Project) -> None:
+        self._scan(proj)
+        self._tour(proj)
+        assert self._pages(proj) == ["", "blog", "blog/a"]
+
+    def test_without_a_scan_only_the_visits_are_known(self, proj: _Project) -> None:
+        self._tour(proj)
+        assert self._pages(proj) == [""]
+
+    def test_the_latest_run_says_where_it_really_went(self, proj: _Project) -> None:
+        self._scan(proj)
+        self._tour(proj)
+        home = {**proj.capture("tour", "tour-1-home"), "url": BASE}
+        post = {**proj.capture("tour", "tour-2-post"), "url": f"{BASE}blog/b"}
+        proj.run("tour", [home, post])
+        assert self._pages(proj) == ["", "blog", "blog/b"]
+
+    def test_a_form_test_ends_on_its_thanks_page_and_variants_add_none(self, proj: _Project) -> None:
+        proj.scan([_page(f"{BASE}contact")])
+        proj.test("contact", [
+            {"kind": "visit", "url": f"{BASE}contact/"}, {"kind": "fill", "selector": "#a", "value": "x"},
+            {"kind": "capture", "name": "filled"}, {"kind": "submit", "selector": "#go"},
+            {"kind": "capture", "name": "after"}])
+        proj.run("contact", [
+            {**proj.capture("contact", "filled"), "url": f"{BASE}contact"},
+            {**proj.capture("contact", "after", variant="v1"), "url": f"{BASE}contact?error=1"},
+            {**proj.capture("contact", "after"), "url": f"{BASE}contact/thanks"}])
+        assert self._pages(proj) == ["contact", "contact/thanks"]
+
+    def test_a_redirected_visit_counts_as_where_it_landed(self, proj: _Project) -> None:
+        proj.test("old", [
+            {"kind": "visit", "url": f"{BASE}old"}, {"kind": "capture", "name": "o"},
+            {"kind": "interact", "selector": "#on", "action": "click"}, {"kind": "capture", "name": "p"}])
+        proj.run("old", [
+            {**proj.capture("old", "o"), "url": f"{BASE}new"},
+            {**proj.capture("old", "p"), "url": f"{BASE}next"}])
+        assert self._pages(proj) == ["new", "next"]
+
+    def test_a_run_that_captured_one_page_leaves_the_visit(self, proj: _Project) -> None:
+        proj.test("contact", [
+            {"kind": "visit", "url": f"{BASE}contact"}, {"kind": "submit", "selector": "#go"},
+            {"kind": "capture", "name": "after"}])
+        proj.run("contact", [proj.capture("contact", "after")])
+        assert self._pages(proj) == ["contact"]

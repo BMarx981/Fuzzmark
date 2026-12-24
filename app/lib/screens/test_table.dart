@@ -4,6 +4,7 @@ import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'page_thumb.dart';
 import 'paths.dart';
 import 'project_sidebar.dart';
 
@@ -46,6 +47,7 @@ class TestTable extends StatelessWidget {
     required this.facts,
     required this.onOpen,
     this.onRun,
+    this.pages,
   });
 
   /// Project-relative paths, in the order to show.
@@ -62,7 +64,14 @@ class TestTable extends StatelessWidget {
   /// button.
   final ValueChanged<String>? onRun;
 
+  /// The scan's pages: with them each test shows the pages it goes through,
+  /// in a column of their own or, where there is no room, under its name.
+  final PagesByUrl? pages;
+
   static const _whenWidth = 116.0;
+
+  /// Below this the pages join the kind, under the name.
+  static const _pagesColumn = 800.0;
   static const _actionWidth = 84.0;
 
   /// Below this the time joins the kind, under the name.
@@ -75,8 +84,22 @@ class TestTable extends StatelessWidget {
     final now = DateTime.now();
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= _narrow;
-      Widget row(Widget test, Widget result, Widget when, Widget action) => Row(children: [
+      final column = pages != null && box.maxWidth >= _pagesColumn;
+      Widget? trail(ProjectTestFacts? test) => switch ((pages, test)) {
+            (final pages?, ProjectTestFacts(pages: final urls)) when urls.isNotEmpty =>
+              PageTrail(urls: urls, pages: pages),
+            _ => null,
+          };
+      Widget row(Widget test, Widget? visits, Widget result, Widget when, Widget action) =>
+          Row(children: [
             Expanded(flex: 5, child: test),
+            if (column) ...[
+              const SizedBox(width: FuzzSpace.md),
+              SizedBox(
+                width: PageTrail.fullWidth,
+                child: Align(alignment: Alignment.centerLeft, child: visits),
+              ),
+            ],
             const SizedBox(width: FuzzSpace.md),
             Expanded(flex: 4, child: result),
             if (wide) ...[
@@ -93,7 +116,7 @@ class TestTable extends StatelessWidget {
       return FuzzListCard(children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: FuzzSpace.lg, vertical: FuzzSpace.sm),
-          child: row(head('Test'), head('Latest result'), head('Last run'), const SizedBox.shrink()),
+          child: row(head('Test'), head('Pages it visits'), head('Latest result'), head('Last run'), const SizedBox.shrink()),
         ),
         for (final path in tests)
           InkWell(
@@ -102,7 +125,9 @@ class TestTable extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: FuzzSpace.lg, vertical: 10),
               child: row(
-                _name(context, path, byPath[path], wide ? null : now),
+                _name(context, path, byPath[path], wide ? null : now,
+                    column ? null : trail(byPath[path])),
+                trail(byPath[path]),
                 _result(context, byPath[path]),
                 Text(
                   switch (byPath[path]?.ranAt) { final at? => agoLabel(at, now), null => '' },
@@ -124,13 +149,14 @@ class TestTable extends StatelessWidget {
     });
   }
 
-  Widget _name(BuildContext context, String path, ProjectTestFacts? test, DateTime? now) {
+  Widget _name(BuildContext context, String path, ProjectTestFacts? test, DateTime? now,
+      Widget? trail) {
     final c = context.fuzz;
     final under = [
       if (test != null) testKindLabel(test),
       if (test?.ranAt case final at? when now != null) agoLabel(at, now),
     ].join(' · ');
-    return Tooltip(
+    final name = Tooltip(
       message: path,
       waitDuration: const Duration(milliseconds: 600),
       child: Column(
@@ -151,6 +177,15 @@ class TestTable extends StatelessWidget {
             ),
         ],
       ),
+    );
+    if (trail == null) return name;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        name,
+        const SizedBox(height: 6),
+        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: trail),
+      ],
     );
   }
 

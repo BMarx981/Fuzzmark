@@ -9,6 +9,7 @@ import '../help/help.dart';
 import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'page_thumb.dart';
 import 'paths.dart';
 
 /// Where "Start" makes projects; empty means the engine's `~/Fuzzmark`.
@@ -359,7 +360,11 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
       type: MaterialType.transparency,
       child: ListTile(
         key: ValueKey('recent-$path'),
-        leading: Icon(Icons.description_outlined, color: c.textSecondary),
+        leading: PageThumb(
+          picture: s?.picture,
+          icon: Icons.description_outlined,
+          width: 64,
+        ),
         title: Text(
           s?.name ?? _folderOf(path),
           style: FuzzText.body.copyWith(color: c.textPrimary),

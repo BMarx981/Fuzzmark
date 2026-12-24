@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
 import '../state/page_tree.dart';
+import '../state/pages_view.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'page_thumb.dart';
 import 'project_frame.dart';
 
 /// Past this depth pages stop indenting, so their titles keep their room.
@@ -16,7 +19,9 @@ const _indent = 20.0;
 /// the marks of what to do next there, and, under it, the tests that visit
 /// it. Clicking a page opens it; its menu removes it from the tree. A page
 /// no link led to is tagged with how it was found: "added" or "sitemap".
-class PagesSection extends StatelessWidget {
+/// The same pages also show as a grid of pictures, without their tests; the
+/// user's choice of the two is remembered.
+class PagesSection extends ConsumerWidget {
   const PagesSection({
     super.key,
     required this.pages,
@@ -54,8 +59,9 @@ class PagesSection extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.fuzz;
+    final view = ref.watch(pagesViewProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -67,26 +73,50 @@ class PagesSection extends StatelessWidget {
             label: const Text('Add a page'),
           ),
         ]),
+        const SizedBox(height: FuzzSpace.sm),
         Row(children: [
-          Flexible(
-            child: Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
-          ),
-          if (removedPages.isNotEmpty) ...[
-            Text(
-              ' · ${removedPages.length} removed',
-              style: FuzzText.caption.copyWith(color: c.textMuted),
-            ),
-            if (onRestorePages != null)
-              TextButton(
-                key: const Key('restore-pages'),
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                onPressed: onRestorePages,
-                child: const Text('Restore…'),
+          Expanded(
+            child: Row(children: [
+              Flexible(
+                child: Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
               ),
-          ],
+              if (removedPages.isNotEmpty) ...[
+                Text(
+                  ' · ${removedPages.length} removed',
+                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                ),
+                if (onRestorePages != null)
+                  TextButton(
+                    key: const Key('restore-pages'),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    onPressed: onRestorePages,
+                    child: const Text('Restore…'),
+                  ),
+              ],
+            ]),
+          ),
+          const SizedBox(width: FuzzSpace.sm),
+          SegmentedButton<PagesView>(
+            key: const Key('pages-view'),
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(FuzzSpace.controlRadius),
+              ),
+            ),
+            segments: const [
+              ButtonSegment(value: PagesView.tree, label: Text('Tree')),
+              ButtonSegment(value: PagesView.grid, label: Text('Grid')),
+            ],
+            selected: {view},
+            onSelectionChanged: (v) => ref.read(pagesViewProvider.notifier).set(v.single),
+          ),
         ]),
         const SizedBox(height: FuzzSpace.sm),
-        if (pages.isNotEmpty)
+        if (pages.isNotEmpty && view == PagesView.grid)
+          _grid()
+        else if (pages.isNotEmpty)
           FuzzListCard(children: [
             for (final (:page, :level) in buildPageTree(pages))
               _PageRow(
@@ -101,12 +131,47 @@ class PagesSection extends StatelessWidget {
       ],
     );
   }
+
+  /// The narrowest a card gets before the grid takes one column fewer.
+  static const _cardWidth = 220.0;
+
+  /// The pages in the tree's order, up to four to a row.
+  Widget _grid() => LayoutBuilder(builder: (context, box) {
+        const gap = FuzzSpace.lg;
+        final columns = ((box.maxWidth + gap) / (_cardWidth + gap)).floor().clamp(1, 4);
+        final width = ((box.maxWidth - gap * (columns - 1)) / columns).floorToDouble();
+        return Wrap(
+          key: const Key('pages-grid'),
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final (:page, level: _) in buildPageTree(pages))
+              SizedBox(
+                width: width,
+                child: _PageCard(
+                  page: page,
+                  marks: marks[page.url] ?? const [],
+                  onOpen: () => onOpenPage(page),
+                  onRemove: onRemovePage == null ? null : () => onRemovePage!(page),
+                ),
+              ),
+          ],
+        );
+      });
 }
 
 /// Journeys the saved scan suggests. Opening one walks its steps in the
 /// journey builder before anything is saved.
 class JourneyIdeasSection extends StatelessWidget {
-  const JourneyIdeasSection({super.key, required this.ideas, required this.onOpenIdea});
+  const JourneyIdeasSection({
+    super.key,
+    required this.ideas,
+    required this.onOpenIdea,
+    this.pages = const {},
+  });
+
+  /// The scan's pages, for the picture of the page each idea is for.
+  final PagesByUrl pages;
 
   final List<JourneyIdea> ideas;
   final ValueChanged<JourneyIdea> onOpenIdea;
@@ -132,6 +197,12 @@ class JourneyIdeasSection extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(FuzzSpace.md, 10, FuzzSpace.sm, 10),
                 child: Row(children: [
+                  PageThumb(
+                    picture: pages[idea.page]?.picture,
+                    icon: placeholderIcon(pages[idea.page]),
+                    width: 52,
+                  ),
+                  const SizedBox(width: FuzzSpace.md),
                   Icon(idea.testsForm ? Icons.edit_note : Icons.route,
                       size: 18, color: c.textSecondary),
                   const SizedBox(width: FuzzSpace.sm),
@@ -196,6 +267,8 @@ class _PageRow extends StatelessWidget {
                     size: 14, color: c.textMuted),
                 const SizedBox(width: 6),
               ],
+              PagePeek(url: page.url, page: page, width: 52),
+              const SizedBox(width: FuzzSpace.md),
               Expanded(
                 child: Tooltip(
                   message: page.url,
@@ -220,16 +293,16 @@ class _PageRow extends StatelessWidget {
                   ),
                 ),
               ),
-              if (_source(context) case final tag?) ...[
+              if (_sourceTag(context, page) case final tag?) ...[
                 const SizedBox(width: 6),
                 tag,
               ],
               for (final mark in marks)
-                if (_mark(context, mark) case final icon?) ...[
+                if (_markIcon(context, page, mark) case final icon?) ...[
                   const SizedBox(width: 6),
                   icon,
                 ],
-              if (_status(context) case final status?) ...[
+              if (_statusOf(context, page) case final status?) ...[
                 const SizedBox(width: FuzzSpace.sm),
                 status,
               ],
@@ -245,15 +318,7 @@ class _PageRow extends StatelessWidget {
                 ),
               ],
               if (onRemove != null)
-                PopupMenuButton<String>(
-                  key: Key('page-menu-${page.url}'),
-                  tooltip: 'More',
-                  icon: Icon(Icons.more_vert, size: 18, color: c.textMuted),
-                  onSelected: (_) => onRemove!(),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'remove', child: Text('Remove from the tree')),
-                  ],
-                )
+                _PageMenu(page: page, onRemove: onRemove!)
               else ...[
                 const SizedBox(width: 4),
                 Icon(Icons.chevron_right, size: 18, color: c.textMuted),
@@ -272,73 +337,175 @@ class _PageRow extends StatelessWidget {
       ],
     );
   }
+}
 
-  /// How the scan found a page no link led to; null for a page reached by
-  /// links, or a source this app does not know.
-  Widget? _source(BuildContext context) {
-    final c = context.fuzz;
-    final tip = switch (page.source) {
-      'added' => 'You added this page; every scan visits it',
-      'sitemap' => 'Found in the site\'s sitemap; no scanned page links to it',
-      _ => null,
-    };
-    if (tip == null) return null;
-    return Tooltip(
-      message: tip,
-      child: Container(
-        key: Key('source-${page.source}-${page.url}'),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+/// How the scan found a page no link led to; null for a page reached by
+/// links, or a source this app does not know.
+Widget? _sourceTag(BuildContext context, ScannedPage page) {
+  final c = context.fuzz;
+  final tip = switch (page.source) {
+    'added' => 'You added this page; every scan visits it',
+    'sitemap' => 'Found in the site\'s sitemap; no scanned page links to it',
+    _ => null,
+  };
+  if (tip == null) return null;
+  return Tooltip(
+    message: tip,
+    child: Container(
+      key: Key('source-${page.source}-${page.url}'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        border: Border.all(color: c.border),
+        borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+      ),
+      child: Text(page.source!, style: FuzzText.caption.copyWith(color: c.textSecondary)),
+    ),
+  );
+}
+
+/// The icon for one of the page's marks; null for a mark this app does
+/// not know.
+Widget? _markIcon(BuildContext context, ScannedPage page, String mark) {
+  final c = context.fuzz;
+  final (icon, color, tip) = switch (mark) {
+    'finding' => (Icons.bug_report_outlined, c.dangerText, 'A test on this page has findings'),
+    'review' => (Icons.compare_outlined, c.warningText, 'A test on this page has captures to review'),
+    'untested-form' => (Icons.error_outline, c.warningText, 'A form here that no test submits'),
+    'login' => (Icons.lock_outline, c.textSecondary, 'Needs a login'),
+    _ => (null, null, null),
+  };
+  if (icon == null) return null;
+  return Tooltip(
+    message: tip!,
+    child: Icon(icon, key: Key('mark-$mark-${page.url}'), size: 16, color: color),
+  );
+}
+
+/// The field count, or why there is none; null for a page from a scan that
+/// did not count fields.
+Widget? _statusOf(BuildContext context, ScannedPage page) {
+  final c = context.fuzz;
+  Widget note(String text) =>
+      Text(text, style: FuzzText.caption.copyWith(color: c.textMuted));
+  if (page.access == 'login-required') return note('needs a login');
+  if (page.access == 'access-denied') return note('access denied');
+  return switch (page.fieldCount) {
+    null => null,
+    0 => note('no fields'),
+    final n => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          border: Border.all(color: c.border),
+          color: c.accentBg,
           borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
         ),
-        child: Text(page.source!, style: FuzzText.caption.copyWith(color: c.textSecondary)),
+        child: Text(
+          n == 1 ? '1 field' : '$n fields',
+          style: FuzzText.caption
+              .copyWith(color: c.accentText, fontWeight: FontWeight.w500),
+        ),
       ),
-    );
-  }
+  };
+}
 
-  /// The icon for one of the page's marks; null for a mark this app does
-  /// not know.
-  Widget? _mark(BuildContext context, String mark) {
-    final c = context.fuzz;
-    final (icon, color, tip) = switch (mark) {
-      'finding' => (Icons.bug_report_outlined, c.dangerText, 'A test on this page has findings'),
-      'review' => (Icons.compare_outlined, c.warningText, 'A test on this page has captures to review'),
-      'untested-form' => (Icons.error_outline, c.warningText, 'A form here that no test submits'),
-      'login' => (Icons.lock_outline, c.textSecondary, 'Needs a login'),
-      _ => (null, null, null),
-    };
-    if (icon == null) return null;
-    return Tooltip(
-      message: tip!,
-      child: Icon(icon, key: Key('mark-$mark-${page.url}'), size: 16, color: color),
-    );
-  }
+class _PageMenu extends StatelessWidget {
+  const _PageMenu({required this.page, required this.onRemove});
 
-  /// The field count, or why there is none; null for a page from a scan that
-  /// did not count fields.
-  Widget? _status(BuildContext context) {
+  final ScannedPage page;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+        key: Key('page-menu-${page.url}'),
+        tooltip: 'More',
+        icon: Icon(Icons.more_vert, size: 18, color: context.fuzz.textMuted),
+        onSelected: (_) => onRemove(),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'remove', child: Text('Remove from the tree')),
+        ],
+      );
+}
+
+/// A page in the grid: its picture, title, and path, then its form badge,
+/// its marks, and how it was found.
+class _PageCard extends StatelessWidget {
+  const _PageCard({
+    required this.page,
+    required this.marks,
+    required this.onOpen,
+    this.onRemove,
+  });
+
+  final ScannedPage page;
+  final List<String> marks;
+  final VoidCallback onOpen;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.fuzz;
-    Widget note(String text) =>
-        Text(text, style: FuzzText.caption.copyWith(color: c.textMuted));
-    if (page.access == 'login-required') return note('needs a login');
-    if (page.access == 'access-denied') return note('access denied');
-    return switch (page.fieldCount) {
-      null => null,
-      0 => note('no fields'),
-      final n => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: c.accentBg,
-            borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
-          ),
-          child: Text(
-            n == 1 ? '1 field' : '$n fields',
-            style: FuzzText.caption
-                .copyWith(color: c.accentText, fontWeight: FontWeight.w500),
+    return FuzzListCard(
+      key: Key('page-card-${page.url}'),
+      children: [
+        InkWell(
+          onTap: onOpen,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PageThumb(
+                picture: page.picture,
+                icon: placeholderIcon(page),
+                radius: 0,
+                framed: false,
+              ),
+              Divider(height: 1, color: c.border),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(FuzzSpace.md, 10, 4, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      page.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: FuzzText.heading.copyWith(color: c.textPrimary),
+                    ),
+                    Text(
+                      page.path,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: FuzzText.mono.copyWith(color: c.textMuted),
+                    ),
+                    SizedBox(
+                      height: 40,
+                      child: Row(children: [
+                        Expanded(
+                          child: ClipRect(
+                            child: Row(children: [
+                              if (_statusOf(context, page) case final status?)
+                                Flexible(child: status),
+                              if (_sourceTag(context, page) case final tag?) ...[
+                                const SizedBox(width: 6),
+                                tag,
+                              ],
+                              for (final mark in marks)
+                                if (_markIcon(context, page, mark) case final icon?) ...[
+                                  const SizedBox(width: 6),
+                                  icon,
+                                ],
+                            ]),
+                          ),
+                        ),
+                        if (onRemove case final remove?) _PageMenu(page: page, onRemove: remove),
+                      ]),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-    };
+      ],
+    );
   }
 }
 

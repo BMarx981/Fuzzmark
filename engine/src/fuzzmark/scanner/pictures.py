@@ -13,7 +13,7 @@ import hashlib
 import os
 import threading
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
 PICTURES_DIR = "thumbnails"
 PICTURE_WIDTH = 640
@@ -63,6 +63,31 @@ def save_picture(folder: Path, url: str, screenshot: bytes) -> str:
     finally:
         tmp.unlink(missing_ok=True)
     return f"{folder.name}/{name}"
+
+
+def saved_picture(project_dir: Path, page: dict) -> Optional[dict]:
+    """The picture a saved scan's `page` names, as `picture_file` gives it."""
+    name = page.get("thumbnail")
+    if not isinstance(name, str) or not name:
+        return None
+    return picture_file(project_dir / PICTURES_DIR / Path(name).name)
+
+
+def page_picture(project_dir: Path, url: str) -> Optional[dict]:
+    """The picture of the page at `url`, a normalized URL, without reading the scan."""
+    return picture_file(project_dir / PICTURES_DIR / picture_name(url))
+
+
+def picture_file(path: Path) -> Optional[dict]:
+    """A picture's absolute `path` and when it was written, `at`, which tells
+    a re-scan's picture from the one it replaced; None when there is none."""
+    try:
+        path = path.resolve()
+        if not path.is_file():
+            return None
+        return {"path": str(path), "at": path.stat().st_mtime}
+    except (OSError, ValueError):
+        return None
 
 
 def delete_pictures(folder: Path, urls: Iterable[str]) -> None:

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'page_thumb.dart';
 import 'project_sidebar.dart';
 
 /// The project's next things to do as cards, the most urgent first, each
@@ -16,7 +17,11 @@ class NextUpSection extends StatelessWidget {
     required this.onAction,
     this.loading = false,
     this.scanning = false,
+    this.pages = const {},
   });
+
+  /// The scan's pages, for the picture of the page each card is about.
+  final PagesByUrl pages;
 
   /// Whether a scan is running, so an empty list only means it isn't done.
   final bool scanning;
@@ -98,7 +103,7 @@ class NextUpSection extends StatelessWidget {
   Widget _cards(NextUp next) => LayoutBuilder(builder: (context, box) {
         const gap = FuzzSpace.lg;
         final columns = ((box.maxWidth + gap) / (_cardWidth + gap)).floor().clamp(1, 3);
-        final ranAt = {for (final t in next.tests) t.path: t.ranAt};
+        final tests = {for (final t in next.tests) t.path: t};
         final items = next.items;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -116,7 +121,8 @@ class NextUpSection extends StatelessWidget {
                             ? _ItemCard(
                                 index: i,
                                 item: items[i],
-                                ranAt: ranAt[items[i].test],
+                                ranAt: tests[items[i].test]?.ranAt,
+                                page: pages[_pageOf(items[i], tests[items[i].test])],
                                 onAction: () => onAction(items[i]),
                               )
                             : const SizedBox.shrink(),
@@ -130,6 +136,11 @@ class NextUpSection extends StatelessWidget {
         );
       });
 }
+
+/// The page an item is about: its form's, the first its test visits, or the
+/// first that needs a login.
+String? _pageOf(NextUpItem item, ProjectTestFacts? test) =>
+    item.page ?? test?.pages.firstOrNull ?? item.pageUrls.firstOrNull;
 
 /// The button label for an item's action.
 String nextActionLabel(NextUpItem item) => switch (item.action) {
@@ -162,8 +173,11 @@ class _ItemCard extends StatelessWidget {
     required this.index,
     required this.item,
     required this.ranAt,
+    required this.page,
     required this.onAction,
   });
+
+  final ScannedPage? page;
 
   final int index;
   final NextUpItem item;
@@ -196,21 +210,39 @@ class _ItemCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(_icon(item.kind), size: 16, color: c.textMuted),
-              const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  about,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(_icon(item.kind), size: 16, color: c.textMuted),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            about,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: FuzzText.caption.copyWith(color: c.textMuted),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(item.title, style: FuzzText.title.copyWith(color: color)),
+                  ],
                 ),
+              ),
+              const SizedBox(width: FuzzSpace.md),
+              PageThumb(
+                picture: page?.picture,
+                icon: item.kind == 'login' ? Icons.lock_outline : placeholderIcon(page),
+                width: 88,
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(item.title, style: FuzzText.title.copyWith(color: color)),
           const SizedBox(height: FuzzSpace.md),
           const Spacer(),
           OutlinedButton(

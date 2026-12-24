@@ -8,7 +8,10 @@ about, so the page tree can show them. Findings and captures to review are
 listed with the latest run first. `tests` and `scanned_at` are what the app's
 sidebar counts and its lists of tests show: each test with what kind it is,
 when it last ran, and what that run has to look at, and when the saved scan
-was written. Both times are the files' own, so nothing more is saved.
+was written. Both times are the files' own, so nothing more is saved. A
+test's `pages` are the ones its flow goes through, in order: where it
+visits, where the links it clicks lead by the scan, and where its latest run
+says its captures were, which wins.
 
 A test's latest run is `runs/<test-stem>/result.json`, where the run job
 saves it. A capture needs review when its verdict against the project's
@@ -40,11 +43,12 @@ from typing import Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
 from .driver import INTERACT, SUBMIT, VISIT, Test, load_test
-from .driver.models import ASSERTION_FAILED, CAPTURE, CLICK, FILL, SCROLL
+from .driver.models import ASSERTION_FAILED, CAPTURE, CLICK, DEFAULT_VARIANT, FILL, SCROLL
 from .naming import safe_name
 from .project import DEFAULT_BASELINES_DIR, Project
 from .report.models import FINDING_VERDICTS
 from .scanner import LOGIN_REQUIRED, is_login_url, normalize_url
+from .scanner.normalize import absolutize
 from .verdicts import PASS, UNCHECKED, VerdictCache
 
 RUNS_DIR = "runs"
@@ -214,6 +218,68 @@ class _TestInfo:
                 if isinstance(item, dict) and isinstance(item.get("url"), str):
                     out.append(item["url"])
         return out
+
+
+def _pages_visited(info: _TestInfo, index: _Pages) -> list[str]:
+    """The pages the test goes through in order, by the scan's URL where the
+    scan has the page. A page it stays on, or a form's variants, count once.
+
+    The latest run says where it went when its captures carry a `url`, which
+    they do only when it captured more than one page or stopped."""
+    by_url = {p["url"]: p for p in index.pages}
+    shown: dict[object, str] = {}
+    for capture in (info.run or {}).get("captures") or ():
+        if (
+            isinstance(capture, dict)
+            and capture.get("variant") in (None, DEFAULT_VARIANT)
+            and isinstance(capture.get("url"), str)
+        ):
+            shown.setdefault(capture.get("name"), capture["url"])
+
+    out: list[str] = []
+
+    def go(url: str) -> bool:
+        page = index.find(url) or url
+        if out and _same_page(out[-1], page):
+            return False
+        out.append(page)
+        return True
+
+    expected = False
+    for step in info.test.flow:
+        if step.kind == VISIT and step.url:
+            expected = go(step.url)
+        elif step.kind == INTERACT and (step.action or CLICK) == CLICK and out:
+            target = _link_target(by_url.get(out[-1]), step.selector, index)
+            if target is not None:
+                expected = go(target)
+        elif step.kind == CAPTURE and step.name in shown:
+            if expected and not _same_page(out[-1], index.find(shown[step.name]) or shown[step.name]):
+                out.pop()
+            go(shown[step.name])
+            expected = False
+    return out
+
+
+def _same_page(a: str, b: str) -> bool:
+    return (_key(a) or a).rstrip("/") == (_key(b) or b).rstrip("/")
+
+
+def _link_target(page: Optional[dict], selector: Optional[str], index: _Pages) -> Optional[str]:
+    """The scanned page the link at `selector` on `page` leads to, when the
+    scan recorded that link, by its own selector or its place in a list."""
+    for cta in (page or {}).get("ctas") or ():
+        if not isinstance(cta, dict) or not isinstance(cta.get("href"), str):
+            continue
+        listed = cta.get("list")
+        place = listed.get("selector") if isinstance(listed, dict) else None
+        if selector is None or selector not in (cta.get("selector"), place):
+            continue
+        try:
+            return index.find(absolutize(cta["href"], page["url"]))
+        except ValueError:
+            return None
+    return None
 
 
 def _load_tests(project: Project) -> list[_TestInfo]:
@@ -480,6 +546,7 @@ def next_up(
                 "journey": is_journey(info.test),
                 "variants": len(info.test.variants),
                 "captures": sum(step.kind == CAPTURE for step in info.test.flow),
+                "pages": _pages_visited(info, index),
                 "ran_at": info.ran_at,
                 "attention": _needs_a_look(results.get(info.rel)),
                 "result": results.get(info.rel),

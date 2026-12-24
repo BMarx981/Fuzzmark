@@ -118,6 +118,28 @@ class ResolvedEnvironment {
       );
 }
 
+/// A page's picture on disk, taken by the scan. [at] is when it was written:
+/// a re-scan writes the same file again, so it tells the two apart.
+class PagePicture {
+  const PagePicture({required this.path, required this.at});
+
+  final String path;
+  final double at;
+
+  static PagePicture? fromJson(Object? json) => switch (json) {
+        {'path': final String path, 'at': final num at} =>
+          PagePicture(path: path, at: at.toDouble()),
+        _ => null,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is PagePicture && other.path == path && other.at == at;
+
+  @override
+  int get hashCode => Object.hash(path, at);
+}
+
 /// A recent project as `/api/projects/summaries` describes it.
 class ProjectSummary {
   ProjectSummary({
@@ -128,6 +150,7 @@ class ProjectSummary {
     this.tests = 0,
     this.missing = false,
     this.error,
+    this.picture,
   });
 
   factory ProjectSummary.fromJson(Map<String, dynamic> json) => ProjectSummary(
@@ -138,6 +161,7 @@ class ProjectSummary {
         tests: (json['tests'] as num?)?.toInt() ?? 0,
         missing: json['missing'] == true,
         error: json['error'] as String?,
+        picture: PagePicture.fromJson(json['picture']),
       );
 
   final String path;
@@ -147,6 +171,9 @@ class ProjectSummary {
   final int tests;
   final bool missing;
   final String? error;
+
+  /// The home page, when a scan took its picture.
+  final PagePicture? picture;
 }
 
 class CrawlBoundsRequest {
@@ -230,6 +257,7 @@ class ScannedPage {
     this.linkCount,
     this.tests = const [],
     this.source,
+    this.picture,
   });
 
   final String url;
@@ -261,6 +289,9 @@ class ScannedPage {
   /// reached by links.
   final String? source;
 
+  /// The top of the page as the scan saw it; null when it took no picture.
+  final PagePicture? picture;
+
   /// Whether the scan saw the page itself.
   bool get isReachable => error == null && access == null;
 
@@ -285,6 +316,7 @@ class ScannedPage {
         fieldCount: (json['field_count'] as num?)?.toInt(),
         linkCount: (json['link_count'] as num?)?.toInt(),
         source: json['source'] as String?,
+        picture: PagePicture.fromJson(json['picture']),
         tests: (json['tests'] as List? ?? const [])
             .whereType<String>()
             .toList(growable: false),
@@ -895,6 +927,7 @@ class ProjectTestFacts {
     this.journey = false,
     this.variants = 0,
     this.captures = 0,
+    this.pages = const [],
     this.ranAt,
     this.attention = false,
     this.result,
@@ -914,6 +947,10 @@ class ProjectTestFacts {
   final int variants;
   final int captures;
 
+  /// The pages it goes through, in order, by the scan's URL where the scan
+  /// has the page.
+  final List<String> pages;
+
   /// When its latest run finished; null when it has never run.
   final DateTime? ranAt;
 
@@ -930,6 +967,7 @@ class ProjectTestFacts {
         journey: json['journey'] == true,
         variants: (json['variants'] as num?)?.toInt() ?? 0,
         captures: (json['captures'] as num?)?.toInt() ?? 0,
+        pages: (json['pages'] as List? ?? const []).whereType<String>().toList(growable: false),
         ranAt: _timeOf(json['ran_at']),
         attention: json['attention'] == true,
         result: switch (json['result']) {

@@ -7,6 +7,7 @@ takes real ones.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -245,6 +246,37 @@ class TestScan:
         assert "thumbnail" not in json.dumps(body)
         _scan(path)
         assert _files(path) == _names("", "about", "contact")
+
+
+class TestForTheApp:
+    def _pictures(self, path: str) -> dict:
+        body = dispatch("POST", "/api/projects/pages", {"path": path})
+        return {p["url"].removeprefix(BASE): p["picture"] for p in body["pages"]}
+
+    def test_pages_and_recent_projects_say_where_the_picture_is(self, path: str, crawl: Site) -> None:
+        crawl.without = {f"{BASE}about"}
+        _scan(path)
+        home = Path(path).parent.resolve() / "thumbnails" / picture_name(BASE)
+        assert self._pictures(path)[""] == {"path": str(home), "at": home.stat().st_mtime}
+        assert self._pictures(path)["about"] is None
+        row = dispatch("POST", "/api/projects/summaries", {"paths": [path]})["projects"][0]
+        assert row["picture"] == {"path": str(home), "at": home.stat().st_mtime}
+
+        os.utime(home, (1000, 1000))
+        assert self._pictures(path)[""]["at"] == 1000
+        home.unlink()
+        assert self._pictures(path)[""] is None
+        assert "picture" not in dispatch("POST", "/api/projects/summaries", {"paths": [path]})["projects"][0]
+
+    def test_a_path_in_the_scan_never_leads_out_of_the_folder(self, path: str, crawl: Site) -> None:
+        _scan(path)
+        (Path(path).parent / "secret.jpg").write_bytes(b"x")
+        scan = Path(path).parent / "scan.json"
+        raw = json.loads(scan.read_text(encoding="utf-8"))
+        for page, name in zip(raw["pages"], ("../secret.jpg", 7, "")):
+            page["thumbnail"] = name
+        scan.write_text(json.dumps(raw), encoding="utf-8")
+        assert set(self._pictures(path).values()) == {None}
 
 
 class TestAgent:
