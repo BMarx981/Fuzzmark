@@ -92,10 +92,15 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — item 24 is done, item 25 is next (spec §11)
+## Scope guardrails — item 25 is under way (spec §11)
 
-- Next: journeys as a filmstrip (item 25), which waits for the user's
-  go-ahead and saves only ordinary steps.
+- Under way: journeys as a filmstrip, the spec's §11, item 25, which saves
+  only ordinary steps. Step 1 is done; step 2 (the filmstrip) waits for the
+  user's go-ahead. Go to an address adds a `visit` partway through a
+  journey. Adding a page and a walk's later visits share one check,
+  `scanner/addresses.py`; a walk's start is only checked for the host, so
+  journeys that start today still start. A visit that is refused or doesn't
+  open leaves the walk on the page it was on.
 - Done: page thumbnails, the spec's §11, item 24 (all 5 steps, acceptance
   included). A saving scan writes `thumbnails/` beside the project file;
   only a finished scan of the whole site deletes pictures, and only ones

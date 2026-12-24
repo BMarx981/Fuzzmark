@@ -121,7 +121,7 @@ def record(
     the user: without `done` the recording ends when it returns, and with
     it the recording goes on as it would for the user.
     """
-    journey = parse_replay(steps if steps else [{"kind": VISIT, "url": url}], config.base_url)
+    journey = parse_replay(steps if steps else [{"kind": VISIT, "url": url}], config)
     session = _Session(config, on_event)
     return session.run(journey, done=done, cancel=cancel, timeout_s=timeout_s, actor=actor)
 

@@ -15,7 +15,6 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Optional
-from urllib.parse import urlsplit
 
 from ..baselines import (
     ApprovalResult,
@@ -80,18 +79,16 @@ from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, last_run_path, next_up
 from ..report import Report, render_report
 from ..verdicts import remember_report
 from ..scanner import (
-    DEFAULT_EXCLUDE_RULES,
     PICTURES_DIR,
     SOURCE_ADDED,
     CrawlBounds,
     SiteMap,
     crawl as _real_crawl,
     delete_pictures,
-    is_excluded,
-    is_login_url,
     normalize_url,
     same_origin,
 )
+from ..scanner.addresses import AddressRefused, check_page_address, never_visited
 from ..scanner.pictures import saved_picture
 from ..scanner.titles import page_title_suffix, short_title
 from ..sessions import (
@@ -342,11 +339,11 @@ def _jobs_record_start(payload: dict) -> dict:
     raw_steps = payload.get("steps")
     if raw_steps is None:
         raw_steps = [{"kind": VISIT, "url": _require_str(payload, "url")}]
+    config = replace(_walk_config(path, project), headless=False)
     try:
-        journey = parse_replay(raw_steps, project.base_url)
+        journey = parse_replay(raw_steps, config)
     except WalkError as exc:
         raise RouteError(exc.status, exc.message) from exc
-    config = replace(_walk_config(path, project), headless=False)
     start_url = journey[0].url
     with _record_lock:
         open_job = _open_recording(path)
@@ -869,24 +866,10 @@ def _projects_pages_add(payload: dict) -> dict:
     path = _require_str(payload, "path")
     project = _load_project(path)
     raw = _require_str(payload, "url").strip()
-    if not re.match(r"(?i)^https?://[^/\s]", raw):
-        raise RouteError(400, "Give the page's full address, starting with http:// or https://.")
     try:
-        url = normalize_url(raw)
-    except ValueError as exc:
-        raise RouteError(400, f"That isn't a page address: {raw}") from exc
-    if not same_origin(url, project.base_url):
-        raise RouteError(
-            400, f"That page is on another site. Add pages on {_origin(project.base_url)}."
-        )
-    login_urls = {_normalized_path(u) for u in (project.login_url,) if u}
-    if is_login_url(url) or _normalized_path(url) in login_urls:
-        raise RouteError(
-            400, "That's a login page. Log in from the project screen instead, and the scan sees the pages behind it."
-        )
-    rule = is_excluded(url, DEFAULT_EXCLUDE_RULES)
-    if rule is not None:
-        raise RouteError(400, f"{_never_visited(rule)}.")
+        url = check_page_address(raw, base_url=project.base_url, login_url=project.login_url)
+    except AddressRefused as exc:
+        raise RouteError(400, str(exc)) from exc
     resolved = str(Path(path).resolve())
     if any(
         job.kind == "scan" and job.project == resolved and job.state not in TERMINAL_STATES
@@ -921,13 +904,6 @@ def _projects_pages_add(payload: dict) -> dict:
     }
 
 
-def _never_visited(rule: str) -> str:
-    about = next((r.description for r in DEFAULT_EXCLUDE_RULES if r.name == rule), None)
-    if about is None:
-        return "Scans never visit pages like this one: it matches an exclude rule"
-    return f"Scans never visit pages like this one: {about[:1].lower()}{about[1:]}"
-
-
 def _refused_added(site_map: dict, only: list[str]) -> list[dict]:
     """The pages a one-page scan was asked for that robots.txt or an
     exclude rule kept it from, each with the reason in plain words."""
@@ -940,7 +916,7 @@ def _refused_added(site_map: dict, only: list[str]) -> list[dict]:
         if reason == "robots":
             message = "The site's robots.txt asks scanners not to visit this page, so it wasn't added"
         elif reason.startswith("exclude:"):
-            message = f"{_never_visited(reason.split(':', 1)[1])}, so it wasn't added"
+            message = f"{never_visited(reason.split(':', 1)[1])}, so it wasn't added"
         else:
             continue
         out.append({"url": skip["url"], "reason": reason, "message": f"{message}."})
@@ -956,20 +932,6 @@ def _written_removed(project: Project, url: str) -> list[str]:
         except ValueError:
             continue
     return out
-
-
-def _normalized_path(url: str) -> str:
-    try:
-        url = normalize_url(url)
-    except ValueError:
-        pass
-    parts = urlsplit(url)
-    return f"{parts.netloc.lower()}{parts.path.rstrip('/')}"
-
-
-def _origin(url: str) -> str:
-    parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"
 
 
 def _load_scan(project: Project) -> dict:
@@ -1959,6 +1921,7 @@ def _walk_config(path: str, project: Project) -> WalkConfig:
         session=_session_arg(project),
         guard=Guard.for_project(project, project_file=path),
         title_suffix=_saved_title_suffix(project),
+        login_url=project.login_url,
     )
 
 

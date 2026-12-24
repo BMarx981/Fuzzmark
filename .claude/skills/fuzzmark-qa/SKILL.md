@@ -169,7 +169,10 @@ memory:
    its `selector` follows that item on every run and its captures stay
    comparable; its `position_selector` follows whichever item holds that
    place, such as the newest post. Use the item unless the user wants the
-   position.
+   position. For a page no link reaches, go there with `{"kind": "visit",
+   "url": "<full address>"}`; prefer a link when the page has one, since a
+   visitor would click it. Another origin, a login page, and pages like
+   logout are refused, and the walk stays where it was.
 4. Capture every new page the same way.
 5. To test a form at the end, call `starter_test` with the `walk_id`, show
    the user its values and submit count as above, then run its fill,

@@ -319,6 +319,9 @@ class _FixtureHandler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/security/"):
             self._answer(security_pages.handle_get(parsed.path, parsed.query))
             return
+        if parsed.path == "/journey/drop":
+            self.close_connection = True
+            return
         if parsed.path == "/journey" or parsed.path.startswith("/journey/"):
             self._answer(journey_pages.handle_get(parsed.path, parsed.query))
             return

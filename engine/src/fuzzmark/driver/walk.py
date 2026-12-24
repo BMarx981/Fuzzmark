@@ -1,11 +1,11 @@
 """Walks: a live browser the journey builder drives one step at a time.
 
 A walk opens a project URL with the project's saved login and first
-viewport, then runs one step at a time (fill, interact, submit, scroll,
-wait) and answers with the page it reached: its URL, title, a full-page
-screenshot, and its links, buttons, and fields as `extract_ctas` and
-`extract_fields` give them, each with its box on the screenshot. The steps
-come back as a test would save them, so a journey is saved as a test.
+viewport, then runs one step at a time (visit, fill, interact, submit,
+scroll, wait) and answers with the page it reached: its URL, title, a
+full-page screenshot, and its links, buttons, and fields as `extract_ctas`
+and `extract_fields` give them, each with its box on the screenshot. The
+steps come back as a test would save them, so a journey is saved as a test.
 
 Rebuilding replays given steps in a fresh browser context, for an edited
 earlier step or a walk that timed out; it stops at the first step that no
@@ -17,8 +17,13 @@ refuses submits and security values. Form vendors are blocked unless the
 project names a sandbox. A navigation to another host is answered with
 "204 No Content", which leaves the page where it was, so a journey stays on
 the project's site. A fill into a password field is refused, since logins
-come from the project's saved login, and so is a
-value with the `{fzm}` placeholder, which only a test run fills in.
+come from the project's saved login, and so is a value with the `{fzm}`
+placeholder, which only a test run fills in.
+
+A visit after the start goes to a page by its address. It is refused for the
+reasons adding a page to the project is, and when it can't be opened or
+redirects to another host, the walk stays on the page it was on. The start
+is only checked to be on the project's host.
 
 Playwright objects belong to the thread that made them, so each walk owns a
 thread that runs its commands in order. At most `MAX_WALKS` are open:
@@ -31,6 +36,7 @@ walk deletes them.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import queue
 import secrets
 import shutil
@@ -39,7 +45,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
 from ..extractor.fields import _EXTRACT_JS as _EXTRACT_FIELDS_JS, _to_field
@@ -72,6 +78,7 @@ from .runner import (
     matches_nothing,
 )
 from .unique import new_mark, with_mark
+from ..scanner.addresses import AddressRefused, check_page_address
 from ..scanner.titles import short_title
 
 MAX_WALKS = 2
@@ -80,7 +87,7 @@ STEP_TIMEOUT_MS = 10_000
 CALL_TIMEOUT_S = 120.0
 BOX_TIMEOUT_MS = 500
 
-WALK_STEP_KINDS = (FILL, INTERACT, SUBMIT, SCROLL, WAIT)
+WALK_STEP_KINDS = (VISIT, FILL, INTERACT, SUBMIT, SCROLL, WAIT)
 SKIPPED_KINDS = (CAPTURE, EXPECT)
 
 STEP_OK = "ok"
@@ -114,6 +121,8 @@ class WalkConfig:
     headless: bool = True
     title_suffix: Optional[str] = None
     """The site name the saved scan's titles end with, left off page titles."""
+    login_url: Optional[str] = None
+    """The project's own login page, which no visit after the start goes to."""
 
 
 class WalkDriver:
@@ -194,7 +203,9 @@ class WalkDriver:
         guard = self.config.guard
         self.left_for = None
         try:
-            if step.kind == VISIT:
+            if step.kind == VISIT and index > 0:
+                self._go_to(step.url, index)
+            elif step.kind == VISIT:
                 page.goto(step.url, wait_until="domcontentloaded", timeout=STEP_TIMEOUT_MS * 3)
                 _settle(page, timeout_ms=STEP_TIMEOUT_MS)
             elif step.kind == FILL:
@@ -256,6 +267,72 @@ class WalkDriver:
             raise WalkError(422, f"step {index} could not run: {_first_line(exc)}") from exc
         if self.left_for is not None:
             raise self._left_error(index)
+
+    def _go_to(self, url: str, index: int) -> None:
+        """Go to `url` from the page the walk is on, staying there when it can't be opened."""
+        from playwright.sync_api import Error as PlaywrightError
+
+        page = self.page
+        with self._keeping_page() as failure:
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=STEP_TIMEOUT_MS * 3)
+            except PlaywrightError as exc:
+                if self.left_for is not None:
+                    raise
+                reason = failure.get("reason") or _first_line(exc).removeprefix("Page.goto: ")
+                raise WalkError(422, f"step {index} could not open {url}: {reason}") from exc
+        _settle(page, timeout_ms=STEP_TIMEOUT_MS)
+
+    @contextlib.contextmanager
+    def _keeping_page(self) -> Iterator[dict]:
+        """Keep the current page when the page load inside fails or leaves the site.
+
+        Playwright's routes don't see where a redirect leads, and a
+        connection that fails replaces the page with Chromium's own error
+        page. Pausing the page's own requests over DevTools sees both, and
+        aborting one leaves the page as it was, its typed values included.
+        Yields a dict that gets the `reason` a connection failed.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+
+        failure: dict = {}
+        cdp = self.context.new_cdp_session(self.page)
+        main_frame = cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+
+        def _on_paused(event: dict) -> None:
+            request = {"requestId": event["requestId"]}
+            error = event.get("responseErrorReason")
+            url = event["request"]["url"]
+            abort = False
+            if event.get("frameId") == main_frame:
+                if not same_host(url, self.config.base_url):
+                    self.left_for = url
+                    abort = True
+                elif error is not None:
+                    failure["reason"] = f"the site did not answer ({error})"
+                    abort = True
+            try:
+                if abort:
+                    cdp.send("Fetch.failRequest", {**request, "errorReason": "Aborted"})
+                else:
+                    cdp.send("Fetch.continueRequest", request)
+            except PlaywrightError:
+                pass
+
+        cdp.on("Fetch.requestPaused", _on_paused)
+        cdp.send("Fetch.enable", {"patterns": [
+            {"urlPattern": "*", "resourceType": "Document", "requestStage": stage}
+            for stage in ("Request", "Response")
+        ]})
+        try:
+            yield failure
+        except BaseException:
+            with contextlib.suppress(PlaywrightError):
+                cdp.send("Page.stopLoading")
+            raise
+        finally:
+            with contextlib.suppress(PlaywrightError):
+                cdp.detach()
 
     def replay(self, steps: list[FlowStep]) -> tuple[list[dict], list[dict], Optional[int]]:
         """Run `steps` in a fresh context, stopping at the first that fails.
@@ -327,14 +404,16 @@ class Walk:
         if step.kind not in WALK_STEP_KINDS:
             raise WalkError(
                 400,
-                f"step {index}: a walk runs fill, interact, submit, scroll, and wait steps; "
+                f"step {index}: a walk runs visit, fill, interact, submit, scroll, and wait steps; "
                 f"add {step.kind} steps to the journey without the walk",
             )
+        if step.kind == VISIT:
+            _check_go_to(step, index, self.config)
         return self._call(lambda: self._step(step, index))
 
     def rebuild(self, raw_steps: object) -> dict:
         """Replay `raw_steps` in a fresh context, stopping at the first that fails."""
-        steps = parse_replay(raw_steps, self.config.base_url)
+        steps = parse_replay(raw_steps, self.config)
         return self._call(lambda: self._rebuild(steps))
 
     def controls(self) -> tuple[str, list[Field], list[CTA]]:
@@ -401,7 +480,13 @@ class Walk:
     def _step(self, step: FlowStep, index: int) -> dict:
         if self._driver.page is None:
             raise WalkError(409, f"walk {self.id} has no page; rebuild it from its steps")
-        self._driver.run(step, index)
+        before = self._driver.page.url
+        try:
+            self._driver.run(step, index)
+        except WalkError:
+            if step.kind == VISIT and self._driver.page.url != before:
+                self._driver.close_context()
+            raise
         self.steps.append(step.to_dict())
         return {"index": index, "step": step.to_dict(), "page": self._page_state()}
 
@@ -455,18 +540,33 @@ def _start_step(url: str, base_url: str) -> FlowStep:
     return visit
 
 
-def parse_replay(raw_steps: object, base_url: str) -> list[FlowStep]:
-    """A journey's steps to replay: a visit on the site, then walk, capture, and expect steps."""
+def parse_replay(raw_steps: object, config: WalkConfig) -> list[FlowStep]:
+    """A journey's steps to replay: a visit on the site, then walk, capture, and expect steps.
+
+    A visit after the start is checked as a new one is.
+    """
     if not isinstance(raw_steps, list) or not raw_steps:
         raise WalkError(400, "'steps' must be a non-empty list starting with a visit")
     steps = [_parse(raw, i) for i, raw in enumerate(raw_steps)]
     if steps[0].kind != VISIT:
         raise WalkError(400, "step 0: a walk starts with a visit")
-    _check_on_site(steps[0].url, base_url)
+    _check_on_site(steps[0].url, config.base_url)
     for i, step in enumerate(steps[1:], start=1):
         if step.kind not in WALK_STEP_KINDS + SKIPPED_KINDS:
             raise WalkError(400, f"step {i}: a walk can't replay a {step.kind} step after the start")
+        if step.kind == VISIT:
+            _check_go_to(step, i, config)
     return steps
+
+
+def _check_go_to(step: FlowStep, index: int, config: WalkConfig) -> None:
+    """Refuse a visit after the start for the reasons a page can't be added to the project."""
+    try:
+        check_page_address(
+            step.url, base_url=config.base_url, login_url=config.login_url, journey=True
+        )
+    except AddressRefused as exc:
+        raise WalkError(400, f"step {index}: {exc}") from exc
 
 
 def _check_on_site(url: str, base_url: str) -> None:

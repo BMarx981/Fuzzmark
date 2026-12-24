@@ -27,6 +27,10 @@ comment form on each post.
   a `role="button"` Join. `POST /journey/contact` answers "Your message was
   sent." when the required fields are set; when one is missing or only
   whitespace, it shows the page again with a `role="alert"` message naming it.
+- `/journey/moved` redirects to `/journey/contact`, and `/journey/away` to
+  `/journey/away-2` and from there to another host. `/journey/drop`, served
+  by `conftest.py`, closes the connection without an answer.
+  `/journey/leaves` opens, then its script goes to another host.
 - Every page's footer links to another host, which a walk must not follow.
 """
 
@@ -158,6 +162,13 @@ def _post_page(slug: str, slow_ms: int) -> bytes:
     return _page(title, body, _POST_SCRIPT)
 
 
+_REDIRECTS = {
+    "/journey/moved": "/journey/contact",
+    "/journey/away": "/journey/away-2",
+    "/journey/away-2": "http://elsewhere.invalid/",
+}
+
+
 def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
     params = parse_qs(query)
     if path in ("/journey", "/journey/"):
@@ -186,6 +197,11 @@ def handle_get(path: str, query: str) -> tuple[int, str, bytes, dict] | None:
         return 200, "text/html; charset=utf-8", _page("Log in", body), {}
     if path == "/journey/contact":
         return 200, "text/html; charset=utf-8", _page("Contact", _CONTACT_BODY), {}
+    if path == "/journey/leaves":
+        script = "<script>location.href = 'http://elsewhere.invalid/';</script>"
+        return 200, "text/html; charset=utf-8", _page("Leaves", "<p>Leaving</p>", script), {}
+    if path in _REDIRECTS:
+        return 302, "text/plain", b"", {"Location": _REDIRECTS[path]}
     if path == "/journey/related":
         return 200, "application/json", b'{"text": "Related posts loaded"}', {}
     if path == "/journey/slow.png":

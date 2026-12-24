@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -78,6 +79,15 @@ final _pages = <String, Map<String, dynamic>>{
     ],
   },
 };
+
+/// Types [address] in Go to an address and presses Go.
+Future<void> _goTo(WidgetTester tester, String address) async {
+  await _tapAndSettle(tester, _goToButton);
+  await tester.enterText(find.byKey(const Key('add-page-url')), address);
+  await _tapAndSettle(tester, find.byKey(const Key('add-page-go')));
+}
+
+final _goToButton = find.byKey(const Key('add-Go to an address'));
 
 const _links = {
   '#comment-submit': '/posts/alpha',
@@ -175,6 +185,11 @@ class _Engine {
       };
 
   String? _move(Map<String, dynamic> step) {
+    if (step['kind'] == 'visit') {
+      final to = Uri.parse(step['url'] as String).path;
+      path = to.isEmpty ? '/' : to;
+      return null;
+    }
     if (step['kind'] == 'interact' && step['action'] == 'click') {
       final to = _links[step['selector']];
       if (to == null) return 'no link ${step['selector']}';
@@ -411,6 +426,122 @@ void main() {
       {'id': 'topic-option-bug', 'interact': {'#topic': {'value': 'bug', 'expect': 'accepted'}}},
     ]);
     expect((engine.saved!['flow'] as List).length, 6);
+  });
+
+  testWidgets('Go to an address adds a visit and a capture by path or full address', (tester) async {
+    final engine = await _open(tester);
+    await _goTo(tester, '/posts/alpha');
+    expect(find.byKey(const Key('add-page-url')), findsNothing, reason: 'the dialog closes');
+    expect(find.text('Start at /  (logged in)'), findsOneWidget);
+    expect(find.text('Go to /posts/alpha'), findsOneWidget);
+    expect(find.text('capture: home-journey-2-alpha'), findsOneWidget);
+    expect(_outline('#comment-name'), findsOneWidget, reason: 'the walk is on the page it went to');
+
+    await _goTo(tester, '$_site/posts');
+    expect(find.text('Go to /posts'), findsOneWidget);
+    await _tapAndSettle(tester, _outline('.post-1 a'));
+    await _tapAndSettle(tester, find.widgetWithText(FilledButton, 'Click'));
+
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(engine.saved!['flow'], [
+      {'kind': 'visit', 'url': '$_site/'},
+      {'kind': 'capture', 'name': 'home-journey-1-home'},
+      {'kind': 'visit', 'url': '$_site/posts/alpha'},
+      {'kind': 'capture', 'name': 'home-journey-2-alpha'},
+      {'kind': 'visit', 'url': '$_site/posts'},
+      {'kind': 'capture', 'name': 'home-journey-3-posts'},
+      {'kind': 'interact', 'selector': '.post-1 a', 'action': 'click'},
+      {'kind': 'capture', 'name': 'home-journey-4-alpha'},
+    ]);
+    expect(engine.paths('/pages/add'), isEmpty, reason: 'the project gets no page');
+  });
+
+  testWidgets('going to the page the walk is on still captures it, and undo takes both', (tester) async {
+    await _open(tester, start: '$_site/posts');
+    await _goTo(tester, '/posts');
+    expect(find.text('Go to /posts'), findsOneWidget);
+    expect(find.text('capture: posts-journey-2-posts'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(find.text('Go to /posts'), findsNothing);
+    expect(find.text('capture: posts-journey-2-posts'), findsNothing);
+    expect(find.text('capture: posts-journey-1-posts'), findsOneWidget);
+  });
+
+  testWidgets('a refused address shows why in the dialog and adds nothing', (tester) async {
+    final engine = await _open(tester);
+    engine.refuseNext = (400, 'step 2: That page is on another site. A journey stays on $_site.');
+    await _goTo(tester, 'http://other.test/');
+    expect(tester.widget<Text>(find.byKey(const Key('add-page-error'))).data,
+        'That page is on another site. A journey stays on $_site.');
+    expect(find.textContaining('That page is on another site'), findsOneWidget,
+        reason: 'the dialog says it, not the screen behind it too');
+    final field = tester.widget<TextField>(find.byKey(const Key('add-page-url')));
+    expect(field.focusNode!.hasFocus, isTrue, reason: 'the address can be corrected at once');
+    await _tapAndSettle(tester, find.text('Cancel'));
+    expect(find.textContaining('Go to http'), findsNothing);
+    expect(find.textContaining('capture: '), findsOneWidget);
+    expect(find.textContaining('another site'), findsNothing);
+    await _toPosts(tester);
+    expect(find.text('Click "Read the posts"'), findsOneWidget, reason: 'the journey goes on');
+  });
+
+  testWidgets('a walk that has gone replays before it goes to an address', (tester) async {
+    final engine = await _open(tester);
+    await _toPosts(tester);
+    engine.gone.add('w1');
+    await _goTo(tester, '/posts/alpha');
+    expect(engine.paths('/rebuild'), ['/api/walks/w2/rebuild']);
+    expect(engine.paths('/steps').last, '/api/walks/w2/steps');
+    expect(find.text('Go to /posts/alpha'), findsOneWidget);
+    expect(find.text('capture: home-journey-3-alpha'), findsOneWidget);
+  });
+
+  testWidgets('an address waits for a journey whose replay stops at a step', (tester) async {
+    final engine = await _open(tester);
+    await _toPosts(tester);
+    engine
+      ..gone.add('w1')
+      ..broken.add('#read-posts');
+    await _goTo(tester, '/posts/alpha');
+    expect(find.byKey(const Key('add-page-url')), findsNothing);
+    expect(find.text('Go to /posts/alpha'), findsNothing);
+    expect(find.textContaining('A step no longer works.'), findsOneWidget);
+    expect(tester.widget<ButtonStyleButton>(_goToButton).enabled, isFalse);
+  });
+
+  testWidgets('a visit can be removed but its address not edited', (tester) async {
+    final engine = await _open(tester);
+    await _goTo(tester, '/posts');
+    await _tapAndSettle(tester, find.text('Go to /posts'));
+    expect(find.textContaining('remove this step and go to its address'), findsOneWidget);
+    expect(find.text('Apply'), findsNothing);
+    await _tapAndSettle(tester, find.text('Remove step'));
+    expect(find.text('Go to /posts'), findsNothing);
+    expect(find.text('capture: home-journey-2-posts'), findsNothing);
+    expect(engine.path, '/', reason: 'the walk replays without it');
+  });
+
+  testWidgets('Go to an address is off while recording, and a recording replays it', (tester) async {
+    final engine = await _open(tester);
+    await _goTo(tester, '/posts');
+    await _tapAndSettle(tester, find.text('Record in a browser'));
+    expect((engine.recordStarts.single['steps'] as List)[2], {'kind': 'visit', 'url': '$_site/posts'});
+    await _emit(tester, engine, [
+      {'event': 'recording_started', 'url': '$_site/posts', 'replayed': [], 'failed_at': null},
+    ]);
+    expect(tester.widget<ButtonStyleButton>(_goToButton).enabled, isFalse);
+  });
+
+  testWidgets('the ADD buttons fit the pane at the smallest window', (tester) async {
+    await _open(tester);
+    tester.view.physicalSize = const Size(960, 640);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Undo last step'), 100,
+        scrollable: find.byType(Scrollable).first);
+    final label = tester.renderObject<RenderParagraph>(find.text('Go to an address…'));
+    expect(label.didExceedMaxLines, isFalse);
+    expect(tester.getSize(_goToButton).width, tester.getSize(find.byKey(const Key('record'))).width);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Test this form keeps a value that is new each run', (tester) async {

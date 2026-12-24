@@ -284,15 +284,21 @@ String ordinal(int n) {
   return '$n$suffix';
 }
 
-/// How the builder lists a step.
-String describeStep(JourneyStep s, {String Function(JourneyStep)? captureName}) {
+/// How the builder lists a step. [start] says a visit is the journey's first
+/// step rather than one that goes to a page partway through.
+String describeStep(
+  JourneyStep s, {
+  bool start = false,
+  String Function(JourneyStep)? captureName,
+}) {
   final step = s.step;
   final target = s.target?.isNotEmpty == true ? '"${_short(s.target!)}"' : step['selector'];
   switch (s.kind) {
     case 'visit':
       final uri = Uri.tryParse(step['url'] as String? ?? '');
       final path = uri == null || uri.path.isEmpty ? '/' : uri.path;
-      return 'Start at $path';
+      if (start) return 'Start at $path';
+      return 'Go to ${uri != null && uri.hasQuery ? '$path?${uri.query}' : path}';
     case 'fill':
       final fresh = step['unique'] == true ? ', new each run' : '';
       return 'Fill $target with "${_short(step['value'] as String? ?? '')}"$fresh';

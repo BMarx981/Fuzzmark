@@ -242,6 +242,15 @@ class TestWalks:
         assert out == {"added": capture, "journey": [{"kind": "visit", "url": "http://x/"}, capture]}
         assert walks.steps == []
 
+    def test_a_visit_goes_to_a_page_by_its_address(self, toolset: Toolset, walks: FakeWalks) -> None:
+        toolset.call("start_walk", {})
+        visit = {"kind": "visit", "url": "http://x/posts"}
+        out = toolset.call("walk_step", {"walk_id": "w1", "step": visit})
+        assert walks.steps == [visit]
+        assert out["journey"] == [{"kind": "visit", "url": "http://x/"}, visit]
+        toolset.call("walk_step", {"walk_id": "w1", "step": {
+            "kind": "interact", "selector": "main li >> nth=0", "action": "click"}})
+
     def test_a_fill_takes_a_value_ref(self, toolset: Toolset, walks: FakeWalks) -> None:
         from fuzzmark.agent.values import ref_for
 

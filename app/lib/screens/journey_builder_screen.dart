@@ -10,6 +10,7 @@ import '../state/journey.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'add_page_dialog.dart';
 import 'form_choice_dialog.dart';
 import 'page_picture.dart';
 import 'project_frame.dart';
@@ -215,6 +216,33 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         _journey.addCapture(pageSlug(state.page.url), action);
       }
     });
+  }
+
+  /// Asks for a page's address and goes there, with a capture of the page it
+  /// lands on. The dialog shows why the engine refused an address; when the
+  /// journey has to replay first and stops at a step, the step says why.
+  Future<void> _goTo() async {
+    if (!_canAdd) return;
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => AddPageDialog.goTo(baseUrl: widget.project.baseUrl, add: _visit),
+    );
+  }
+
+  /// Runs a visit to [url] in the walk, and answers why it could not.
+  Future<String?> _visit(String url) async {
+    await _run('Going to ${_pathOf(url)}', () async {
+      final step = {'kind': 'visit', 'url': url};
+      final state = await _walkStep(step);
+      if (state == null) return;
+      final action = _journey.newAction();
+      _journey.add(state.step ?? step, action);
+      _journey.addCapture(pageSlug(state.page.url), action);
+      _page = state.page;
+    });
+    final error = _error;
+    if (error != null && mounted) setState(() => _error = null);
+    return error;
   }
 
   void _addLocal(Map<String, dynamic>? step) {
@@ -575,7 +603,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     if (_busy != null || _saving || _isRecording) return;
     final edit = await showDialog<_StepEdit>(
       context: context,
-      builder: (_) => _StepEditDialog(step: s, title: describeStep(s)),
+      builder: (_) => _StepEditDialog(step: s, title: describeStep(s, start: identical(s, _journey.steps.first))),
     );
     if (edit == null || !mounted) return;
     if (edit.remove) {
@@ -792,6 +820,15 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
               SizedBox(
                 width: box.maxWidth,
                 child: OutlinedButton.icon(
+                  key: const Key('add-Go to an address'),
+                  onPressed: _canAdd ? _goTo : null,
+                  icon: const Icon(Icons.arrow_forward, size: 16),
+                  label: const Text('Go to an address…'),
+                ),
+              ),
+              SizedBox(
+                width: box.maxWidth,
+                child: OutlinedButton.icon(
                   key: const Key('add-Test this form'),
                   onPressed: _canAdd && _page!.fields.isNotEmpty ? _testForm : null,
                   icon: const Icon(Icons.edit_note, size: 16),
@@ -849,7 +886,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
                   child: Text('$number', style: FuzzText.body.copyWith(color: c.textMuted)),
                 ),
                 Expanded(
-                  child: Text('${describeStep(s)}$login',
+                  child: Text('${describeStep(s, start: number == 1)}$login',
                       style: FuzzText.body.copyWith(color: color)),
                 ),
                 if (s.status == JourneyStepStatus.failed)
@@ -1625,7 +1662,9 @@ class _StepEditDialogState extends State<_StepEditDialog> {
                 ),
               ),
             if (!editable)
-              const Text('This step has nothing to change. Remove it, or keep it.'),
+              Text(_step['kind'] == 'visit'
+                  ? 'To go to another page, remove this step and go to its address.'
+                  : 'This step has nothing to change. Remove it, or keep it.'),
             const SizedBox(height: 8),
             const Text('The steps after it are kept and run again.'),
           ],

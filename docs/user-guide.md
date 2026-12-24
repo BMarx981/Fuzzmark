@@ -252,8 +252,11 @@ The steps so far are on the left, with "> you are here" after the last. **ADD** 
 - **Capture** takes a screenshot of the page as it is now.
 - **Check text** checks, on every run, that the page shows some text.
 - **Wait** pauses, for spam checks that time how long a form took.
+- **Go to an address…** goes to a page of the site by its address or its path, for a page no link here reaches, such as an email landing page. It takes a capture there, and the journey carries on from that page.
 - **Test this form** fills the page's form with values it should accept, submits it, and adds a variant for each value worth trying, as the test builder's draft does.
 - **Record in a browser**: see below.
+
+An address on another site, a login page, or a page scans never visit, such as a logout link, is refused for the same reasons as in **Add a page**, and the journey stays where it was. Going to an address doesn't add the page to the project; to have scans visit it too, use **Add a page**.
 
 Fields are filled with values a form should accept; variants try the others. A journey never fills a password field, because the project's login handles that, and can't upload files.
 
@@ -269,7 +272,7 @@ A recording keeps the same rules as walking: a link to another site isn't follow
 
 ### Editing steps
 
-Click a step to change its value, its wait, or the text it checks, or to remove it. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, it turns red, and the journey can't go on until you edit it, remove it, or undo.
+Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, it turns red, and the journey can't go on until you edit it, remove it, or undo.
 
 ### Saving a journey
 

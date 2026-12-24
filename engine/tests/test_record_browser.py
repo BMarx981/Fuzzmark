@@ -382,3 +382,27 @@ def test_a_record_job_closed_by_hand_or_cancelled(
     snap = _finish(job)
     assert snap["state"] == "cancelled"
     assert "result" not in snap, "a cancelled recording keeps nothing"
+
+
+def test_a_recording_replays_a_visit_partway_through(fixture_http_url: str, tmp_path: Path) -> None:
+    home = f"{fixture_http_url}/journey/"
+    contact = f"{fixture_http_url}/journey/contact"
+    steps = [
+        {"kind": "visit", "url": home},
+        {"kind": "capture", "name": "tour-1-home"},
+        {"kind": "visit", "url": contact},
+        {"kind": "capture", "name": "tour-2-contact"},
+    ]
+
+    def browse(page) -> None:
+        assert page.url == contact
+        page.get_by_role("link", name="Posts").click()
+        page.wait_for_url("**/journey/posts")
+
+    project, result, _events = _record(tmp_path, fixture_http_url, home, browse, steps=steps)
+    assert result.failed_at is None
+    assert [s["status"] for s in result.replayed] == ["ok", "skipped", "ok", "skipped"]
+    assert [s["kind"] for s in result.steps] == ["interact"]
+    replay = _replay(project, [*steps, *result.steps])
+    assert replay["failed_at"] is None
+    assert replay["page"]["url"] == f"{fixture_http_url}/journey/posts"

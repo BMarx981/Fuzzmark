@@ -5,6 +5,7 @@ how many walks stay open. Skipped unless `pytest --run-browser` is passed."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -163,7 +164,6 @@ def test_password_placeholder_and_non_walk_steps_are_refused(
     assert "{fzm}" in message
     message = _refused(400, _step, wid, {"kind": "capture", "name": "walk-login"})
     assert "add capture steps to the journey without the walk" in message
-    _refused(400, _step, wid, {"kind": "visit", "url": f"{fixture_http_url}/journey/"})
     _refused(400, _step, wid, {"kind": "scroll"})
     missing = _refused(422, _step, wid, {"kind": "interact", "selector": "#nope", "action": "click"})
     assert missing == "step 1 could not run: nothing on the page matches #nope"
@@ -197,3 +197,131 @@ def test_opening_a_third_walk_closes_the_least_recently_used(
     monkeypatch.setattr(walk_module, "IDLE_S", 0)
     _refused(404, _step, third, {"kind": "wait", "seconds": 0.1})
     assert walk_module.open_walk_ids() == []
+
+
+def _set_login_url(project: str, login_url: str) -> None:
+    path = Path(project)
+    raw = json.loads(path.read_text())
+    path.write_text(json.dumps({**raw, "login_url": login_url}))
+
+
+def _refusals(base: str) -> list[tuple[str, str]]:
+    """Addresses no journey goes to, each with part of the reason."""
+    host, port = base.rsplit(":", 1)
+    return [
+        ("http://elsewhere.invalid/", f"That page is on another site. A journey stays on {base}."),
+        (f"{host}:{int(port) - 1}/journey/", "another site"),
+        (f"{base}/journey/login", "That's a login page."),
+        (f"{base}/journey/members?next=1", "and journeys see the pages behind it."),
+        (f"{base}/journey/logout", "Journeys never go to pages like this one: session-destroying links."),
+        ("/journey/contact", "Give the page's full address"),
+    ]
+
+
+def test_a_walk_goes_to_a_page_no_link_reaches_and_on_from_there(
+    fixture_http_url: str, tmp_path: Path
+) -> None:
+    project = _project(tmp_path, fixture_http_url)
+    home = f"{fixture_http_url}/journey/"
+    wid = _open(project, home)["walk_id"]
+    visit = {"kind": "visit", "url": f"{fixture_http_url}/journey/contact"}
+    contact = _step(wid, visit)
+    assert (contact["index"], contact["step"]) == (1, visit)
+    assert contact["page"]["title"] == "Contact"
+    assert "#c-name" in {f["selector"] for f in contact["page"]["fields"]}
+    posts = _cta(contact["page"], label="Posts")
+    click = {"kind": "interact", "selector": posts["selector"], "action": "click"}
+    assert _step(wid, click)["page"]["url"] == f"{fixture_http_url}/journey/posts"
+
+    steps = [{"kind": "visit", "url": home}, visit, {"kind": "capture", "name": "c"}, click]
+    rebuilt = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": steps})
+    assert [s["status"] for s in rebuilt["steps"]] == ["ok", "ok", "skipped", "ok"]
+    assert rebuilt["page"]["url"] == f"{fixture_http_url}/journey/posts"
+
+    moved = {"kind": "visit", "url": f"{fixture_http_url}/journey/moved"}
+    landed = _step(wid, moved)
+    assert landed["step"] == moved, "the typed address is saved"
+    assert landed["page"]["url"] == f"{fixture_http_url}/journey/contact"
+
+    assert json.loads(Path(project).read_text()).get("start_pages") is None
+
+
+def test_an_address_a_journey_can_t_go_to_is_refused(fixture_http_url: str, tmp_path: Path) -> None:
+    project = _project(tmp_path, fixture_http_url)
+    _set_login_url(project, f"{fixture_http_url}/journey/members")
+    home = f"{fixture_http_url}/journey/"
+    wid = _open(project, home)["walk_id"]
+    read = {"kind": "interact", "selector": "#read-posts", "action": "click"}
+    _step(wid, read)
+    for url, reason in _refusals(fixture_http_url):
+        visit = {"kind": "visit", "url": url}
+        message = _refused(400, _step, wid, visit)
+        assert message.startswith("step 2: ") and reason in message
+        rebuild = {"steps": [{"kind": "visit", "url": home}, visit]}
+        message = _refused(400, dispatch, "POST", f"/api/walks/{wid}/rebuild", rebuild)
+        assert message.startswith("step 1: ") and reason in message
+    after = _step(wid, {"kind": "interact", "selector": 'a[href="/journey/posts/alpha"]', "action": "click"})
+    assert after["index"] == 2
+    assert after["page"]["url"] == f"{fixture_http_url}/journey/posts/alpha"
+
+
+def test_a_walk_still_starts_where_it_can_t_go_to(fixture_http_url: str, tmp_path: Path) -> None:
+    project = _project(tmp_path, fixture_http_url)
+    login = f"{fixture_http_url}/journey/login"
+    wid = _open(project, login)["walk_id"]
+    rebuilt = dispatch(
+        "POST", f"/api/walks/{wid}/rebuild", {"steps": [{"kind": "visit", "url": login}]}
+    )
+    assert rebuilt["failed_at"] is None
+
+
+def test_a_page_that_does_not_open_leaves_the_walk_where_it_was(
+    fixture_http_url: str, tmp_path: Path
+) -> None:
+    project = _project(tmp_path, fixture_http_url)
+    contact = f"{fixture_http_url}/journey/contact"
+    wid = _open(project, contact)["walk_id"]
+    _step(wid, {"kind": "fill", "selector": "#c-name", "value": "Ada"})
+    walk = walk_module.get_walk(wid)
+
+    def typed() -> str:
+        return walk._call(lambda: walk._driver.page.input_value("#c-name"))
+
+    away = {"kind": "visit", "url": f"{fixture_http_url}/journey/away"}
+    message = _refused(422, _step, wid, away)
+    assert "leads off the project's site, to http://elsewhere.invalid/" in message
+    assert typed() == "Ada"
+    drop = {"kind": "visit", "url": f"{fixture_http_url}/journey/drop"}
+    message = _refused(422, _step, wid, drop)
+    assert f"step 2 could not open {drop['url']}: the site did not answer" in message
+    assert typed() == "Ada"
+    after = _step(wid, {"kind": "fill", "selector": "#c-email", "value": "ada@example.com"})
+    assert (after["index"], after["page"]["url"]) == (2, contact)
+
+    steps = [{"kind": "visit", "url": contact}, away, {"kind": "wait", "seconds": 0.1}]
+    failed = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": steps})
+    assert [s["status"] for s in failed["steps"]] == ["ok", "failed", "not-run"]
+    assert failed["page"]["url"] == contact
+
+
+def test_a_page_that_opens_and_then_leaves_the_site_adds_no_step(
+    fixture_http_url: str, tmp_path: Path
+) -> None:
+    project = _project(tmp_path, fixture_http_url)
+    home = f"{fixture_http_url}/journey/"
+    wid = _open(project, home)["walk_id"]
+    message = _refused(422, _step, wid, {"kind": "visit", "url": f"{fixture_http_url}/journey/leaves"})
+    assert "leads off the project's site, to http://elsewhere.invalid/" in message
+    click = {"kind": "interact", "selector": "#read-posts", "action": "click"}
+    assert "rebuild it from its steps" in _refused(409, _step, wid, click)
+    dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": [{"kind": "visit", "url": home}]})
+    assert _step(wid, click)["index"] == 1
+
+
+def test_production_still_refuses_submits_after_going_to_a_page(
+    fixture_http_url: str, tmp_path: Path
+) -> None:
+    project = _project(tmp_path, fixture_http_url, environment="production")
+    wid = _open(project, f"{fixture_http_url}/journey/")["walk_id"]
+    _step(wid, {"kind": "visit", "url": f"{fixture_http_url}/journey/contact"})
+    _refused(403, _step, wid, {"kind": "interact", "selector": "#c-send", "action": "click"})

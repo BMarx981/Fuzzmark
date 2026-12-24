@@ -204,3 +204,23 @@ def test_a_variant_that_stops_gets_its_page_on_its_row(fixture_http_url: str, tm
     [strip] = report.strips
     assert [i["name"] for i in strip["items"]] == ["comment-journey-filled", "comment-journey-sent"]
     assert json.loads(json.dumps(report.to_dict()))["stops"][0]["variant"] == "name-blank"
+
+
+def test_a_journey_with_a_second_visit_captures_both_pages(
+    fixture_http_url: str, tmp_path: Path
+) -> None:
+    raw = {
+        "name": "to-contact",
+        "flow": [
+            {"kind": "visit", "url": f"{fixture_http_url}/journey/"},
+            {"kind": "capture", "name": "to-contact-1-home"},
+            {"kind": "visit", "url": f"{fixture_http_url}/journey/contact"},
+            {"kind": "capture", "name": "to-contact-2-contact"},
+        ],
+    }
+    out = _run(raw, tmp_path / "out").to_dict()
+    assert [(c["name"], c["url"]) for c in out["captures"]] == [
+        ("to-contact-1-home", f"{fixture_http_url}/journey/"),
+        ("to-contact-2-contact", f"{fixture_http_url}/journey/contact"),
+    ]
+    assert "stops" not in out

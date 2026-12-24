@@ -181,6 +181,15 @@ void main() {
     expect(walkStepError('no open walk w1'), 'no open walk w1');
   });
 
+  test('a visit reads as the start only when it is the first step', () {
+    final j = Journey(name: 'j');
+    final s = j.add({'kind': 'visit', 'url': 'http://site.test/contact?topic=1'}, 1);
+    expect(describeStep(s, start: true), 'Start at /contact');
+    expect(describeStep(s), 'Go to /contact?topic=1');
+    s.step = {'kind': 'visit', 'url': 'http://site.test'};
+    expect(describeStep(s), 'Go to /');
+  });
+
   test('a click on a list position reads as the nth item', () {
     const list = ListPosition(selector: 'ul > li >> nth=0', index: 1, count: 6);
     final j = Journey(name: 'j');

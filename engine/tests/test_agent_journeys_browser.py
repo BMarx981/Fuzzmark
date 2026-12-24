@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from fuzzmark.agent import EngineLocator, Toolset
+from fuzzmark.agent import EngineError, EngineLocator, Toolset
 from fuzzmark.agent.tools import ToolError
 from fuzzmark.driver.walk import close_all_walks
 
@@ -42,6 +42,24 @@ def agent(engine: Path, fixture_http_url: str, tmp_path: Path):  # noqa: F811
 
 def _link(page: dict, label: str) -> dict:
     return next(link for link in page["links"] if link["label"] == label)
+
+
+def test_a_visit_partway_through_keeps_the_engine_s_refusals(agent, fixture_http_url: str) -> None:
+    tools, _path = agent
+    wid = tools.call("start_walk", {})["walk_id"]
+
+    def go(path: str) -> dict:
+        return tools.call("walk_step", {"walk_id": wid, "step": {
+            "kind": "visit", "url": f"{fixture_http_url}{path}"}})
+
+    for path, reason in (("/journey/login", "login page"), ("/journey/logout", "Journeys never go to")):
+        with pytest.raises(EngineError, match=reason):
+            go(path)
+    contact = go("/journey/contact")
+    assert contact["page"]["title"] == "Contact"
+    assert [s["url"] for s in contact["journey"]] == [
+        f"{fixture_http_url}/journey/", f"{fixture_http_url}/journey/contact",
+    ]
 
 
 def test_walk_capture_save_and_run_a_journey(agent, fixture_http_url: str) -> None:

@@ -587,6 +587,9 @@ class Toolset:
                 "walk_step",
                 "Walk step",
                 "Run one step in a walk and see the page it leads to. Browser steps: "
+                "{\"kind\": \"visit\", \"url\"} goes to a page of the site by its full address, for "
+                "one no link reaches (another origin, a login page, and pages scans never "
+                "visit, such as logout, are refused), "
                 "{\"kind\": \"interact\", \"selector\", \"action\": click|check|uncheck|"
                 "select_option, \"value\"?}, {\"kind\": \"fill\", \"selector\", \"value\" or "
                 "\"value_ref\", \"unique\"?: true}, {\"kind\": \"submit\", \"selector\"}, {\"kind\": \"scroll\", "
