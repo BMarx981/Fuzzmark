@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
+import 'file_picture.dart';
 
 /// Expected outcomes and expect-step results for one run.
 class FindingsPanel extends StatelessWidget {
@@ -855,8 +854,8 @@ void _showScreenshot(BuildContext context, String path) {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 800),
         child: InteractiveViewer(
-          child: Image.file(
-            File(path),
+          child: Image(
+            image: TimedFileImage.now(path),
             errorBuilder: (_, _, _) => const Padding(
               padding: EdgeInsets.all(24),
               child: Text('Screenshot not available'),

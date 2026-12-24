@@ -15,6 +15,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/file_picture.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
 import 'package:fuzzmark_app/screens/page_thumb.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
@@ -169,7 +170,7 @@ void main() {
   });
 
   test('a re-scan\'s picture is not the old one from the cache', () {
-    PagePictureImage image(double at) => PagePictureImage(PagePicture(path: '/a.jpg', at: at));
+    TimedFileImage image(double at) => TimedFileImage(File('/a.jpg'), at);
     expect(image(1), image(1));
     expect(image(1), isNot(image(2)));
   });

@@ -301,7 +301,9 @@ Below come any security findings, the pages the run visited, the variants grid, 
 
 ### The variants grid
 
-The **Variants** grid has one row for the control and one for each variant: the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. Hold the pointer over a reason cut short to read all of it. **Compare** opens the row's capture beside its baseline, and **View** opens one that has none yet. Tick rows to show only those.
+The **Variants** grid has one row for the control and one for each variant: a small picture of the page after its submit, the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. Hold the pointer over a reason cut short to read all of it. **Compare** opens the row's capture beside its baseline, and **View** opens one that has none yet. Tick rows to show only those.
+
+The picture has an outline in the color of the visual verdict when that isn't a pass, so rows that changed stand out. Click it to open the capture. A row that stopped shows the page it stopped on.
 
 A variant can be **skipped** when the site's spam limit or flood control ran out, or **stopped** when it couldn't finish its steps, often because a refused value never reached the next page; **Page it stopped on** shows where.
 

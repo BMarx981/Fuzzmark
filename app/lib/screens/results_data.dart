@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../api/client.dart';
 import '../state/run_controller.dart';
 import 'findings_panel.dart';
@@ -238,6 +240,40 @@ class ResultsData {
   final List<RunFailedRequest> failedRequests;
 
   bool get hasVariants => rows.isNotEmpty;
+
+  /// The capture that stands for each grid row: the first after the row's
+  /// submit, or its last when none follows one. Of its viewports, the one
+  /// that compares worst.
+  late final Map<String, ResultCapture> rowCaptures = () {
+    final submits = <String, int>{};
+    var anySubmit = -1;
+    for (final o in outcomes) {
+      final at = o.submitIndex;
+      if (at == null) continue;
+      final id = o.variant ?? controlVariant;
+      if (at > (submits[id] ?? -1)) submits[id] = at;
+      if (at > anySubmit) anySubmit = at;
+    }
+    final byRow = <String, List<ResultCapture>>{};
+    for (final c in captures) {
+      (byRow[c.key.variant] ??= []).add(c);
+    }
+    return {
+      for (final MapEntry(key: id, value: mine) in byRow.entries) id: _standsFor(mine, submits[id] ?? anySubmit),
+    };
+  }();
+
+  static ResultCapture _standsFor(List<ResultCapture> mine, int submit) {
+    final after = [for (final c in mine) if (submit >= 0 && c.stepIndex > submit) c.stepIndex];
+    final step = after.isNotEmpty
+        ? after.reduce(math.min)
+        : mine.map((c) => c.stepIndex).reduce(math.max);
+    return mine
+        .where((c) => c.stepIndex == step)
+        .reduce((a, b) => _rank(b) < _rank(a) ? b : a);
+  }
+
+  static int _rank(ResultCapture c) => _verdictOrder[c.verdict] ?? 99;
 
   int get errorCount => consoleErrors.length + pageErrors.length + failedRequests.length;
 

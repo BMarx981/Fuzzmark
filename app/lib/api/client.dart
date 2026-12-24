@@ -1209,9 +1209,13 @@ class RunOutcome {
     this.screenshotPath,
     this.viewport,
     this.variant,
+    this.submitIndex,
   });
 
   final int stepIndex;
+
+  /// The step that submitted the field; null when no submit ran.
+  final int? submitIndex;
   final String selector;
   final String expected;
 
@@ -1238,6 +1242,7 @@ class RunOutcome {
         expected: json['expected'] as String? ?? '',
         outcome: json['outcome'] as String? ?? '',
         verdict: json['verdict'] as String? ?? '',
+        submitIndex: (json['submit_index'] as num?)?.toInt(),
         value: json['value'] as String?,
         rule: json['rule'] as String?,
         evidence: json['evidence'] as String?,

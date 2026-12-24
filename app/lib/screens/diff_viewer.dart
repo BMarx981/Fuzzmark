@@ -7,6 +7,7 @@ import '../help/help.dart';
 import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
+import 'file_picture.dart';
 import 'findings_panel.dart';
 import 'results_data.dart';
 
@@ -388,15 +389,15 @@ class _CaptureViewerState extends State<_CaptureViewer> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.file(
-                        File(_capture.path),
+                      Image(
+                        image: TimedFileImage.now(_capture.path),
                         fit: BoxFit.contain,
                         alignment: Alignment.topCenter,
                       ),
                       ClipRect(
                         clipper: _LeftClipper(dividerX),
-                        child: Image.file(
-                          File(_capture.baselinePath!),
+                        child: Image(
+                          image: TimedFileImage.now(_capture.baselinePath!),
                           fit: BoxFit.contain,
                           alignment: Alignment.topCenter,
                         ),
@@ -492,8 +493,8 @@ class _CaptureViewerState extends State<_CaptureViewer> {
                 : InteractiveViewer(
                     key: ValueKey(path),
                     maxScale: 6,
-                    child: Image.file(
-                      File(path),
+                    child: Image(
+                      image: TimedFileImage.now(path),
                       fit: BoxFit.contain,
                       alignment: Alignment.topCenter,
                     ),

@@ -5,7 +5,9 @@ import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import 'findings_panel.dart';
+import 'file_picture.dart';
 import 'page_strip.dart';
+import 'results_data.dart';
 
 /// One row of the variant grid, from a live run or from a report.
 class GridRowView {
@@ -200,8 +202,17 @@ class VariantGrid extends StatelessWidget {
     this.onToggle,
     this.onClearSelection,
     this.onCompare,
+    this.captures = const {},
+    this.onOpenCapture,
     this.live = false,
   });
+
+  /// The capture that stands for each row, by the row's id. A row that
+  /// stopped shows the page it stopped on instead.
+  final Map<String, ResultCapture> captures;
+
+  /// Opens a row's capture in the viewer.
+  final ValueChanged<ResultCapture>? onOpenCapture;
 
   /// The rows to show.
   final List<GridRowView> rows;
@@ -214,7 +225,9 @@ class VariantGrid extends StatelessWidget {
   final ValueChanged<String>? onCompare;
 
   /// Below this the grid scrolls sideways.
-  static const _minWidth = 760.0;
+  static const _minWidth = 824.0;
+
+  static const _pictureColumn = _GridPicture.width + 12;
 
   /// A run still going: rows not yet started read "waiting".
   final bool live;
@@ -286,6 +299,7 @@ class VariantGrid extends StatelessWidget {
       child: Row(
         children: [
           if (selectable) const SizedBox(width: 40),
+          SizedBox(width: _pictureColumn, child: Text('Capture', style: style)),
           SizedBox(width: 180, child: Text('Variant', style: style)),
           Expanded(flex: 3, child: Text('Field and value', style: style)),
           SizedBox(width: 90, child: Text('Expected', style: style)),
@@ -321,6 +335,10 @@ class VariantGrid extends StatelessWidget {
                 onChanged: onToggle == null ? null : (_) => onToggle!(r.id),
               ),
             ),
+          SizedBox(
+            width: _pictureColumn,
+            child: Align(alignment: Alignment.topLeft, child: _picture(context, r)),
+          ),
           SizedBox(
             width: 180,
             child: Text(r.control ? 'control' : r.id,
@@ -425,8 +443,7 @@ class VariantGrid extends StatelessWidget {
                   TextButton(
                     style: TextButton.styleFrom(
                         padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-                    onPressed: () => showStoppedPage(context, shot,
-                        title: '${r.control ? 'control' : r.id} stopped at step ${r.statusStep}'),
+                    onPressed: () => _openStop(context, r, shot),
                     child: const Text('Page it stopped on'),
                   ),
                 if (r.wait != null)
@@ -442,6 +459,39 @@ class VariantGrid extends StatelessWidget {
     );
   }
 
+  void _openStop(BuildContext context, GridRowView r, String shot) => showStoppedPage(
+        context,
+        shot,
+        title: '${r.control ? 'control' : r.id} stopped at step ${r.statusStep}',
+      );
+
+  Widget _picture(BuildContext context, GridRowView r) {
+    if (r.stopScreenshot case final shot?) {
+      return _GridPicture(
+        key: ValueKey('picture-${r.id}'),
+        path: shot,
+        label: 'Page it stopped on',
+        outline: context.verdicts.outcome('stopped').fg,
+        onTap: () => _openStop(context, r, shot),
+      );
+    }
+    final capture = captures[r.id];
+    if (capture == null) {
+      return Text('–', style: FuzzText.caption.copyWith(color: context.fuzz.textMuted));
+    }
+    final open = onOpenCapture;
+    return _GridPicture(
+      key: ValueKey('picture-${r.id}'),
+      path: capture.path,
+      label: capture.name,
+      outline: switch (capture.verdict) {
+        null || 'pass' => null,
+        final verdict => context.verdicts.visual(verdict).fg,
+      },
+      onTap: open == null ? null : () => open(capture),
+    );
+  }
+
   String _statusText(GridRowView r) => switch (r.status) {
         'running' => 'running',
         'ran' => 'ran',
@@ -452,3 +502,69 @@ class VariantGrid extends StatelessWidget {
       };
 }
 
+
+/// The top of a capture, small, with an [outline] when it isn't a pass. It
+/// is decoded at [_sharpness] times the size it shows: small, since a grid
+/// can have many, but not so small that the decoder leaves it jagged.
+class _GridPicture extends StatelessWidget {
+  const _GridPicture({
+    super.key,
+    required this.path,
+    required this.label,
+    required this.outline,
+    required this.onTap,
+  });
+
+  static const width = 56.0;
+  static const _height = 36.0;
+  static const _sharpness = 3;
+
+  final String path;
+  final String label;
+  final Color? outline;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    const radius = BorderRadius.all(FuzzSpace.badgeRadius);
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        child: Stack(children: [
+          Container(
+            width: width,
+            height: _height,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(color: c.surface1, borderRadius: radius),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: outline ?? c.border, width: outline == null ? 0.5 : 2),
+            ),
+            child: Image(
+              image: ResizeImage(
+                TimedFileImage.now(path),
+                width: (width * _sharpness * MediaQuery.devicePixelRatioOf(context)).round(),
+                policy: ResizeImagePolicy.fit,
+              ),
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              filterQuality: FilterQuality.medium,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) =>
+                  Icon(Icons.image_not_supported_outlined, size: 16, color: c.textMuted),
+            ),
+          ),
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(borderRadius: radius, onTap: onTap),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}

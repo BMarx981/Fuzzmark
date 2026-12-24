@@ -157,6 +157,8 @@ void main() {
     ));
     expect(find.text('stopped at step 1: nothing on the page matches #go'), findsOneWidget);
     expect(find.text('skipped: the control could not finish its flow'), findsOneWidget);
+    await tester.ensureVisible(find.text('Page it stopped on'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Page it stopped on'));
     await tester.pumpAndSettle();
     expect(find.text('control stopped at step 1'), findsOneWidget);

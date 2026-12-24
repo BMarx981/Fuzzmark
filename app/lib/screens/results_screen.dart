@@ -600,6 +600,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
               if (!_pickedRows.add(id)) _pickedRows.remove(id);
             }),
             onClearSelection: () => _change(_pickedRows.clear),
+            captures: data.rowCaptures,
+            onOpenCapture: _approving ? null : _view,
             onCompare: data.compared && !_approving
                 ? (id) {
                     final first = data.captures

@@ -5,24 +5,11 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
+import 'file_picture.dart';
 import 'project_sidebar.dart';
 
 /// The scan's pages by URL, to find the picture of a page known by its URL.
 typedef PagesByUrl = Map<String, ScannedPage>;
-
-/// A picture file as it was at one time, so a re-scan's picture is read
-/// again although its path is the same.
-class PagePictureImage extends FileImage {
-  PagePictureImage(this.picture) : super(File(picture.path));
-
-  final PagePicture picture;
-
-  @override
-  bool operator ==(Object other) => other is PagePictureImage && other.picture == picture;
-
-  @override
-  int get hashCode => picture.hashCode;
-}
 
 /// The icon in place of [page]'s picture: why the scan has none, when it says.
 IconData placeholderIcon(ScannedPage? page) => switch (page) {
@@ -85,7 +72,7 @@ class PageThumb extends StatelessWidget {
               : null,
           child: switch (picture) {
             final picture? => Image(
-                image: ResizeImage(PagePictureImage(picture),
+                image: ResizeImage(TimedFileImage(File(picture.path), picture.at),
                     width: pixels, policy: ResizeImagePolicy.fit),
                 fit: BoxFit.cover,
                 alignment: Alignment.topCenter,

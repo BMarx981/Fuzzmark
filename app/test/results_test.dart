@@ -468,6 +468,20 @@ void main() {
       expect(find.byKey(const Key('viewer-approve')), findsNothing);
     });
 
+    testWidgets('a row\'s picture opens the viewer at that row', (tester) async {
+      await _open(tester, _Engine());
+      await tester.tap(find.byKey(const ValueKey('picture-email-no-at')));
+      await _pumpFor(tester);
+      expect(find.text('2 of 3'), findsOneWidget);
+      expect(_shownInViewer(tester), 'step 4 · email-no-at');
+      await _press(tester, LogicalKeyboardKey.escape);
+      await _pumpFor(tester);
+      await tester.tap(find.byKey(const ValueKey('picture-name-script')));
+      await _pumpFor(tester);
+      expect(_shownInViewer(tester), 'step 4 · name-script', reason: 'a pass opens alone');
+      expect(find.byKey(const Key('viewer-approve')), findsNothing);
+    });
+
     testWidgets('approving says when it takes in another viewport', (tester) async {
       final approved = <CaptureKey>[];
       ResultCapture at(String name, String viewport) => ResultCapture(

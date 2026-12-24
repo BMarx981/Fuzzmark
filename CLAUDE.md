@@ -95,11 +95,12 @@ playwright install chromium
 ## Scope guardrails — item 24, page thumbnails, is under way (spec §11)
 
 - Under way: page thumbnails (item 24). Step 1, pictures in the scan, is
-  done, and so are steps 2 and 3, pictures on the project's screens, the
-  page screen, and in the test builder; step 4, captures in results, waits
-  for the user's go-ahead, and so does item 25, journeys as a filmstrip, which saves only ordinary steps.
-  The app shows a page with `PageThumb` or `PagePeek`, never a plain
-  `Image.file`: a re-scan writes the same path, so the cache needs its time. A saving scan writes `thumbnails/` beside the project file;
+  done, and so are steps 2 to 4, pictures on the project's screens, the page
+  screen, in the test builder, and of captures in results; step 5,
+  acceptance, waits for the user's go-ahead, and so does item 25, journeys as a filmstrip, which saves only ordinary steps.
+  The app shows a page with `PageThumb` or `PagePeek`, and a capture through
+  `TimedFileImage`, never a plain `Image.file`: scans, runs, and approvals
+  write over the same paths, so the cache needs the file's time. A saving scan writes `thumbnails/` beside the project file;
   only a finished scan of the whole site deletes pictures, and only ones
   named from the URLs of pages the project knew. No MCP tool or job result
   gives a picture or its path. Pictures may show account details: never

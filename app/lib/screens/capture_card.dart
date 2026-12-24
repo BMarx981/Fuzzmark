@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import 'diff_viewer.dart';
+import 'file_picture.dart';
 import 'findings_panel.dart';
 import 'paths.dart';
 import 'results_data.dart';
@@ -161,7 +162,7 @@ class CaptureCard extends StatelessWidget {
         child: ClipRRect(
           borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
           child: File(path).existsSync()
-              ? Image.file(File(path), fit: BoxFit.fitWidth)
+              ? Image(image: TimedFileImage.now(path), fit: BoxFit.fitWidth)
               : Container(
                   height: 120,
                   alignment: Alignment.center,

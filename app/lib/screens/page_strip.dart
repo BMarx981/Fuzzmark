@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
+import 'file_picture.dart';
 import 'findings_panel.dart';
 
 /// A flow that crossed pages, as its captures in step order with their
@@ -84,8 +83,8 @@ class _StripCard extends StatelessWidget {
       height: 130,
       child: path == null
           ? Center(child: Text('no screenshot', style: FuzzText.caption.copyWith(color: c.textMuted)))
-          : Image.file(
-              File(path),
+          : Image(
+              image: TimedFileImage.now(path),
               fit: BoxFit.cover,
               alignment: Alignment.topCenter,
               errorBuilder: (_, _, _) => ColoredBox(color: c.surface1),
@@ -158,8 +157,8 @@ Future<void> showStoppedPage(BuildContext context, String path, {required String
             width: 900,
             height: 600,
             child: SingleChildScrollView(
-              child: Image.file(
-                File(path),
+              child: Image(
+                image: TimedFileImage.now(path),
                 fit: BoxFit.fitWidth,
                 errorBuilder: (_, _, _) => Text('Screenshot not available',
                     style: FuzzText.body.copyWith(color: c.dangerText)),
