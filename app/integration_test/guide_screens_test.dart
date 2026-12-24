@@ -114,7 +114,7 @@ Future<void> _back(WidgetTester tester) async {
 /// Waits for the journey builder to finish a step and stand on [path].
 Future<void> _at(WidgetTester tester, String path) async {
   await _waitFor(tester, find.byType(LinearProgressIndicator), gone: true);
-  await _waitFor(tester, find.textContaining('> you are here ($path)'));
+  await _waitFor(tester, find.byKey(ValueKey('here-$path')));
 }
 
 /// Scrolls the screen's main list until [finder] is built and in view.

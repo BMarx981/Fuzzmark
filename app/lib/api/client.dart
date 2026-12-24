@@ -671,16 +671,32 @@ class WalkPage {
 /// capture or check, which change nothing in the browser), or `not-run`
 /// (after a failed step).
 class WalkReplayedStep {
-  const WalkReplayedStep({required this.step, required this.status, this.error});
+  const WalkReplayedStep({
+    required this.step,
+    required this.status,
+    this.error,
+    this.url,
+    this.page,
+  });
 
   final Map<String, dynamic> step;
   final String status;
   final String? error;
 
+  /// The address the step ended on, when it ran.
+  final String? url;
+
+  /// The page as the journey left it, on the last step before it did.
+  final WalkPage? page;
+
   factory WalkReplayedStep.fromJson(Map<String, dynamic> json) => WalkReplayedStep(
         step: (json['step'] as Map).cast<String, dynamic>(),
         status: json['status'] as String,
         error: json['error'] as String?,
+        url: json['url'] as String?,
+        page: json['page'] is Map<String, dynamic>
+            ? WalkPage.fromJson(json['page'] as Map<String, dynamic>)
+            : null,
       );
 }
 

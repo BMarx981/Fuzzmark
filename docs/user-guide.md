@@ -236,29 +236,36 @@ After saving, **Run now** runs the test. **Run: N submits** at the bottom asks f
 
 A journey is a test that goes through the site the way a visitor does: open a list, choose an item, scroll, fill in a form at the end. You build one by walking the site in the journey builder, so every step is something Fuzzmark has already seen work.
 
-![The journey builder: the steps on the left, the page on the right](images/guide/journey-builder.png)
+![The journey builder: the pages of the journey in a row, and the selected page below them](images/guide/journey-builder.png)
 
 **New journey** on the overview or under **Journeys** starts at the site's address; **Start a journey here** on a page starts there; a journey idea opens with its steps already walked. Give the journey a name at the top left: it names the test and its captures.
 
 ### Walking the site
 
-The right side shows the page the journey is on, with an outline around everything you can click or fill. Below it are **LINKS AND BUTTONS** and **FIELDS**, with a **Filter** box. Click an outline or a row to take that step. A link that opens a new page adds a capture of it.
+The row across the top is the journey: a card for each page it goes through, with the page's picture, how the journey got there (**Start**, the link it clicked, or **Go to**), and what it does on the page. **You are here** marks the last one, where the journey goes on.
+
+Below the row is the page you selected, with an outline around everything you can click or fill. Beside it are **LINKS AND BUTTONS** and **FIELDS**, with a **Filter** box. A link shows a small picture of the page it leads to when the scan has one. Click an outline or a row to take that step. A link that opens a new page adds a card, and a capture of the page.
 
 When the link is one item in a list, Fuzzmark asks which you mean: **This item, every run**, which keeps the captures comparable, or **The 1st item of the list, every run** (2nd, 3rd, and so on), which follows whatever is in that place.
 
-The steps so far are on the left, with "> you are here" after the last. **ADD** has more:
+The buttons above the page add more to it:
 
 - **Scroll** scrolls to the bottom, for a list that loads more as you scroll.
 - **Capture** takes a screenshot of the page as it is now.
 - **Check text** checks, on every run, that the page shows some text.
 - **Wait** pauses, for spam checks that time how long a form took.
-- **Go to an address…** goes to a page of the site by its address or its path, for a page no link here reaches, such as an email landing page. It takes a capture there, and the journey carries on from that page.
 - **Test this form** fills the page's form with values it should accept, submits it, and adds a variant for each value worth trying, as the test builder's draft does.
 - **Record in a browser**: see below.
 
-An address on another site, a login page, or a page scans never visit, such as a logout link, is refused for the same reasons as in **Add a page**, and the journey stays where it was. Going to an address doesn't add the page to the project; to have scans visit it too, use **Add a page**.
+**Go to an address…**, after the last card, goes to a page of the site by its address or its path, for a page no link here reaches, such as an email landing page. It takes a capture there, and the journey carries on from that page. An address on another site, a login page, or a page scans never visit, such as a logout link, is refused for the same reasons as in **Add a page**, and the journey stays where it was. Going to an address doesn't add the page to the project; to have scans visit it too, use **Add a page**.
 
 Fields are filled with values a form should accept; variants try the others. A journey never fills a password field, because the project's login handles that, and can't upload files.
+
+### Adding to an earlier page
+
+Click a card to go back to that page. **Capture**, **Check text**, **Scroll**, **Wait**, and a field's value join the journey there, before the step that leaves the page. A scroll, a wait, or a value replays the journey, which submits any form in it again; one that doesn't work there is taken out, and Fuzzmark says why. If it works but stops a later step, such as a scroll that hides the menu the journey clicks next, that later step is marked: undo, or edit it.
+
+Links and buttons, **Test this form**, and **Record in a browser** go on from the last page only. An arrow marks the link the journey leaves an earlier page by. **Show the last page** goes back to where you were.
 
 ### Recording in a browser
 
@@ -272,7 +279,7 @@ A recording keeps the same rules as walking: a link to another site isn't follow
 
 ### Editing steps
 
-Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, it turns red, and the journey can't go on until you edit it, remove it, or undo.
+**Show steps** opens the list of every step in order. Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, the steps open with it in red and its page is selected, and the journey can't go on until you edit it, remove it, or undo.
 
 ### Saving a journey
 

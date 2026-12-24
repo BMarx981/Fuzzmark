@@ -371,6 +371,9 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   /// Opens the journey builder on [page], on [idea]'s steps, or on the
   /// site's base URL.
   Future<void> _openJourneyBuilder({ScannedPage? page, JourneyIdea? idea}) async {
+    final scan = _project.scan == null
+        ? null
+        : ref.read(savedScanProvider(_project.path)).valueOrNull;
     await _frame.push(
       FrameRoute.item(
         section: () => FrameSection.journeys,
@@ -381,6 +384,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           project: _project,
           startUrl: idea?.steps.first.url ?? page?.url ?? _project.baseUrl,
           idea: idea,
+          pages: {for (final p in scan?.pages ?? const <ScannedPage>[]) p.url: p},
           onClose: _frame.close,
           onProjectUpdated: _contentUpdated,
           onRunTest: (testPath) => _openResults(testPath, start: ResultsStart.run),

@@ -95,7 +95,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 /// Waits for the journey builder to finish a step and stand on [path].
 Future<void> _at(WidgetTester tester, String path) async {
   await _waitFor(tester, find.byType(LinearProgressIndicator), gone: true);
-  await _waitFor(tester, find.textContaining('> you are here ($path)'));
+  await _waitFor(tester, find.byKey(ValueKey('here-$path')));
 }
 
 String get _engineDir => File(_bin).absolute.parent.parent.parent.path;
@@ -236,7 +236,7 @@ void main() {
     await _tap(tester, find.text('Start a journey here'));
     await _at(tester, '/journey/contact');
     await goBack(tester);
-    await _waitFor(tester, find.textContaining('> you are here ('), gone: true);
+    await _waitFor(tester, find.byKey(const ValueKey('here-/journey/contact')), gone: true);
     await _settle(tester);
     await goBack(tester);
     await _waitFor(tester, find.text('Start a journey here'), gone: true);
@@ -253,16 +253,16 @@ void main() {
     await tester.pump();
     await _tap(tester, find.byKey(const ValueKey('outline-#read-posts')));
     await _at(tester, '/journey/posts');
-    await _tap(tester, find.text('Scroll'));
+    await _tap(tester, find.byKey(const Key('add-Scroll')));
     await _at(tester, '/journey/posts');
     expect(find.text('LINKS AND BUTTONS (0)'), findsNothing);
-    await _tap(tester, find.text('Capture'));
+    await _tap(tester, find.byKey(const Key('add-Capture')));
     await _tap(tester, find.byKey(const ValueKey('outline-$_alpha')));
     await _waitFor(tester, find.text('This item, every run'));
     await _tap(tester, find.widgetWithText(FilledButton, 'Click'));
     await _at(tester, '/journey/posts/alpha');
     _phase('Test this form');
-    await _tap(tester, find.text('Test this form'));
+    await _tap(tester, find.byKey(const Key('add-Test this form')));
     await _waitFor(tester, find.byKey(const Key('test-form-go')));
     await _shot(tester, '2-test-this-form');
     await _tap(tester, find.byKey(const Key('test-form-go')));
@@ -271,6 +271,18 @@ void main() {
 
     // A recording replays the journey so far in a browser window and
     // records from where it ends; stopping it at once adds nothing.
+    // The four pages are in the filmstrip, and an earlier one shows with
+    // the link the journey leaves it by.
+    _phase('the filmstrip');
+    expect(find.byKey(const ValueKey('journey-page-4')), findsOneWidget);
+    expect(find.byKey(const ValueKey('journey-page-5')), findsNothing);
+    await _tap(tester, find.byKey(const ValueKey('journey-page-2')));
+    await _waitFor(tester, find.byKey(const Key('show-last-page')));
+    await _settle(tester);
+    await _shot(tester, '3a-earlier-page');
+    await _tap(tester, find.byKey(const Key('show-last-page')));
+    await _tap(tester, find.byKey(const Key('steps-toggle')));
+    await _settle(tester);
     _phase('record in a browser');
     String here() =>
         tester.widget<Text>(find.textContaining('> you are here (/journey/posts/alpha/comment)')).data!;
@@ -378,7 +390,7 @@ void main() {
       debugPrint('journey-flow: Next up offers no form; saving a journey of the home page');
       await _tap(tester, find.text('New journey'));
       await _waitFor(tester, find.byType(LinearProgressIndicator), gone: true, seconds: 60);
-      await _waitFor(tester, find.textContaining('> you are here ('));
+      await _waitFor(tester, find.text('You are here'));
       await _shot(tester, '2-journey');
       await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     }

@@ -181,6 +181,45 @@ void main() {
     expect(walkStepError('no open walk w1'), 'no open walk w1');
   });
 
+  test('a journey reads as its pages, and a step added to one goes before the step that leaves', () {
+    const site = 'http://site.test';
+    final j = Journey(name: 'j');
+    j.add({'kind': 'visit', 'url': '$site/'}, 1).opened = '$site/';
+    j.addCapture('home', 1);
+    final click = j.add({'kind': 'interact', 'selector': '#menu', 'action': 'click'}, 2, target: 'Menu')
+      ..opened = '$site/menu';
+    j.addCapture('menu', 2);
+    final visit = j.add({'kind': 'visit', 'url': '$site/contact'}, 3)..opened = '$site/contact';
+    var pages = j.pages;
+    expect(pages.map((p) => p.url), ['$site/', '$site/menu', '$site/contact']);
+    expect(pages[0].leaving, same(click));
+    expect(pages[1].leaving, isNull, reason: 'a visit belongs to the page it opens');
+    expect(pages[1].steps.map((s) => s.kind), ['capture']);
+    expect(j.endOf(pages[0]), j.steps.indexOf(click));
+    expect(j.endOf(pages[1]), j.steps.indexOf(visit));
+    expect(j.endOf(pages[2]), j.steps.length);
+
+    final wait = j.add({'kind': 'wait', 'seconds': 1}, 4, at: j.endOf(pages[0]));
+    expect(j.steps.indexOf(wait), 2);
+    expect(j.undo(), [wait], reason: 'undo takes the last thing done, wherever it is');
+
+    WalkReplayedStep ran(String? url) =>
+        WalkReplayedStep(step: const {}, status: url == null ? 'skipped' : 'ok', url: url);
+    j.applyReplay([ran('$site/'), ran(null), ran('$site/#menu'), ran(null), ran('$site/contact')]);
+    pages = j.pages;
+    expect(pages, hasLength(2), reason: 'the click stays on its page now');
+    expect(click.opened, isNull);
+  });
+
+  test('a page the journey stops before has not run', () {
+    final j = Journey(name: 'j');
+    j.add({'kind': 'visit', 'url': 'http://site.test/'}, 1);
+    j.add({'kind': 'interact', 'selector': '#a', 'action': 'click'}, 2)
+      ..opened = 'http://site.test/a'
+      ..status = JourneyStepStatus.failed;
+    expect(j.pages.map((p) => p.status), [JourneyStepStatus.failed, JourneyStepStatus.notRun]);
+  });
+
   test('a visit reads as the start only when it is the first step', () {
     final j = Journey(name: 'j');
     final s = j.add({'kind': 'visit', 'url': 'http://site.test/contact?topic=1'}, 1);

@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -11,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/journey_builder_screen.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
+import 'package:fuzzmark_app/screens/page_thumb.dart';
 import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -114,6 +116,9 @@ class _Engine {
 
   /// A refusal for the next step: (status, message).
   (int, String)? refuseNext;
+
+  /// A refusal for the next rebuild: (status, message).
+  (int, String)? refuseRebuild;
 
   /// Whether the starter test fills the password field too.
   var starterFillsPassword = false;
@@ -263,12 +268,17 @@ class _Engine {
       return reply({'index': 1, 'step': step, 'page': _page()});
     }
     if (route.endsWith('/rebuild')) {
+      if (refuseRebuild case (final status, final message)) {
+        refuseRebuild = null;
+        return reply({'error': message}, status);
+      }
       final steps = (body['steps'] as List).cast<Map<String, dynamic>>();
       path = Uri.parse(steps.first['url'] as String).path;
       if (path.isEmpty) path = '/';
       int? failedAt;
       final results = <Map<String, dynamic>>[];
       for (final (i, step) in steps.indexed) {
+        final left = _page();
         if (failedAt != null) {
           results.add({'step': step, 'status': 'not-run'});
         } else if (step['kind'] == 'capture' || step['kind'] == 'expect') {
@@ -278,7 +288,10 @@ class _Engine {
           results.add({'step': step, 'status': 'failed', 'error': 'step $i could not run: no ${step['selector']}'});
         } else {
           _move(step);
-          results.add({'step': step, 'status': 'ok'});
+          if (i > 0 && (step['kind'] == 'visit' || left['url'] != '$_site$path')) {
+            results.last['page'] = left;
+          }
+          results.add({'step': step, 'status': 'ok', 'url': '$_site$path'});
         }
       }
       return reply({'walk_id': id, 'steps': results, 'failed_at': failedAt, 'page': _page()});
@@ -309,6 +322,8 @@ Future<_Engine> _open(
   String start = '$_site/',
   _Engine? engine,
   JourneyIdea? idea,
+  PagesByUrl pages = const {},
+  bool steps = true,
 }) async {
   tester.view.physicalSize = const Size(1600, 1400);
   tester.view.devicePixelRatio = 1.0;
@@ -327,6 +342,7 @@ Future<_Engine> _open(
                   project: FuzzmarkProject.fromJson(_projectJson),
                   startUrl: idea?.steps.first.url ?? start,
                   idea: idea,
+                  pages: pages,
                   onClose: () => Navigator.of(context).pop(),
                   onProjectUpdated: (_) {},
                   onRunTest: e.ran.add,
@@ -343,6 +359,10 @@ Future<_Engine> _open(
   await tester.pump();
   await _settle(tester);
   await tester.pumpAndSettle();
+  if (steps && find.text('Show steps').evaluate().isNotEmpty) {
+    await tester.tap(find.text('Show steps'));
+    await tester.pumpAndSettle();
+  }
   return e;
 }
 
@@ -352,6 +372,21 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
   await _settle(tester);
   await tester.pumpAndSettle();
 }
+
+/// [text] in the list of steps.
+Finder _step(String text) =>
+    find.descendant(of: find.byKey(const Key('steps-list')), matching: find.text(text));
+
+/// [text] among the page's links, buttons, and fields.
+Finder _listed(String text) =>
+    find.descendant(of: find.byKey(const Key('page-elements')), matching: find.text(text));
+
+/// The filmstrip's card of the journey's [n]th page, and [text] on it.
+Finder _card(int n) => find.byKey(ValueKey('journey-page-$n'));
+Finder _onCard(int n, String text) =>
+    find.descendant(of: _card(n), matching: find.text(text));
+
+Finder _add(String what) => find.byKey(Key('add-$what'));
 
 Finder _outline(String selector) => find.byKey(ValueKey('outline-$selector'));
 
@@ -414,9 +449,9 @@ void main() {
       {'kind': 'interact', 'selector': '#topic', 'action': 'select_option', 'value': 'praise'},
       {'kind': 'interact', 'selector': '#comment-submit', 'action': 'click'},
     ]);
-    expect(find.text('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
-    expect(find.text('Click "Post comment"'), findsOneWidget);
-    expect(find.text('capture: alpha-journey-2-alpha'), findsOneWidget);
+    expect(_step('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
+    expect(_step('Click "Post comment"'), findsOneWidget);
+    expect(_step('capture: alpha-journey-2-alpha'), findsOneWidget);
     expect(find.byKey(const Key('journey-variants')), findsOneWidget);
     expect(find.textContaining('a run submits it 3 times'), findsOneWidget);
 
@@ -432,13 +467,13 @@ void main() {
     final engine = await _open(tester);
     await _goTo(tester, '/posts/alpha');
     expect(find.byKey(const Key('add-page-url')), findsNothing, reason: 'the dialog closes');
-    expect(find.text('Start at /  (logged in)'), findsOneWidget);
-    expect(find.text('Go to /posts/alpha'), findsOneWidget);
-    expect(find.text('capture: home-journey-2-alpha'), findsOneWidget);
+    expect(_step('Start at /  (logged in)'), findsOneWidget);
+    expect(_step('Go to /posts/alpha'), findsOneWidget);
+    expect(_step('capture: home-journey-2-alpha'), findsOneWidget);
     expect(_outline('#comment-name'), findsOneWidget, reason: 'the walk is on the page it went to');
 
     await _goTo(tester, '$_site/posts');
-    expect(find.text('Go to /posts'), findsOneWidget);
+    expect(_step('Go to /posts'), findsOneWidget);
     await _tapAndSettle(tester, _outline('.post-1 a'));
     await _tapAndSettle(tester, find.widgetWithText(FilledButton, 'Click'));
 
@@ -459,12 +494,12 @@ void main() {
   testWidgets('going to the page the walk is on still captures it, and undo takes both', (tester) async {
     await _open(tester, start: '$_site/posts');
     await _goTo(tester, '/posts');
-    expect(find.text('Go to /posts'), findsOneWidget);
-    expect(find.text('capture: posts-journey-2-posts'), findsOneWidget);
+    expect(_step('Go to /posts'), findsOneWidget);
+    expect(_step('capture: posts-journey-2-posts'), findsOneWidget);
     await _tapAndSettle(tester, find.text('Undo last step'));
-    expect(find.text('Go to /posts'), findsNothing);
-    expect(find.text('capture: posts-journey-2-posts'), findsNothing);
-    expect(find.text('capture: posts-journey-1-posts'), findsOneWidget);
+    expect(_step('Go to /posts'), findsNothing);
+    expect(_step('capture: posts-journey-2-posts'), findsNothing);
+    expect(_step('capture: posts-journey-1-posts'), findsOneWidget);
   });
 
   testWidgets('a refused address shows why in the dialog and adds nothing', (tester) async {
@@ -482,7 +517,7 @@ void main() {
     expect(find.textContaining('capture: '), findsOneWidget);
     expect(find.textContaining('another site'), findsNothing);
     await _toPosts(tester);
-    expect(find.text('Click "Read the posts"'), findsOneWidget, reason: 'the journey goes on');
+    expect(_step('Click "Read the posts"'), findsOneWidget, reason: 'the journey goes on');
   });
 
   testWidgets('a walk that has gone replays before it goes to an address', (tester) async {
@@ -492,8 +527,8 @@ void main() {
     await _goTo(tester, '/posts/alpha');
     expect(engine.paths('/rebuild'), ['/api/walks/w2/rebuild']);
     expect(engine.paths('/steps').last, '/api/walks/w2/steps');
-    expect(find.text('Go to /posts/alpha'), findsOneWidget);
-    expect(find.text('capture: home-journey-3-alpha'), findsOneWidget);
+    expect(_step('Go to /posts/alpha'), findsOneWidget);
+    expect(_step('capture: home-journey-3-alpha'), findsOneWidget);
   });
 
   testWidgets('an address waits for a journey whose replay stops at a step', (tester) async {
@@ -504,7 +539,7 @@ void main() {
       ..broken.add('#read-posts');
     await _goTo(tester, '/posts/alpha');
     expect(find.byKey(const Key('add-page-url')), findsNothing);
-    expect(find.text('Go to /posts/alpha'), findsNothing);
+    expect(_step('Go to /posts/alpha'), findsNothing);
     expect(find.textContaining('A step no longer works.'), findsOneWidget);
     expect(tester.widget<ButtonStyleButton>(_goToButton).enabled, isFalse);
   });
@@ -512,12 +547,12 @@ void main() {
   testWidgets('a visit can be removed but its address not edited', (tester) async {
     final engine = await _open(tester);
     await _goTo(tester, '/posts');
-    await _tapAndSettle(tester, find.text('Go to /posts'));
+    await _tapAndSettle(tester, _step('Go to /posts'));
     expect(find.textContaining('remove this step and go to its address'), findsOneWidget);
     expect(find.text('Apply'), findsNothing);
     await _tapAndSettle(tester, find.text('Remove step'));
-    expect(find.text('Go to /posts'), findsNothing);
-    expect(find.text('capture: home-journey-2-posts'), findsNothing);
+    expect(_step('Go to /posts'), findsNothing);
+    expect(_step('capture: home-journey-2-posts'), findsNothing);
     expect(engine.path, '/', reason: 'the walk replays without it');
   });
 
@@ -532,16 +567,223 @@ void main() {
     expect(tester.widget<ButtonStyleButton>(_goToButton).enabled, isFalse);
   });
 
-  testWidgets('the ADD buttons fit the pane at the smallest window', (tester) async {
-    await _open(tester);
-    tester.view.physicalSize = const Size(960, 640);
+  testWidgets('at the smallest window the add buttons keep to one row, and the steps take the links\' place',
+      (tester) async {
+    // The test font is wider than the app's own.
+    await tester.runAsync(() async {
+      final loader = FontLoader('Geist');
+      for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+        loader.addFont(File('assets/fonts/Geist-$weight.ttf').readAsBytes().then(ByteData.sublistView));
+      }
+      await loader.load();
+    });
+    await _open(tester, steps: false);
+    // What the frame leaves of the smallest window, 960 by 640.
+    tester.view.physicalSize = const Size(900, 588);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Undo last step'), 100,
-        scrollable: find.byType(Scrollable).first);
-    final label = tester.renderObject<RenderParagraph>(find.text('Go to an address…'));
-    expect(label.didExceedMaxLines, isFalse);
-    expect(tester.getSize(_goToButton).width, tester.getSize(find.byKey(const Key('record'))).width);
+    final tops = {
+      for (final k in ['Capture', 'Check text', 'Scroll', 'Wait', 'Test this form'])
+        tester.getTopLeft(_add(k)).dy,
+      tester.getTopLeft(find.byKey(const Key('record'))).dy,
+    };
+    expect(tops, hasLength(1));
+    expect(find.byKey(const Key('page-elements')), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('page-picture'))).height, greaterThan(150));
+    await _tapAndSettle(tester, find.text('Show steps'));
+    expect(find.byKey(const Key('steps-list')), findsOneWidget);
+    expect(find.byKey(const Key('page-elements')), findsNothing);
+    expect(find.byKey(const Key('page-picture')), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Hide steps'));
+    expect(find.byKey(const Key('page-elements')), findsOneWidget);
+    await _toPosts(tester);
+    await tester.drag(find.byKey(const Key('page-elements')), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    await _tapAndSettle(tester, _card(1));
+    expect(find.byKey(const Key('show-last-page')).hitTestable(), findsOneWidget,
+        reason: 'another page starts at the top of its list');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('each page is a card with how it was reached and what the journey does there', (tester) async {
+    await _open(tester, steps: false);
+    expect(find.byKey(const Key('steps-list')), findsNothing, reason: 'the steps are one click away');
+    expect(_onCard(1, 'Home'), findsOneWidget);
+    expect(_onCard(1, 'Start'), findsOneWidget);
+    expect(_onCard(1, 'You are here'), findsOneWidget);
+
+    await _toPosts(tester);
+    await _tapAndSettle(tester, _add('Scroll'));
+    await _goTo(tester, '/posts/alpha');
+    expect(_card(4), findsNothing);
+    expect(_onCard(1, 'Capture'), findsOneWidget);
+    expect(_onCard(1, 'Read the posts'), findsOneWidget, reason: 'the click that leaves is on its page');
+    expect(_onCard(2, 'Posts'), findsOneWidget);
+    expect(_onCard(2, '/posts'), findsOneWidget);
+    expect(_onCard(2, 'Read the posts'), findsOneWidget, reason: 'and says how the next was reached');
+    expect(_onCard(2, 'Scroll'), findsOneWidget);
+    expect(_onCard(3, 'Go to'), findsOneWidget);
+    expect(_onCard(2, 'You are here'), findsNothing);
+    expect(_onCard(3, 'You are here'), findsOneWidget);
+    final strip = find.byKey(const Key('filmstrip'));
+    expect(find.descendant(of: strip, matching: find.byIcon(Icons.arrow_forward)), findsNWidgets(3),
+        reason: 'an arrow between cards, and one on the step that leaves');
+    final thumb = tester.widget<PageThumb>(find.descendant(of: _card(2), matching: find.byType(PageThumb)));
+    expect(thumb.picture!.path, '/nowhere/walk-/posts.png', reason: "the walk's own picture");
+  });
+
+  testWidgets('a card with many steps names the first and the last', (tester) async {
+    await _open(tester, steps: false);
+    for (var i = 0; i < 3; i++) {
+      await _tapAndSettle(tester, _add('Capture'));
+    }
+    await _toPosts(tester);
+    expect(_onCard(1, 'Capture'), findsOneWidget);
+    expect(_onCard(1, '3 more steps'), findsOneWidget);
+    expect(_onCard(1, 'Read the posts'), findsOneWidget);
+  });
+
+  testWidgets('an earlier page shows large; captures and checks join it before the step that leaves',
+      (tester) async {
+    final engine = await _open(tester);
+    await _toPosts(tester);
+    await _tapAndSettle(tester, _card(1));
+    expect(_listed('Read the posts'), findsOneWidget);
+    expect(find.byKey(const Key('goes-on-here')), findsOneWidget);
+    expect(tester.widget<ListTile>(find.widgetWithText(ListTile, 'Read the posts')).enabled, isFalse);
+    bool enabled(Finder f) => tester.widget<ButtonStyleButton>(f).enabled;
+    expect(enabled(_add('Test this form')), isFalse);
+    expect(enabled(find.byKey(const Key('record'))), isFalse);
+    expect(enabled(_goToButton), isTrue, reason: 'it adds a page at the end');
+
+    final sent = engine.requests.length;
+    await _tapAndSettle(tester, _add('Capture'));
+    expect(engine.requests.length, sent, reason: 'a capture changes nothing in the browser');
+    expect(_step('capture: home-journey-2-home'), findsOneWidget);
+    expect(_step('capture: home-journey-3-posts'), findsOneWidget);
+
+    await _tapAndSettle(tester, _add('Scroll'));
+    expect((engine.requests.last.$2['steps'] as List).map((s) => (s as Map)['kind']),
+        ['visit', 'capture', 'capture', 'scroll', 'interact', 'capture']);
+    expect(_onCard(1, 'Read the posts'), findsOneWidget);
+    expect(_listed('Read the posts'), findsOneWidget, reason: 'the page stays selected');
+
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_step('Scroll to the bottom'), findsNothing);
+    expect(_step('capture: home-journey-2-home'), findsOneWidget);
+
+    await _tapAndSettle(tester, find.byKey(const Key('show-last-page')));
+    expect(_listed('Alpha'), findsOneWidget);
+    expect(find.byKey(const Key('goes-on-here')), findsNothing);
+  });
+
+  testWidgets('a field of an earlier page fills there; a value that does not work is taken out',
+      (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha');
+    await _goTo(tester, '/posts');
+    await _tapAndSettle(tester, _card(1));
+    Future<void> fill(String value) async {
+      await tester.tap(_outline('#comment-name'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Value'), value);
+      await _tapAndSettle(tester, find.text('Fill'));
+    }
+
+    await fill('Ada');
+    expect((engine.requests.last.$2['steps'] as List)[2],
+        {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada'});
+    expect(_onCard(1, 'Your name'), findsOneWidget);
+
+    engine.broken.add('#agree');
+    await tester.tap(_listed('I agree'));
+    await tester.pumpAndSettle();
+    await _tapAndSettle(tester, find.text('Set'));
+    expect(find.textContaining('could not run: no #agree'), findsOneWidget);
+    expect(_step('Check "I agree"'), findsNothing);
+    expect(_step('Fill "Your name" with "Ada"'), findsOneWidget);
+    expect(_onCard(2, 'You are here'), findsOneWidget);
+  });
+
+  testWidgets('a step the engine refuses on an earlier page adds nothing', (tester) async {
+    final engine = await _open(tester);
+    await _toPosts(tester);
+    await _tapAndSettle(tester, _card(1));
+    engine.refuseRebuild = (403, 'production: a security value');
+    await _tapAndSettle(tester, _add('Scroll'));
+    expect(find.text('production: a security value'), findsOneWidget);
+    expect(_step('Scroll to the bottom'), findsNothing);
+    expect(engine.paths('/rebuild'), hasLength(2), reason: 'the walk is put back as the journey has it');
+  });
+
+  testWidgets('every card keeps a picture after a replay, and in a walk opened again', (tester) async {
+    final engine = await _open(tester, steps: false);
+    await _toPosts(tester);
+    engine.gone.add('w1');
+    await _goTo(tester, '/posts/alpha');
+    String? picture(int n) => tester
+        .widget<PageThumb>(find.descendant(of: _card(n), matching: find.byType(PageThumb)))
+        .picture
+        ?.path;
+    expect([picture(1), picture(2), picture(3)],
+        ['/nowhere/walk-/.png', '/nowhere/walk-/posts.png', '/nowhere/walk-/posts/alpha.png']);
+    await _tapAndSettle(tester, _card(1));
+    expect(_listed('Read the posts'), findsOneWidget, reason: 'with its links and fields');
+  });
+
+  testWidgets('an idea shows all its pages', (tester) async {
+    await _open(tester, idea: _idea(), steps: false);
+    expect(_onCard(1, 'Home'), findsOneWidget);
+    expect(_onCard(2, 'Posts'), findsOneWidget);
+    expect(_onCard(3, 'You are here'), findsOneWidget);
+    await _tapAndSettle(tester, _card(2));
+    expect(find.byKey(const Key('goes-on-here')), findsOneWidget);
+  });
+
+  testWidgets('a replay that stops selects the page it stopped on and opens the steps', (tester) async {
+    await _open(tester,
+        idea: _idea(), engine: _Engine()..broken.add('.post-1 a'), steps: false);
+    expect(find.byKey(const Key('steps-list')), findsOneWidget);
+    expect(_listed('Bravo'), findsOneWidget, reason: 'the page with the step that failed');
+    expect(find.text('You are here'), findsNothing);
+    await _tapAndSettle(tester, _card(3));
+    expect(find.byKey(const Key('page-not-shown')), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_card(3), findsNothing);
+    expect(_onCard(2, 'You are here'), findsOneWidget);
+  });
+
+  testWidgets('a link shows the page it leads to where the scan has its picture', (tester) async {
+    ScannedPage scanned(String path, {bool picture = true}) => ScannedPage.fromJson({
+          'url': '$_site$path',
+          'depth': 1,
+          'title': path,
+          if (picture) 'picture': {'path': '/nowhere/scan$path.png', 'at': 1},
+        });
+    await _open(tester, start: '$_site/posts', steps: false, pages: {
+      '$_site/posts/alpha': scanned('/posts/alpha'),
+      '$_site/posts/bravo': scanned('/posts/bravo', picture: false),
+    });
+    final peeks = find.descendant(
+        of: find.byKey(const Key('page-elements')), matching: find.byType(PagePeek));
+    expect(tester.widgetList<PagePeek>(peeks).map((p) => p.url), ['$_site/posts/alpha']);
+  });
+
+  testWidgets('a recording adds a card as it reaches a page', (tester) async {
+    final engine = await _recording(tester);
+    expect(_onCard(1, 'Recording'), findsOneWidget);
+    await _emit(tester, engine, [
+      {
+        'event': 'step_recorded',
+        'index': 0,
+        'step': {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+        'target': 'Read the posts',
+      },
+      {'event': 'page_changed', 'url': '$_site/posts'},
+    ]);
+    expect(_onCard(2, 'Recording'), findsOneWidget);
+    expect(_onCard(2, 'Read the posts'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Stop recording'));
+    expect(_onCard(2, 'Posts'), findsOneWidget, reason: 'the replay gives the page its title');
+    expect(_onCard(2, 'You are here'), findsOneWidget);
   });
 
   testWidgets('Test this form keeps a value that is new each run', (tester) async {
@@ -550,7 +792,7 @@ void main() {
     await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
     final name = {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace', 'unique': true};
     expect(engine.stepsSent().first, name);
-    expect(find.text('Fill "Your name" with "Ada Lovelace", new each run'), findsOneWidget);
+    expect(_step('Fill "Your name" with "Ada Lovelace", new each run'), findsOneWidget);
     await _tapAndSettle(tester, find.text('Save'));
     expect((engine.saved!['flow'] as List).where((s) => (s as Map)['kind'] == 'fill'), [name]);
   });
@@ -561,7 +803,7 @@ void main() {
     await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
     await _tapAndSettle(tester, find.text('Undo last step'));
     expect(find.byKey(const Key('journey-variants')), findsNothing);
-    expect(find.text('Click "Post comment"'), findsNothing);
+    expect(_step('Click "Post comment"'), findsNothing);
     await _tapAndSettle(tester, find.text('Save'));
     expect(engine.saved!.containsKey('variants'), isFalse);
     expect(engine.saved!['flow'], hasLength(2));
@@ -580,7 +822,7 @@ void main() {
     engine.refuseNext = (403, 'production: this step submits a form');
     await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
     expect(find.text('production: this step submits a form'), findsOneWidget);
-    expect(find.text('Click "Post comment"'), findsNothing);
+    expect(_step('Click "Post comment"'), findsNothing);
     expect(find.byKey(const Key('journey-variants')), findsNothing);
     expect(engine.paths('/rebuild'), isNotEmpty, reason: 'the walk is put back as the journey has it');
   });
@@ -604,9 +846,9 @@ void main() {
       {'kind': 'capture', 'name': 'posts-journey-3-alpha'},
     ]);
     expect(find.text('Journey idea: Home › Read the posts › Alpha'), findsOneWidget);
-    expect(find.text('Click "Read the posts"'), findsOneWidget);
-    expect(find.text('Click "Alpha"'), findsOneWidget);
-    expect(find.text('capture: posts-journey-3-alpha'), findsOneWidget);
+    expect(_step('Click "Read the posts"'), findsOneWidget);
+    expect(_step('Click "Alpha"'), findsOneWidget);
+    expect(_step('capture: posts-journey-3-alpha'), findsOneWidget);
     expect(find.text('4  > you are here (/posts/alpha)'), findsOneWidget);
     expect(find.byKey(const Key('idea-form-note')), findsNothing);
 
@@ -625,9 +867,9 @@ void main() {
     final engine = _Engine()..broken.add('.post-1 a');
     await _open(tester, idea: _idea(), engine: engine);
     expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
-    expect(find.text('This step could not run: no .post-1 a'), findsOneWidget);
+    expect(_step('This step could not run: no .post-1 a'), findsOneWidget);
     await _tapAndSettle(tester, find.text('Undo last step'));
-    expect(find.text('Click "Alpha"'), findsNothing);
+    expect(_step('Click "Alpha"'), findsNothing);
     expect(find.text('3  > you are here (/posts)'), findsOneWidget);
   });
 
@@ -654,10 +896,10 @@ void main() {
     expect(engine.paths('/api/walks'), ['/api/walks']);
     expect(engine.requests.first.$2, {'path': _projectPath, 'url': '$_site/'});
     expect(find.text('New journey: home-journey'), findsOneWidget);
-    expect(find.text('Start at /  (logged in)'), findsOneWidget);
-    expect(find.text('capture: home-journey-1-home'), findsOneWidget);
+    expect(_step('Start at /  (logged in)'), findsOneWidget);
+    expect(_step('capture: home-journey-1-home'), findsOneWidget);
     expect(find.text('LINKS AND BUTTONS (2)'), findsOneWidget);
-    expect(find.text('Read the posts'), findsOneWidget);
+    expect(_listed('Read the posts'), findsOneWidget);
     expect(_outline('#read-posts'), findsOneWidget);
     expect(_outline('#hidden'), findsNothing, reason: 'a hidden link has no box to outline');
     expect(find.text('2  > you are here (/)'), findsOneWidget);
@@ -669,8 +911,8 @@ void main() {
     expect(engine.stepsSent(), [
       {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
     ]);
-    expect(find.text('Click "Read the posts"'), findsOneWidget);
-    expect(find.text('capture: home-journey-2-posts'), findsOneWidget);
+    expect(_step('Click "Read the posts"'), findsOneWidget);
+    expect(_step('capture: home-journey-2-posts'), findsOneWidget);
     expect(find.text('3  > you are here (/posts)'), findsOneWidget);
     expect(find.textContaining('item 1 of 3 in a list'), findsOneWidget);
   });
@@ -678,23 +920,23 @@ void main() {
   testWidgets('a list item asks once: this item by default, or this position', (tester) async {
     final engine = await _open(tester);
     await _toPosts(tester);
-    await tester.tap(find.text('Alpha'));
+    await tester.tap(_listed('Alpha'));
     await tester.pumpAndSettle();
     expect(find.text('"Alpha" is item 1 of 3 in a list.'), findsOneWidget);
     expect(find.text('This item, every run'), findsOneWidget);
     await _tapAndSettle(tester, find.text('Click'));
     expect(engine.stepsSent().last['selector'], '.post-1 a');
-    expect(find.text('Click "Alpha"'), findsOneWidget);
-    expect(find.text('capture: home-journey-3-alpha'), findsOneWidget);
+    expect(_step('Click "Alpha"'), findsOneWidget);
+    expect(_step('capture: home-journey-3-alpha'), findsOneWidget);
 
     await _tapAndSettle(tester, find.text('Undo last step'));
-    await tester.tap(find.text('Alpha'));
+    await tester.tap(_listed('Alpha'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('The 1st item of the list, every run'));
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('Click'));
     expect(engine.stepsSent().last['selector'], _position);
-    expect(find.text('Click the 1st item of the list'), findsOneWidget);
+    expect(_step('Click the 1st item of the list'), findsOneWidget);
   });
 
   testWidgets('fields fill, choose, and check; a password is refused here', (tester) async {
@@ -703,14 +945,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Value'), 'Ada');
     await _tapAndSettle(tester, find.text('Fill'));
-    await tester.tap(find.text('Topic'));
+    await tester.tap(_listed('Topic'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Praise').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bug').last);
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('Choose'));
-    await tester.tap(find.text('I agree'));
+    await tester.tap(_listed('I agree'));
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('Set'));
     final before = engine.requests.length;
@@ -724,38 +966,23 @@ void main() {
       {'kind': 'interact', 'selector': '#topic', 'action': 'select_option', 'value': 'bug'},
       {'kind': 'interact', 'selector': '#agree', 'action': 'check'},
     ]);
-    expect(find.text('Fill "Your name" with "Ada"'), findsOneWidget);
-    expect(find.text('Choose "bug" in "Topic"'), findsOneWidget);
-    expect(find.text('Check "I agree"'), findsOneWidget);
+    expect(_step('Fill "Your name" with "Ada"'), findsOneWidget);
+    expect(_step('Choose "bug" in "Topic"'), findsOneWidget);
+    expect(_step('Check "I agree"'), findsOneWidget);
     expect(find.textContaining('capture: '), findsOneWidget, reason: 'no new page, no new capture');
-  });
-
-  testWidgets('the add buttons sit two to a row, with Test this form across the pane', (tester) async {
-    await _open(tester);
-    final widths = [
-      for (final k in ['Scroll', 'Wait', 'Capture', 'Check text'])
-        tester.getSize(find.byKey(Key('add-$k'))).width,
-    ];
-    expect(widths.toSet().length, 1, reason: 'the four small buttons are one width');
-    expect(tester.getTopLeft(find.byKey(const Key('add-Scroll'))).dy,
-        tester.getTopLeft(find.byKey(const Key('add-Capture'))).dy);
-    expect(tester.getTopLeft(find.byKey(const Key('add-Wait'))).dy,
-        greaterThan(tester.getTopLeft(find.byKey(const Key('add-Scroll'))).dy));
-    expect(tester.getSize(find.byKey(const Key('add-Test this form'))).width,
-        greaterThan(widths.first * 2));
   });
 
   testWidgets('scroll and wait run in the walk; capture and check text are kept for the save', (tester) async {
     final engine = await _open(tester);
-    await _tapAndSettle(tester, find.text('Scroll'));
-    await tester.tap(find.text('Wait'));
+    await _tapAndSettle(tester, _add('Scroll'));
+    await tester.tap(_add('Wait'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Seconds'), '5');
     await _tapAndSettle(tester, find.text('Add'));
     final sent = engine.requests.length;
-    await tester.tap(find.text('Capture'));
+    await tester.tap(_add('Capture'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Check text'));
+    await tester.tap(_add('Check text'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Text the page shows'), 'Welcome');
     await tester.tap(find.text('Add'));
@@ -765,18 +992,18 @@ void main() {
       {'kind': 'scroll', 'to': 'bottom'},
       {'kind': 'wait', 'seconds': 5},
     ]);
-    expect(find.text('Scroll to the bottom'), findsOneWidget);
-    expect(find.text('Wait 5 s'), findsOneWidget);
-    expect(find.text('capture: home-journey-2-home'), findsOneWidget);
-    expect(find.text('Check the page shows "Welcome"'), findsOneWidget);
+    expect(_step('Scroll to the bottom'), findsOneWidget);
+    expect(_step('Wait 5 s'), findsOneWidget);
+    expect(_step('capture: home-journey-2-home'), findsOneWidget);
+    expect(_step('Check the page shows "Welcome"'), findsOneWidget);
   });
 
   testWidgets('undo takes a click with its capture and replays the rest', (tester) async {
     final engine = await _open(tester);
     await _toPosts(tester);
     await _tapAndSettle(tester, find.text('Undo last step'));
-    expect(find.text('Click "Read the posts"'), findsNothing);
-    expect(find.text('capture: home-journey-2-posts'), findsNothing);
+    expect(_step('Click "Read the posts"'), findsNothing);
+    expect(_step('capture: home-journey-2-posts'), findsNothing);
     expect(engine.paths('/rebuild'), hasLength(1));
     expect(engine.requests.last.$2['steps'], [
       {'kind': 'visit', 'url': '$_site/'},
@@ -788,7 +1015,7 @@ void main() {
   testWidgets('editing an earlier step replays the journey and marks one that no longer works', (tester) async {
     final engine = await _open(tester);
     await _toPosts(tester);
-    await tester.tap(find.text('Alpha'));
+    await tester.tap(_listed('Alpha'));
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('Click'));
 
@@ -799,7 +1026,7 @@ void main() {
     await _tapAndSettle(tester, find.text('Cancel'));
     expect(engine.paths('/rebuild'), isEmpty);
 
-    await tester.tap(find.text('Wait'));
+    await tester.tap(_add('Wait'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Seconds'), '1');
     await _tapAndSettle(tester, find.text('Add'));
@@ -808,7 +1035,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Seconds'), '2');
     await _tapAndSettle(tester, find.text('Apply'));
     expect(engine.paths('/rebuild'), hasLength(1));
-    expect(find.text('This step could not run: no .post-1 a'), findsOneWidget);
+    expect(_step('This step could not run: no .post-1 a'), findsOneWidget);
     expect(find.text('not run'), findsOneWidget);
     expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
     expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Scroll')).onPressed, isNull);
@@ -828,7 +1055,7 @@ void main() {
       'selector': _position,
       'action': 'click',
     });
-    expect(find.text('Wait 2 s'), findsOneWidget);
+    expect(_step('Wait 2 s'), findsOneWidget);
     expect(find.text('not run'), findsNothing);
     expect(find.text('5  > you are here (/posts/alpha)'), findsOneWidget);
   });
@@ -839,7 +1066,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('step-2')));
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('Remove step'));
-    expect(find.text('capture: home-journey-2-posts'), findsNothing);
+    expect(_step('capture: home-journey-2-posts'), findsNothing);
     expect(engine.paths('/rebuild'), hasLength(1));
   });
 
@@ -848,10 +1075,10 @@ void main() {
     await _toPosts(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Journey name'), 'blog-to-post');
     await tester.pump();
-    expect(find.text('capture: blog-to-post-2-posts'), findsOneWidget);
+    expect(_step('capture: blog-to-post-2-posts'), findsOneWidget);
     await tester.tap(find.byTooltip('Remove capture blog-to-post-1-home'));
     await tester.pump();
-    expect(find.text('capture: blog-to-post-1-posts'), findsOneWidget);
+    expect(_step('capture: blog-to-post-1-posts'), findsOneWidget);
 
     await _tapAndSettle(tester, find.text('Save'));
     expect(engine.saved, {
@@ -873,7 +1100,7 @@ void main() {
       ..saveRefusal = 'capture home-journey-1-home is used by tests/other.json';
     await _tapAndSettle(tester, find.text('Save'));
     expect(find.text('capture home-journey-1-home is used by tests/other.json'), findsOneWidget);
-    expect(find.text('Start at /  (logged in)'), findsOneWidget);
+    expect(_step('Start at /  (logged in)'), findsOneWidget);
     expect(engine.closed, isEmpty);
   });
 
@@ -882,7 +1109,7 @@ void main() {
       ..refuseNext = (403, 'production: this step submits a form');
     await _tapAndSettle(tester, _outline('#comment-submit'));
     expect(find.text('production: this step submits a form'), findsOneWidget);
-    expect(find.text('Click "Post comment"'), findsNothing);
+    expect(_step('Click "Post comment"'), findsNothing);
     expect(engine.stepsSent(), hasLength(1));
   });
 
@@ -890,13 +1117,13 @@ void main() {
     final engine = await _open(tester);
     await _toPosts(tester);
     engine.gone.add('w1');
-    await tester.tap(find.text('Alpha'));
+    await tester.tap(_listed('Alpha'));
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('Click'));
     expect(engine.paths('/api/walks'), ['/api/walks', '/api/walks']);
     expect(engine.paths('/rebuild'), ['/api/walks/w2/rebuild']);
     expect(engine.paths('/steps').last, '/api/walks/w2/steps');
-    expect(find.text('Click "Alpha"'), findsOneWidget);
+    expect(_step('Click "Alpha"'), findsOneWidget);
     expect(find.text('4  > you are here (/posts/alpha)'), findsOneWidget);
   });
 
@@ -946,11 +1173,11 @@ void main() {
       },
       {'event': 'recording_note', 'after': 2, 'reason': 'reload', 'message': 'Reloaded /posts/alpha; nothing was recorded.'},
     ]);
-    expect(find.text('Click "Alpha"'), findsOneWidget);
-    expect(find.text('capture: home-journey-3-alpha'), findsOneWidget, reason: 'a new page gets a capture');
-    expect(find.text('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
-    expect(find.text('Fill "Your name" with "Ad"'), findsNothing, reason: 'the field filled again replaces its fill');
-    expect(find.text('Reloaded /posts/alpha; nothing was recorded.'), findsOneWidget);
+    expect(_step('Click "Alpha"'), findsOneWidget);
+    expect(_step('capture: home-journey-3-alpha'), findsOneWidget, reason: 'a new page gets a capture');
+    expect(_step('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
+    expect(_step('Fill "Your name" with "Ad"'), findsNothing, reason: 'the field filled again replaces its fill');
+    expect(_step('Reloaded /posts/alpha; nothing was recorded.'), findsOneWidget);
     expect(find.text('5  > recording (/posts/alpha)'), findsOneWidget);
     expect(engine.paths('/steps'), hasLength(1), reason: 'recorded steps are not run in the walk');
 
@@ -975,7 +1202,7 @@ void main() {
       {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada Lovelace'},
     ]);
     expect(find.text('5  > you are here (/posts/alpha)'), findsOneWidget);
-    expect(find.text('Reloaded /posts/alpha; nothing was recorded.'), findsOneWidget,
+    expect(_step('Reloaded /posts/alpha; nothing was recorded.'), findsOneWidget,
         reason: 'notes stay beside their steps until the builder closes');
 
     await _tapAndSettle(tester, find.byKey(const ValueKey('step-3')));
@@ -986,20 +1213,20 @@ void main() {
   testWidgets('Capture, Check text, and Wait add steps at the page the window is on', (tester) async {
     final engine = await _recording(tester);
     await _emit(tester, engine, [{'event': 'page_changed', 'url': '$_site/posts'}]);
-    await tester.tap(find.text('Capture'));
+    await tester.tap(_add('Capture'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Check text'));
+    await tester.tap(_add('Check text'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Text the page shows'), 'Posts');
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Wait'));
+    await tester.tap(_add('Wait'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Seconds'), '5');
     await _tapAndSettle(tester, find.text('Add'));
-    expect(find.text('capture: home-journey-2-posts'), findsOneWidget);
-    expect(find.text('Check the page shows "Posts"'), findsOneWidget);
-    expect(find.text('Wait 5 s'), findsOneWidget);
+    expect(_step('capture: home-journey-2-posts'), findsOneWidget);
+    expect(_step('Check the page shows "Posts"'), findsOneWidget);
+    expect(_step('Wait 5 s'), findsOneWidget);
     expect(engine.paths('/steps'), isEmpty, reason: 'the walk waits for the recording to end');
 
     await _tapAndSettle(tester, find.text('Stop recording'));
@@ -1028,7 +1255,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(engine.paths('/done'), isEmpty);
     expect(find.byKey(const Key('recording-panel')), findsNothing);
-    expect(find.text('Click "Gone soon"'), findsOneWidget);
+    expect(_step('Click "Gone soon"'), findsOneWidget);
     expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
   });
 
@@ -1043,12 +1270,12 @@ void main() {
       },
       {'event': 'page_changed', 'url': '$_site/posts'},
     ]);
-    await tester.tap(find.text('Capture'));
+    await tester.tap(_add('Capture'));
     await tester.pumpAndSettle();
-    expect(find.text('Click "Read the posts"'), findsOneWidget);
+    expect(_step('Click "Read the posts"'), findsOneWidget);
     await _tapAndSettle(tester, find.text('Discard what it recorded'));
     expect(engine.paths('/cancel'), ['/api/jobs/rec1/cancel']);
-    expect(find.text('Click "Read the posts"'), findsNothing);
+    expect(_step('Click "Read the posts"'), findsNothing);
     expect(find.textContaining('capture: home-journey-2'), findsNothing);
     expect(engine.paths('/rebuild'), isEmpty, reason: 'the walk never moved');
     expect(find.text('2  > you are here (/)'), findsOneWidget);

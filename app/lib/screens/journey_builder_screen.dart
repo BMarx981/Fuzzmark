@@ -12,16 +12,20 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
 import 'form_choice_dialog.dart';
+import 'journey_filmstrip.dart';
 import 'page_picture.dart';
+import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
 
-/// Builds a journey by walking the site: the steps on the left, the page the
-/// engine's browser is on at the right, with its links, buttons, and fields
-/// outlined on the picture and listed below it. Clicking one runs it in the
-/// walk and adds the step; each new page gets a capture. Record in a browser
-/// opens a window on the journey so far, and what the user does there joins
-/// the steps as they go. The journey saves as a test.
+/// Builds a journey by walking the site: the pages it goes through in a
+/// filmstrip across the top, and below it the page selected there, with its
+/// links, buttons, and fields outlined on the picture and listed beside it.
+/// Clicking one on the last page runs it in the walk and adds the step; each
+/// new page gets a capture. A step added to an earlier page goes before the
+/// one that leaves it, and the journey replays. Record in a browser opens a
+/// window on the journey so far, and what the user does there joins the steps
+/// as they go. The journey saves as a test.
 class JourneyBuilderScreen extends ConsumerStatefulWidget {
   const JourneyBuilderScreen({
     super.key,
@@ -32,8 +36,11 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
     this.onRunTest,
     this.returnLabel = 'Back to project',
     this.idea,
+    this.pages = const {},
   });
 
+  /// The scan's pages by URL, for the pictures of pages the links lead to.
+  final PagesByUrl pages;
   final FuzzmarkProject project;
   final String startUrl;
 
@@ -84,6 +91,27 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 
   String? _walkId;
   WalkPage? _page;
+
+  /// The step that opened the page selected in the filmstrip; null follows
+  /// the journey's last page.
+  JourneyStep? _selected;
+
+  /// Whether the list of steps is open.
+  bool _stepsOpen = false;
+
+  /// The page selected in the filmstrip: its place among the journey's
+  /// pages, and whether it is the last, where the walk stands.
+  ({JourneyPage page, int index, bool last})? get _viewed {
+    final pages = _journey.pages;
+    if (pages.isEmpty) return null;
+    var i = pages.indexWhere((p) => identical(p.arrival, _selected));
+    if (i < 0) i = pages.length - 1;
+    return (page: pages[i], index: i, last: i == pages.length - 1);
+  }
+
+  /// Whether a step that goes on to another page can be added: only where
+  /// the journey ends.
+  bool get _canGoOn => _canAdd && _viewed!.last;
 
   /// What the walk is doing, while it does it.
   String? _busy;
@@ -149,7 +177,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         final state = await _api.openWalk(projectPath: widget.project.path, url: widget.startUrl);
         _walkId = state.walkId;
         final action = _journey.newAction();
-        _journey.add({'kind': 'visit', 'url': widget.startUrl}, action);
+        _journey.add({'kind': 'visit', 'url': widget.startUrl}, action)
+          ..opened = state.page.url
+          ..page = state.page;
         _journey.addCapture(pageSlug(state.page.url), action);
         _page = state.page;
       });
@@ -161,6 +191,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 
   Future<String> _freshWalk() async {
     final opened = await _api.openWalk(projectPath: widget.project.path, url: widget.startUrl);
+    _journey.forgetPages();
     return _walkId = opened.walkId!;
   }
 
@@ -175,8 +206,16 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       if (id == null || !_walkGone(e)) rethrow;
       state = await replay(await _freshWalk());
     }
-    _journey.applyReplay(state.replayed);
+    _journey
+      ..applyReplay(state.replayed)
+      ..show(state.page);
     _page = state.page;
+    if (_journey.failedAt case final failed?) {
+      final step = _journey.steps[failed];
+      final at = _journey.pages.where((p) => p.steps.contains(step) || identical(p.arrival, step));
+      _selected = at.first.arrival;
+      _stepsOpen = true;
+    }
     return state;
   }
 
@@ -204,17 +243,49 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     String? itemSelector,
   }) async {
     if (!_canAdd) return;
+    final viewed = _viewed!;
+    if (!viewed.last) {
+      await _insertWalkStep(viewed.page, step, target: target);
+      return;
+    }
     await _run('Running the step', () async {
       final before = _page?.url;
       final state = await _walkStep(step);
       if (state == null) return;
       final action = _journey.newAction();
-      _journey.add(state.step ?? step, action,
-          target: target, list: list, itemSelector: itemSelector);
+      final added = _journey.add(state.step ?? step, action,
+          target: target, list: list, itemSelector: itemSelector)
+        ..page = state.page;
       _page = state.page;
       if (isNewPage(before, state.page.url)) {
+        added.opened = state.page.url;
         _journey.addCapture(pageSlug(state.page.url), action);
       }
+      _selected = null;
+    });
+  }
+
+  /// Adds [step] to [page], an earlier page of the journey, and replays the
+  /// journey with it. A step that doesn't run there is taken out again.
+  Future<void> _insertWalkStep(JourneyPage page, Map<String, dynamic> step, {String? target}) async {
+    await _run('Replaying the journey', () async {
+      final action = _journey.newAction();
+      final added = _journey.add(step, action, target: target, at: _journey.endOf(page));
+      final stepsOpen = _stepsOpen;
+      try {
+        await _rebuild();
+      } on EngineApiException {
+        _journey.removeAction(action);
+        await _rebuild();
+        rethrow;
+      }
+      if (added.status != JourneyStepStatus.failed) return;
+      final why = added.error;
+      _journey.removeAction(action);
+      _stepsOpen = stepsOpen;
+      _selected = page.arrival;
+      await _rebuild();
+      _error = why;
     });
   }
 
@@ -236,9 +307,12 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       final state = await _walkStep(step);
       if (state == null) return;
       final action = _journey.newAction();
-      _journey.add(state.step ?? step, action);
+      _journey.add(state.step ?? step, action)
+        ..opened = state.page.url
+        ..page = state.page;
       _journey.addCapture(pageSlug(state.page.url), action);
       _page = state.page;
+      _selected = null;
     });
     final error = _error;
     if (error != null && mounted) setState(() => _error = null);
@@ -249,17 +323,19 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     if (!_canAddHere) return;
     setState(() {
       final action = _journey.newAction();
+      final page = _isRecording ? null : _viewed!.page;
+      final at = page == null ? null : _journey.endOf(page);
       if (step == null) {
-        _journey.addCapture(pageSlug(_recording?.url ?? _page!.url), action);
+        _journey.addCapture(pageSlug(_recording?.url ?? page!.url), action, at: at);
       } else {
-        _journey.add(step, action);
+        _journey.add(step, action, at: at);
       }
     });
   }
 
   /// Opens a browser window on the journey so far and records from there.
   Future<void> _startRecording() async {
-    if (!_canAdd) return;
+    if (!_canGoOn) return;
     final recording = _Recording(
       since: _journey.newAction(),
       url: _page!.url,
@@ -268,6 +344,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     setState(() {
       _recording = recording;
       _error = null;
+      _selected = null;
+      _stepsOpen = true;
     });
     try {
       final job = await _api.startRecording(
@@ -319,6 +397,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       case RecordPageChanged(:final url):
         setState(() {
           if (recording.captureDue != null && isNewPage(recording.url, url)) {
+            _journey.steps
+                .lastWhere((s) => s.action == recording.captureDue && s.runsInWalk)
+                .opened = url;
             _journey.addCapture(pageSlug(url), recording.captureDue!);
           }
           recording.captureDue = null;
@@ -349,7 +430,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         target: event.target,
         list: event.list,
         itemSelector: event.itemSelector,
-      );
+      )..opened = old.opened;
       _journey.replace(old, replacement);
       recording.steps[replaces] = replacement;
       return;
@@ -438,7 +519,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   Future<void> _undo() => _replayAfter(_journey.undo());
 
   Future<void> _clickCta(ExtractedCta cta) async {
-    if (!_canAdd || cta.disabled) return;
+    if (!_canGoOn || cta.disabled) return;
     final list = cta.list;
     var selector = cta.selector;
     if (list != null) {
@@ -488,7 +569,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   /// runs its steps in the walk, captures the page the submit leads to, and
   /// keeps its variants with the journey.
   Future<void> _testForm() async {
-    if (!_canAdd) return;
+    if (!_canGoOn) return;
     StarterAnswer? answer;
     Future<StarterAnswer> ask({bool pick = false, String? form}) async {
       Future<StarterAnswer> call() => _api.starterTest(
@@ -542,12 +623,15 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       final action = _journey.newAction();
       try {
         for (final step in steps) {
+          final before = _page?.url;
           final state = await _api.walkStep(_walkId!, step);
           final selector = step['selector'] as String?;
           final target = selector == starter.submitSelector
               ? starter.submitLabel
               : (fields[selector] == null ? null : _fieldName(fields[selector]!));
-          _journey.add(state.step ?? step, action, target: target);
+          final added = _journey.add(state.step ?? step, action, target: target)
+            ..page = state.page;
+          if (isNewPage(before, state.page.url)) added.opened = state.page.url;
           _page = state.page;
         }
       } on EngineApiException {
@@ -560,6 +644,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         rethrow;
       }
       _journey.addCapture(pageSlug(_page!.url), action);
+      _selected = null;
       final left = _journey.addVariants(action, starter.variants);
       if (left > 0) {
         _snack('$left variants were left off: a test holds at most ${Journey.maxVariants}.');
@@ -708,18 +793,209 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
                 ),
               ),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(width: 360, child: _stepsPanel(context)),
-                  VerticalDivider(width: 1, thickness: 0.5, color: c.border),
-                  Expanded(child: _pagePanel(context)),
-                ],
-              ),
+              child: LayoutBuilder(builder: (context, box) {
+                final compact = box.maxHeight < 640;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: JourneyFilmstrip.heightOf(compact: compact) + FuzzSpace.md,
+                      padding: const EdgeInsets.fromLTRB(16, FuzzSpace.md, 0, 0),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(width: 200, child: _nameColumn(context)),
+                          const SizedBox(width: FuzzSpace.lg),
+                          Expanded(child: _filmstrip(context, compact)),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, thickness: 0.5, color: c.border),
+                    if (_page != null || _isRecording) _addBar(context),
+                    Expanded(child: _panes(context, box.maxWidth)),
+                  ],
+                );
+              }),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// The journey's name, its steps' button, and Undo, beside the filmstrip.
+  Widget _nameColumn(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 6),
+          TextField(
+            controller: _name,
+            decoration: const InputDecoration(
+              labelText: 'Journey name',
+              helperText: 'Names its captures too',
+              isDense: true,
+            ),
+            inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
+            onChanged: (v) => setState(() => _journey.name = v.trim()),
+          ),
+          const SizedBox(height: FuzzSpace.sm),
+          TextButton.icon(
+            key: const Key('steps-toggle'),
+            onPressed: () => setState(() => _stepsOpen = !_stepsOpen),
+            icon: const Icon(Icons.format_list_numbered, size: 16),
+            label: Text(_stepsOpen ? 'Hide steps' : 'Show steps'),
+          ),
+          TextButton.icon(
+            onPressed: _busy == null && !_saving && !_isRecording && _journey.steps.length > 1
+                ? _undo
+                : null,
+            icon: const Icon(Icons.undo, size: 16),
+            label: const Text('Undo last step'),
+          ),
+        ],
+      );
+
+  Widget _filmstrip(BuildContext context, bool compact) {
+    final phase = _recording?.phase;
+    return JourneyFilmstrip(
+      pages: _journey.pages,
+      selected: _viewed?.index ?? 0,
+      onSelect: (page) => setState(() {
+        _selected = identical(page.arrival, _journey.pages.last.arrival) ? null : page.arrival;
+      }),
+      scanned: widget.pages,
+      compact: compact,
+      here: phase != null
+          ? (phase == _RecordPhase.opening ? 'Opening the window' : 'Recording')
+          : _busy == null && _page != null && _journey.failedAt == null
+              ? 'You are here'
+              : null,
+      trailing: Padding(
+        padding: const EdgeInsets.only(right: FuzzSpace.lg),
+        child: OutlinedButton.icon(
+          key: const Key('add-Go to an address'),
+          onPressed: _canAdd ? _goTo : null,
+          icon: const Icon(Icons.link, size: 16),
+          label: const Text('Go to an address…'),
+        ),
+      ),
+    );
+  }
+
+  /// What can be added to the selected page, and what the journey says of it.
+  Widget _addBar(BuildContext context) {
+    final c = context.fuzz;
+    Widget add(Key key, String label, IconData icon, VoidCallback? onPressed) => OutlinedButton.icon(
+          key: key,
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          onPressed: onPressed,
+          icon: Icon(icon, size: 16),
+          label: Text(label),
+        );
+    final viewed = _viewed;
+    final page = _isRecording ? null : viewed?.page;
+    return Padding(
+      key: const Key('add-bar'),
+      padding: const EdgeInsets.fromLTRB(16, FuzzSpace.sm, 16, FuzzSpace.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (page != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: FuzzSpace.sm),
+              child: Row(
+                children: [
+                  Text(_pathOf(page.url), style: FuzzText.mono.copyWith(color: c.textPrimary)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      page.shown?.title.isNotEmpty == true ? '"${page.shown!.title}"' : '',
+                      overflow: TextOverflow.ellipsis,
+                      style: FuzzText.body.copyWith(color: c.textSecondary),
+                    ),
+                  ),
+                  if (_busy case final busy?)
+                    Text(busy, style: FuzzText.caption.copyWith(color: c.textMuted)),
+                ],
+              ),
+            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              add(const Key('add-Capture'), 'Capture', Icons.photo_camera_outlined,
+                  _canAddHere ? () => _addLocal(null) : null),
+              add(const Key('add-Check text'), 'Check text', Icons.text_fields,
+                  _canAddHere ? _addCheckText : null),
+              add(const Key('add-Scroll'), 'Scroll', Icons.vertical_align_bottom,
+                  _canAdd ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'}) : null),
+              add(const Key('add-Wait'), 'Wait', Icons.hourglass_empty, _canAddHere ? _addWait : null),
+              add(const Key('add-Test this form'), 'Test this form', Icons.edit_note,
+                  _canGoOn && _page!.fields.isNotEmpty ? _testForm : null),
+              add(const Key('record'), 'Record in a browser', Icons.fiber_manual_record_outlined,
+                  _canGoOn ? _startRecording : null),
+            ],
+          ),
+          if (_journey.variantCount > 0)
+            Padding(
+              key: const Key('journey-variants'),
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '${_journey.variantCount} variants try other values in the form, '
+                'each in a run of its own: a run submits it ${_journey.variantCount + 1} times.',
+                style: FuzzText.caption.copyWith(color: c.textSecondary),
+              ),
+            )
+          else if (widget.idea?.testsForm == true && _page != null && _journey.failedAt == null)
+            Padding(
+              key: const Key('idea-form-note'),
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'This journey ends at a form: use Test this form to add its '
+                'values, its submit, and a variant for each value to try.',
+                style: FuzzText.caption.copyWith(color: c.textMuted),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The steps when they are open, the selected page, and what it holds; a
+  /// narrow window has room for the steps or the page's links, not both.
+  Widget _panes(BuildContext context, double width) {
+    final c = context.fuzz;
+    final divider = VerticalDivider(width: 1, thickness: 0.5, color: c.border);
+    final page = _page == null ? null : _viewed?.page.shown;
+    // Each page starts at the top of its picture and of its links.
+    final perPage = ObjectKey(_viewed?.page.arrival);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(height: 1, thickness: 0.5, color: c.border),
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_stepsOpen) ...[
+                SizedBox(width: 320, child: _stepsPanel(context)),
+                divider,
+              ],
+              Expanded(child: KeyedSubtree(key: perPage, child: _pagePanel(context))),
+              if (page != null && !_isRecording && (!_stepsOpen || width >= 1080)) ...[
+                divider,
+                SizedBox(
+                  width: 340,
+                  child: KeyedSubtree(key: perPage, child: _elementLists(context, page)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -728,18 +1004,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     final failedAt = _journey.failedAt;
     var number = 0;
     return ListView(
+      key: const Key('steps-list'),
       padding: const EdgeInsets.all(16),
       children: [
-        TextField(
-          controller: _name,
-          decoration: const InputDecoration(
-            labelText: 'Journey name',
-            helperText: 'Names the test and its captures',
-          ),
-          inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
-          onChanged: (v) => setState(() => _journey.name = v.trim()),
-        ),
-        const SizedBox(height: FuzzSpace.lg),
         Text('STEPS', style: FuzzText.label.copyWith(color: c.textMuted)),
         const SizedBox(height: FuzzSpace.sm),
         for (final s in _journey.steps)
@@ -770,94 +1037,6 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
               style: FuzzText.caption.copyWith(color: c.dangerText),
             ),
           ),
-        if (_journey.variantCount > 0)
-          Padding(
-            key: const Key('journey-variants'),
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '${_journey.variantCount} variants try other values in the form, '
-              'each in a run of its own: a run submits it ${_journey.variantCount + 1} times.',
-              style: FuzzText.caption.copyWith(color: c.textSecondary),
-            ),
-          ),
-        if (widget.idea?.testsForm == true &&
-            _page != null &&
-            failedAt == null &&
-            _journey.variantCount == 0)
-          Padding(
-            key: const Key('idea-form-note'),
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'This journey ends at a form: use Test this form to add its '
-              'values, its submit, and a variant for each value to try.',
-              style: FuzzText.caption.copyWith(color: c.textMuted),
-            ),
-          ),
-        const SizedBox(height: FuzzSpace.lg),
-        Text('ADD', style: FuzzText.label.copyWith(color: c.textMuted)),
-        const SizedBox(height: FuzzSpace.sm),
-        LayoutBuilder(builder: (context, box) {
-          final half = (box.maxWidth - 8) / 2;
-          Widget add(String label, IconData icon, VoidCallback? onPressed) => SizedBox(
-                width: half,
-                child: OutlinedButton.icon(
-                  key: Key('add-$label'),
-                  style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft),
-                  onPressed: onPressed,
-                  icon: Icon(icon, size: 16),
-                  label: Text(label, overflow: TextOverflow.ellipsis),
-                ),
-              );
-          return Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              add('Scroll', Icons.vertical_align_bottom,
-                  _canAdd ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'}) : null),
-              add('Capture', Icons.photo_camera_outlined, _canAddHere ? () => _addLocal(null) : null),
-              add('Check text', Icons.text_fields, _canAddHere ? _addCheckText : null),
-              add('Wait', Icons.hourglass_empty, _canAddHere ? _addWait : null),
-              SizedBox(
-                width: box.maxWidth,
-                child: OutlinedButton.icon(
-                  key: const Key('add-Go to an address'),
-                  onPressed: _canAdd ? _goTo : null,
-                  icon: const Icon(Icons.arrow_forward, size: 16),
-                  label: const Text('Go to an address…'),
-                ),
-              ),
-              SizedBox(
-                width: box.maxWidth,
-                child: OutlinedButton.icon(
-                  key: const Key('add-Test this form'),
-                  onPressed: _canAdd && _page!.fields.isNotEmpty ? _testForm : null,
-                  icon: const Icon(Icons.edit_note, size: 16),
-                  label: const Text('Test this form'),
-                ),
-              ),
-              SizedBox(
-                width: box.maxWidth,
-                child: OutlinedButton.icon(
-                  key: const Key('record'),
-                  onPressed: _canAdd ? _startRecording : null,
-                  icon: const Icon(Icons.fiber_manual_record_outlined, size: 16),
-                  label: const Text('Record in a browser'),
-                ),
-              ),
-            ],
-          );
-        }),
-        const SizedBox(height: FuzzSpace.lg),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _busy == null && !_saving && !_isRecording && _journey.steps.length > 1
-                ? _undo
-                : null,
-            icon: const Icon(Icons.undo, size: 16),
-            label: const Text('Undo last step'),
-          ),
-        ),
       ],
     );
   }
@@ -1074,64 +1253,44 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
         ),
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Row(
-            children: [
-              Text(page.path, style: FuzzText.mono.copyWith(color: c.textPrimary)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  page.title.isEmpty ? '' : '"${page.title}"',
-                  overflow: TextOverflow.ellipsis,
-                  style: FuzzText.body.copyWith(color: c.textSecondary),
-                ),
-              ),
-              if (_busy case final busy?)
-                Text(busy, style: FuzzText.caption.copyWith(color: c.textMuted)),
-            ],
+    final viewed = _viewed!.page;
+    final shown = viewed.shown;
+    if (shown == null) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Text(
+            'The journey hasn\'t shown this page yet. It shows once the steps before it work.',
+            key: const Key('page-not-shown'),
+            style: FuzzText.body.copyWith(color: c.textSecondary),
           ),
         ),
-        Expanded(
-          child: LayoutBuilder(builder: (context, box) {
-            final shown = _shownHeight(page);
-            final scale = page.width > 0 ? (box.maxWidth - 32) / page.width : 1.0;
-            final pane = (shown * scale + 16).clamp(0.0, box.maxHeight * 0.6);
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(height: pane, child: _picture(context, page, shown)),
-                Divider(height: 1, thickness: 0.5, color: c.border),
-                Expanded(child: _elementLists(context, page)),
-              ],
-            );
-          }),
-        ),
-      ],
-    );
+      );
+    }
+    return _picture(context, shown, _shownHeight(shown));
   }
 
   /// The page's picture down to [shown] page pixels, with an outline on
   /// every element that can be clicked or filled.
   Widget _picture(BuildContext context, WalkPage page, double shown) {
     final c = context.fuzz;
+    final leaving = _leavingSelector;
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth - 32;
       final scale = page.width > 0 ? width / page.width : 1.0;
-      Widget outline(String key, ElementBox box, String label, VoidCallback onTap) =>
+      Widget outline(String key, ElementBox box, String label, VoidCallback onTap,
+              {required bool enabled, bool marked = false}) =>
           Positioned(
             left: box.x * scale,
             top: box.y * scale,
             width: (box.width * scale).clamp(4, double.infinity),
             height: (box.height * scale).clamp(4, double.infinity),
-            child: _Outline(key: ValueKey(key), label: label, enabled: _canAdd, onTap: onTap),
+            child: _Outline(key: ValueKey(key), label: label, enabled: enabled, marked: marked, onTap: onTap),
           );
       return SingleChildScrollView(
         key: const Key('page-picture'),
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: const EdgeInsets.all(16),
         child: Container(
           decoration: BoxDecoration(
             border: Border.all(color: c.border, width: 0.5),
@@ -1155,11 +1314,12 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
               ),
               for (final cta in page.ctas)
                 if (cta.box case final box? when !cta.disabled)
-                  outline('outline-${cta.selector}', box, _ctaName(cta), () => _clickCta(cta)),
+                  outline('outline-${cta.selector}', box, _ctaName(cta), () => _clickCta(cta),
+                      enabled: _canGoOn, marked: _isCta(cta, leaving)),
               for (final field in page.fields)
                 if (field.box case final box?)
                   outline('outline-${field.selector}', box, _fieldName(field),
-                      () => _useField(field)),
+                      () => _useField(field), enabled: _canAdd),
             ],
             ),
           ),
@@ -1168,39 +1328,91 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     });
   }
 
+  /// The selector the journey leaves the selected page by, when it does so
+  /// with a click.
+  String? get _leavingSelector => _viewed?.page.leaving?.step['selector'] as String?;
+
+  static bool _isCta(ExtractedCta cta, String? selector) =>
+      selector != null && (cta.selector == selector || cta.list?.selector == selector);
+
+  /// The page a link leads to, as the scan saw it, or an icon when the scan
+  /// has no picture of it or it leads nowhere else.
+  Widget _linkPicture(BuildContext context, WalkPage page, ExtractedCta cta) {
+    const width = 52.0;
+    final href = cta.href;
+    final base = Uri.tryParse(page.url);
+    if (href != null && href.isNotEmpty && base != null) {
+      final to = Uri.tryParse(href);
+      final url = to == null ? null : base.resolveUri(to).toString();
+      final scanned =
+          url == null || !isNewPage(page.url, url) ? null : scannedPageAt(widget.pages, url);
+      if (scanned?.picture != null) {
+        return PagePeek(url: scanned!.url, page: scanned, width: width);
+      }
+    }
+    return SizedBox(
+      width: width,
+      child: Icon(cta.kind == 'link' ? Icons.link : Icons.smart_button_outlined,
+          size: 16, color: context.fuzz.textMuted),
+    );
+  }
+
   Widget _elementLists(BuildContext context, WalkPage page) {
     final c = context.fuzz;
     final filter = _filter.text.trim().toLowerCase();
     bool shown(String text) => filter.isEmpty || text.toLowerCase().contains(filter);
     final ctas = [for (final cta in page.ctas) if (shown(_ctaName(cta))) cta];
     final fields = [for (final f in page.fields) if (shown(_fieldName(f))) f];
+    final leaving = _leavingSelector;
+    final last = _viewed!.last;
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      key: const Key('page-elements'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       children: [
-        Row(
-          children: [
-            Text('LINKS AND BUTTONS (${page.ctas.length})',
-                style: FuzzText.label.copyWith(color: c.textMuted)),
-            const Spacer(),
-            SizedBox(
-              width: 200,
-              child: TextField(
-                controller: _filter,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  hintText: 'Filter',
-                  prefixIcon: Icon(Icons.filter_list, size: 16),
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
+        if (!last) ...[
+          Text(
+            'The journey already goes on from this page. Links and buttons add to its last page; '
+            'fields and the buttons above add to this one.',
+            style: FuzzText.caption.copyWith(color: c.textSecondary),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const Key('show-last-page'),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: () => setState(() => _selected = null),
+              child: const Text('Show the last page'),
             ),
-          ],
+          ),
+          const SizedBox(height: FuzzSpace.sm),
+        ],
+        TextField(
+          controller: _filter,
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: 'Filter',
+            prefixIcon: Icon(Icons.filter_list, size: 16),
+          ),
+          onChanged: (_) => setState(() {}),
         ),
+        const SizedBox(height: FuzzSpace.md),
+        Text('LINKS AND BUTTONS (${page.ctas.length})',
+            style: FuzzText.label.copyWith(color: c.textMuted)),
         for (final cta in ctas)
           ListTile(
             dense: true,
-            enabled: _canAdd && !cta.disabled,
-            title: Text(_ctaName(cta)),
+            enabled: _canGoOn && !cta.disabled,
+            contentPadding: EdgeInsets.zero,
+            horizontalTitleGap: 12,
+            leading: _linkPicture(context, page, cta),
+            trailing: _isCta(cta, leaving)
+                ? Tooltip(
+                    message: 'The journey goes on here',
+                    child: Icon(Icons.arrow_forward,
+                        key: const Key('goes-on-here'), size: 16, color: c.accentText),
+                  )
+                : null,
+            title: Text(_ctaName(cta), maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(
               [
                 switch (cta.list) {
@@ -1221,6 +1433,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
           ListTile(
             dense: true,
             enabled: _canAdd,
+            contentPadding: EdgeInsets.zero,
             title: Text(_fieldName(field)),
             subtitle: Text(field.type ?? field.kind),
             onTap: () => _useField(field),
@@ -1254,10 +1467,19 @@ class _Recording {
 
 /// An element's outline on the page's picture; it fills in on hover.
 class _Outline extends StatefulWidget {
-  const _Outline({super.key, required this.label, required this.enabled, required this.onTap});
+  const _Outline({
+    super.key,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.marked = false,
+  });
 
   final String label;
   final bool enabled;
+
+  /// Drawn heavier: the journey goes on here.
+  final bool marked;
   final VoidCallback onTap;
 
   @override
@@ -1270,7 +1492,7 @@ class _OutlineState extends State<_Outline> {
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final lit = _hover && widget.enabled;
+    final lit = widget.marked || _hover && widget.enabled;
     return Tooltip(
       message: widget.label,
       waitDuration: const Duration(milliseconds: 300),

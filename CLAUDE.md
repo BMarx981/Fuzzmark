@@ -95,8 +95,12 @@ playwright install chromium
 ## Scope guardrails — item 25 is under way (spec §11)
 
 - Under way: journeys as a filmstrip, the spec's §11, item 25, which saves
-  only ordinary steps. Step 1 is done; step 2 (the filmstrip) waits for the
-  user's go-ahead. Go to an address adds a `visit` partway through a
+  only ordinary steps. Steps 1 and 2 are done; step 3 (moving steps and
+  pages) waits for the user's go-ahead. The builder's cards are
+  `Journey.pages`, worked out from the step that opened each page
+  (`JourneyStep.opened`), never saved. A walk's rebuild answers with every
+  page it leaves, so each card keeps its picture. Steps that go on to
+  another page are added at the end only. Go to an address adds a `visit` partway through a
   journey. Adding a page and a walk's later visits share one check,
   `scanner/addresses.py`; a walk's start is only checked for the host, so
   journeys that start today still start. A visit that is refused or doesn't

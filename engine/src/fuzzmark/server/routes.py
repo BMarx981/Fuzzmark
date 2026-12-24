@@ -1966,7 +1966,11 @@ def _walks_step(walk_id: str, payload: dict) -> dict:
 
 def _walks_rebuild(walk_id: str, payload: dict) -> dict:
     """Replay `steps` in a fresh browser; each step gets a status, and
-    `failed_at` names the first that no longer works."""
+    `failed_at` names the first that no longer works.
+
+    A step that ran has the `url` it ended on, and the last step before the
+    journey leaves a page has that page as `page`, shaped like the answer's
+    own, which is the page the replay ended on."""
     return _walk_call(lambda: get_walk(walk_id).rebuild(payload.get("steps")))
 
 

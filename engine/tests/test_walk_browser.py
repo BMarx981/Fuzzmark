@@ -141,6 +141,41 @@ def test_rebuild_replays_and_marks_the_step_that_fails(
     assert after["index"] == 1
 
 
+def test_rebuild_answers_with_every_page_it_leaves(fixture_http_url: str, tmp_path: Path) -> None:
+    project = _project(tmp_path, fixture_http_url)
+    home = f"{fixture_http_url}/journey/"
+    contact = f"{fixture_http_url}/journey/contact"
+    wid = _open(project, home)["walk_id"]
+    steps = [
+        {"kind": "visit", "url": home},
+        {"kind": "capture", "name": "tour-1-home"},
+        {"kind": "interact", "selector": "#read-posts", "action": "click"},
+        {"kind": "scroll", "to": "bottom"},
+        {"kind": "visit", "url": contact},
+        {"kind": "fill", "selector": "#c-name", "value": "Ada"},
+        {"kind": "interact", "selector": "#c-preview", "action": "click"},
+        {"kind": "visit", "url": contact},
+    ]
+    rebuilt = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": steps})
+    assert rebuilt["failed_at"] is None
+    assert [s.get("url") for s in rebuilt["steps"]] == [
+        home, None, f"{fixture_http_url}/journey/posts", f"{fixture_http_url}/journey/posts",
+        contact, contact, contact, contact,
+    ]
+    pages = {i: s["page"] for i, s in enumerate(rebuilt["steps"]) if "page" in s}
+    assert {i: p["title"] for i, p in pages.items()} == {1: "Journey home", 3: "Posts", 6: "Contact"}
+    posts = [c for c in pages[3]["ctas"] if (c.get("href") or "").startswith("/journey/posts/")]
+    assert len(posts) == 18, "the page as it was left, the scrolled list included"
+    shots = {p["screenshot"] for p in pages.values()} | {rebuilt["page"]["screenshot"]}
+    assert len(shots) == 4 and all(Path(s).exists() for s in shots)
+
+    broken = [*steps[:3], {"kind": "interact", "selector": "#nope", "action": "click"}]
+    failed = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": broken})
+    assert failed["failed_at"] == 3
+    assert [i for i, s in enumerate(failed["steps"]) if "page" in s] == [1]
+    assert failed["page"]["title"] == "Posts"
+
+
 def test_a_walk_stays_on_the_site(fixture_http_url: str, tmp_path: Path) -> None:
     project = _project(tmp_path, fixture_http_url)
     message = _refused(400, _open, project, "http://elsewhere.invalid/")

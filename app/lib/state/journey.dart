@@ -37,6 +37,13 @@ class JourneyStep {
   JourneyStepStatus status = JourneyStepStatus.ok;
   String? error;
 
+  /// The address of the page this step opened; null when it stayed on the
+  /// page it was on. A step that opens a page starts a card in the filmstrip.
+  String? opened;
+
+  /// The page as it was after this step, when the walk has shown it.
+  WalkPage? page;
+
   /// What a recording said after this step: something the user did there
   /// that records nothing, and why. Shown in the builder, never saved.
   final List<String> notes = [];
@@ -51,6 +58,42 @@ class JourneyStep {
 
   /// A click on a list's nth item rather than on one item.
   bool get followsPosition => list != null && step['selector'] == list!.selector;
+}
+
+/// A page of a journey being built: the step that opened it and what the
+/// journey does there. The click that goes on to the next page is one of its
+/// [steps]; a visit that goes on by an address is not.
+class JourneyPage {
+  const JourneyPage({required this.arrival, required this.steps, required this.isStart});
+
+  final JourneyStep arrival;
+  final List<JourneyStep> steps;
+  final bool isStart;
+
+  /// The page as the walk last saw it, or null when it hasn't yet.
+  WalkPage? get shown {
+    for (final s in steps.reversed) {
+      if (s.opened != null || s.page == null) continue;
+      if (s.status == JourneyStepStatus.ok || arrival.status != JourneyStepStatus.ok) return s.page;
+    }
+    return arrival.page;
+  }
+
+  String get url => shown?.url ?? arrival.opened ?? arrival.step['url'] as String? ?? '';
+
+  /// The click that goes on to the next page, if one does.
+  JourneyStep? get leaving => steps.isNotEmpty && steps.last.opened != null ? steps.last : null;
+
+  /// How the journey stands here: failed when one of its steps, or the visit
+  /// that opens it, no longer works, and not run when the journey stops
+  /// before it.
+  JourneyStepStatus get status {
+    if (steps.any((s) => s.status == JourneyStepStatus.failed)) return JourneyStepStatus.failed;
+    if (arrival.status == JourneyStepStatus.failed && !isStart && arrival.kind != 'visit') {
+      return JourneyStepStatus.notRun;
+    }
+    return arrival.status;
+  }
 }
 
 /// A journey being built: a test whose flow crosses pages, walked one step at
@@ -96,12 +139,50 @@ class Journey {
   /// A number for the next user action's steps.
   int newAction() => ++_actions;
 
+  /// The journey as the pages it goes through, in order.
+  List<JourneyPage> get pages {
+    final out = <JourneyPage>[];
+    for (final (i, s) in steps.indexed) {
+      if (i == 0 || s.opened != null) {
+        if (i > 0 && s.kind != 'visit') out.last.steps.add(s);
+        out.add(JourneyPage(arrival: s, steps: [], isStart: i == 0));
+      } else {
+        out.last.steps.add(s);
+      }
+    }
+    return out;
+  }
+
+  /// Where a step added to [page] goes: after its steps, before the one that
+  /// goes on to the next page.
+  int endOf(JourneyPage page) {
+    final all = pages;
+    final i = all.indexWhere((p) => identical(p.arrival, page.arrival));
+    return i < 0 || i == all.length - 1 ? steps.length : steps.indexOf(all[i + 1].arrival);
+  }
+
+  /// Forgets the pages the walk has shown: a closed walk's pictures are gone.
+  void forgetPages() {
+    for (final s in steps) {
+      s.page = null;
+    }
+  }
+
+  /// Puts the walk's [page] on the last step it ran.
+  void show(WalkPage page) {
+    final failed = failedAt;
+    final ran = failed == null ? steps : steps.sublist(0, failed);
+    if (ran.isNotEmpty) ran.last.page = page;
+  }
+
+  /// Adds a step at the end, or at [at].
   JourneyStep add(
     Map<String, dynamic> step,
     int action, {
     String? target,
     ListPosition? list,
     String? itemSelector,
+    int? at,
   }) {
     final added = JourneyStep(
       step: step,
@@ -110,7 +191,7 @@ class Journey {
       list: list,
       itemSelector: itemSelector,
     );
-    steps.add(added);
+    steps.insert(at ?? steps.length, added);
     return added;
   }
 
@@ -131,9 +212,9 @@ class Journey {
     return steps.length != before;
   }
 
-  JourneyStep addCapture(String pageSlug, int action) {
+  JourneyStep addCapture(String pageSlug, int action, {int? at}) {
     final added = JourneyStep(step: {'kind': 'capture'}, action: action, pageSlug: pageSlug);
-    steps.add(added);
+    steps.insert(at ?? steps.length, added);
     return added;
   }
 
@@ -163,7 +244,11 @@ class Journey {
   /// Removes the steps of the last action and answers them.
   List<JourneyStep> undo() {
     if (steps.length <= 1) return const [];
-    return removeAction(steps.last.action);
+    var last = 0;
+    for (final s in steps.skip(1)) {
+      if (s.action > last) last = s.action;
+    }
+    return removeAction(last);
   }
 
   /// Removes every step added with [action] and answers them. The start is
@@ -178,8 +263,10 @@ class Journey {
     return removed;
   }
 
-  /// Takes each step's status from a rebuild of [flow].
+  /// Takes each step's status, and the pages the journey went through, from
+  /// a rebuild of [flow].
   void applyReplay(List<WalkReplayedStep> replayed) {
+    String? at;
     for (var i = 0; i < steps.length; i++) {
       final r = i < replayed.length ? replayed[i] : null;
       steps[i]
@@ -188,7 +275,13 @@ class Journey {
           'not-run' => JourneyStepStatus.notRun,
           _ => JourneyStepStatus.ok,
         }
-        ..error = r?.error == null ? null : walkStepError(r!.error!);
+        ..error = r?.error == null ? null : walkStepError(r!.error!)
+        ..page = r?.status == 'not-run' ? steps[i].page : r?.page;
+      final url = r?.url;
+      if (url != null) {
+        steps[i].opened = steps[i].kind == 'visit' || isNewPage(at, url) ? url : null;
+        at = url;
+      }
     }
   }
 
@@ -217,8 +310,9 @@ class Journey {
     final journey = Journey(name: idea.name);
     for (final s in idea.steps) {
       final action = journey.newAction();
-      journey.add(Map.of(s.step), action,
-          target: s.target, list: s.list, itemSelector: s.itemSelector);
+      journey
+          .add(Map.of(s.step), action, target: s.target, list: s.list, itemSelector: s.itemSelector)
+          .opened = s.url;
       journey.addCapture(pageSlug(s.url), action);
     }
     return journey;
@@ -327,6 +421,20 @@ String describeStep(
     default:
       return s.kind;
   }
+}
+
+/// A step in a few words, for its page's card in the filmstrip.
+String shortStep(JourneyStep s) {
+  final step = s.step;
+  String name() => _short(s.target?.isNotEmpty == true ? s.target! : '${step['selector']}');
+  return switch (s.kind) {
+    'capture' => 'Capture',
+    'expect' => 'Check "${_short('${step['text'] ?? step['check']}')}"',
+    'wait' => 'Wait ${step['seconds']} s',
+    'scroll' => 'Scroll',
+    'interact' when s.followsPosition => '${ordinal(s.list!.index)} item of the list',
+    _ => name(),
+  };
 }
 
 String _short(String text) => text.length <= 40 ? text : '${text.substring(0, 39)}…';

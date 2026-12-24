@@ -9,7 +9,8 @@ steps come back as a test would save them, so a journey is saved as a test.
 
 Rebuilding replays given steps in a fresh browser context, for an edited
 earlier step or a walk that timed out; it stops at the first step that no
-longer works and says which. Capture and expect steps are kept but skipped,
+longer works and says which. It answers with every page the steps leave, as
+it was just before, so the journey builder can show each one. Capture and expect steps are kept but skipped,
 since they change nothing in the browser.
 
 A walk follows the environment guard as a run does: on production it
@@ -334,11 +335,16 @@ class WalkDriver:
             with contextlib.suppress(PlaywrightError):
                 cdp.detach()
 
-    def replay(self, steps: list[FlowStep]) -> tuple[list[dict], list[dict], Optional[int]]:
+    def replay(
+        self, steps: list[FlowStep], *, look: Optional[Callable[[], Optional[dict]]] = None
+    ) -> tuple[list[dict], list[dict], Optional[int]]:
         """Run `steps` in a fresh context, stopping at the first that fails.
 
-        Answers with an entry per step (its status, and the error for the one
-        that failed), the steps kept, and the index of the failed step.
+        Answers with an entry per step (its status, the `url` it ended on,
+        and the error for the one that failed), the steps kept, and the index
+        of the failed step. `look`, when given, reads the page before each
+        step that may leave it; when the step does, the entry before it gets
+        what `look` answered as `page`.
         """
         self.new_context()
         results: list[dict] = []
@@ -352,6 +358,8 @@ class WalkDriver:
                 entry["status"] = STEP_SKIPPED
                 kept.append(step.to_dict())
             else:
+                before = self.page.url
+                left = look() if look is not None and i > 0 and _may_leave(step) else None
                 try:
                     self.run(step, i)
                 except WalkError as exc:
@@ -362,6 +370,9 @@ class WalkDriver:
                     entry["error"] = exc.message
                 else:
                     entry["status"] = STEP_OK
+                    entry["url"] = self.page.url
+                    if left is not None and (step.kind == VISIT or _new_page(before, self.page.url)):
+                        results[-1]["page"] = left
                     kept.append(step.to_dict())
             results.append(entry)
         return results, kept, failed_at
@@ -500,7 +511,7 @@ class Walk:
         return page.url, fields, ctas
 
     def _rebuild(self, steps: list[FlowStep]) -> dict:
-        results, kept, failed_at = self._driver.replay(steps)
+        results, kept, failed_at = self._driver.replay(steps, look=self._look)
         self.steps = kept
         return {
             "walk_id": self.id,
@@ -508,6 +519,15 @@ class Walk:
             "failed_at": failed_at,
             "page": self._page_state(),
         }
+
+    def _look(self) -> Optional[dict]:
+        """The page as it is now, or None when it can't be read: a replay goes on without it."""
+        from playwright.sync_api import Error as PlaywrightError
+
+        try:
+            return self._page_state()
+        except PlaywrightError:
+            return None
 
     def _page_state(self) -> dict:
         """The page the walk is on: URL, title, screenshot, and what can be clicked or filled."""
@@ -572,6 +592,15 @@ def _check_go_to(step: FlowStep, index: int, config: WalkConfig) -> None:
 def _check_on_site(url: str, base_url: str) -> None:
     if not same_host(url, base_url):
         raise WalkError(400, f"a walk stays on the project's site ({base_url}); {url} is not on it")
+
+
+def _may_leave(step: FlowStep) -> bool:
+    return step.kind in (VISIT, SUBMIT) or (step.kind == INTERACT and step.action == CLICK)
+
+
+def _new_page(before: str, after: str) -> bool:
+    """Whether `after` is another address than `before`, the part after `#` aside."""
+    return before.split("#", 1)[0] != after.split("#", 1)[0]
 
 
 def _leaves_site(request, base_url: str) -> bool:
