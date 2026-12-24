@@ -36,7 +36,8 @@ class ProjectViewport:
 
 @dataclass(frozen=True)
 class ScanSettings:
-    """The limits a project's scans start with (item 20).
+    """The limits a project's scans start with (item 20), and whether they
+    take a picture of each page (`page_pictures`, item 24).
 
     The keys are the scan request's: `rate_limit` is seconds between pages,
     and `ignore_robots` and `allow_cross_origin` are off by default. The
@@ -50,6 +51,7 @@ class ScanSettings:
     ignore_robots: bool = False
     allow_cross_origin: bool = False
     use_sitemap: bool = True
+    page_pictures: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -59,6 +61,7 @@ class ScanSettings:
             "ignore_robots": self.ignore_robots,
             "allow_cross_origin": self.allow_cross_origin,
             "use_sitemap": self.use_sitemap,
+            "page_pictures": self.page_pictures,
         }
 
 

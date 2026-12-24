@@ -213,7 +213,8 @@ void main() {
     await _openSettings(tester);
     expect(find.byKey(const Key('scan-base-url')), findsOneWidget);
     expect(find.byKey(const Key('scan-pages')), findsOneWidget);
-    for (final key in ['scan-depth', 'scan-delay', 'scan-ignore-robots', 'scan-other-hosts', 'scan-sitemap']) {
+    for (final key in ['scan-depth', 'scan-delay', 'scan-ignore-robots', 'scan-other-hosts', 'scan-sitemap',
+        'scan-page-pictures']) {
       expect(find.byKey(Key(key)), findsNothing, reason: key);
     }
     expect(_summary(tester), 'all at their defaults');
@@ -544,6 +545,56 @@ void main() {
     await tester.tap(find.byKey(const Key('scan-go')));
     await _pumpFor(tester);
     expect(engine.body('/api/jobs/scan')['use_sitemap'], isFalse);
+  });
+
+  testWidgets('the scan keeps page pictures unless unticked', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
+    await _pump(tester, engine);
+    await _openSettings(tester, more: true);
+    expect(find.text('Page pictures'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    expect(engine.body('/api/jobs/scan')['page_pictures'], isTrue);
+    engine.push({'event': 'cancelled'});
+    await _pumpFor(tester);
+    await _openSettings(tester, more: true);
+    await tester.ensureVisible(find.byKey(const Key('scan-page-pictures')));
+    await tester.tap(find.byKey(const Key('scan-page-pictures')));
+    await _pumpFor(tester, 2);
+    expect(_summary(tester), 'no page pictures');
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    expect(engine.body('/api/jobs/scan')['page_pictures'], isFalse);
+  });
+
+  testWidgets('page pictures saved as off show in Settings and in the dialog', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')])..scanSettings = {'page_pictures': false};
+    await _pump(tester, engine, section: 'settings');
+    expect(find.text('at most 50 pages · no page pictures'), findsOneWidget);
+    await tester.tap(find.text('Change and scan…'));
+    await _pumpFor(tester);
+    await tester.tap(find.byKey(const Key('scan-more')));
+    await _pumpFor(tester, 2);
+    CheckboxListTile box() => tester.widget(find.byKey(const Key('scan-page-pictures')));
+    expect(box().value, isFalse);
+    await tester.ensureVisible(find.byKey(const Key('scan-use-defaults')));
+    await tester.tap(find.byKey(const Key('scan-use-defaults')));
+    await _pumpFor(tester, 2);
+    expect(box().value, isTrue);
+  });
+
+  testWidgets('the scan dialog fits the smallest window with every line it can show', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')])..removed.add('${_base}calendar');
+    await _pump(tester, engine);
+    tester.view.physicalSize = const Size(960, 640);
+    await _pumpFor(tester);
+    await _openSettings(tester, more: true);
+    await tester.enterText(find.byKey(const Key('scan-depth')), '-1');
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    expect(find.text('Link depth must be 0 or more.'), findsOneWidget);
+    expect(find.byKey(const Key('scan-use-defaults')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the scan dialog says removed pages are skipped', (tester) async {

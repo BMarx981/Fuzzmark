@@ -5,6 +5,7 @@ from .crawler import FetchResult, bfs_crawl, crawl
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
 from .models import SOURCE_ADDED, SOURCE_SITEMAP, CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import is_http_like, normalize_url, same_origin
+from .pictures import PICTURES_DIR, delete_pictures
 from .robots import fetch_robots, is_allowed
 
 __all__ = [
@@ -17,6 +18,8 @@ __all__ = [
     "SOURCE_ADDED",
     "SOURCE_SITEMAP",
     "FetchResult",
+    "PICTURES_DIR",
+    "delete_pictures",
     "ExcludeRule",
     "DEFAULT_EXCLUDE_RULES",
     "is_excluded",

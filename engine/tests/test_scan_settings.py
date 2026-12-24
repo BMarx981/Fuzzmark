@@ -64,6 +64,7 @@ class TestModel:
         assert s.ignore_robots is (not b.respect_robots)
         assert s.allow_cross_origin is (not b.same_origin)
         assert s.use_sitemap is b.use_sitemap
+        assert s.page_pictures is True
         assert (s.max_depth, s.max_pages) == (3, 50)
 
     def test_a_project_without_them_has_none_and_writes_none(self, tmp_path: Path) -> None:
@@ -73,9 +74,9 @@ class TestModel:
 
     def test_saved_settings_load_and_round_trip(self, tmp_path: Path) -> None:
         raw = {"max_depth": 5, "max_pages": 200, "rate_limit": 1.5, "ignore_robots": True,
-               "allow_cross_origin": False, "use_sitemap": False}
+               "allow_cross_origin": False, "use_sitemap": False, "page_pictures": False}
         project = parse_project({"name": "s", "base_url": BASE, "scan_settings": raw}, tmp_path)
-        assert project.scan_settings == ScanSettings(5, 200, 1.5, True, False, False)
+        assert project.scan_settings == ScanSettings(5, 200, 1.5, True, False, False, False)
         assert project.to_dict()["scan_settings"] == raw
 
     def test_a_key_left_out_takes_its_default(self, tmp_path: Path) -> None:
@@ -93,6 +94,7 @@ class TestModel:
         {"rate_limit": "fast"},
         {"ignore_robots": "yes"},
         {"use_sitemap": 1},
+        {"page_pictures": "no"},
     ])
     def test_bad_settings_are_refused(self, tmp_path: Path, bad) -> None:
         with pytest.raises(ProjectError, match="scan_settings"):
@@ -106,7 +108,7 @@ class TestScanJob:
                "ignore_robots": True, "allow_cross_origin": False, "use_sitemap": False})
         assert _raw(path)["scan_settings"] == {
             "max_depth": 5, "max_pages": 200, "rate_limit": 0.5, "ignore_robots": True,
-            "allow_cross_origin": False, "use_sitemap": False,
+            "allow_cross_origin": False, "use_sitemap": False, "page_pictures": True,
         }
         assert load_project(path).scan_settings == ScanSettings(5, 200, 0.5, True, False, False)
         loaded = dispatch("POST", "/api/projects/load", {"path": path})

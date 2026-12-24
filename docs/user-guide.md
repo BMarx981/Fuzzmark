@@ -101,7 +101,9 @@ A scan only visits pages on the site's own host, follows the site's `robots.txt`
 
 - **Start address** is where the scan begins. Changing it changes the project's address.
 - **Most pages** stops the scan after that many pages. It starts at 50.
-- **More settings** shows the rest: **Link depth** (how many clicks from the start address to follow, 3 to start with), **Seconds between pages** (to go easy on a slow server), **Ignore robots.txt**, **Follow links to other hosts**, and **Read the sitemap**.
+- **More settings** shows the rest: **Link depth** (how many clicks from the start address to follow, 3 to start with), **Seconds between pages** (to go easy on a slow server), **Ignore robots.txt**, **Follow links to other hosts**, **Read the sitemap**, and **Page pictures**.
+
+With **Page pictures** ticked, as it is to start with, the scan keeps a small picture of the top of each page in the project's `thumbnails` folder, and the next scan replaces it. A page that didn't load, refused the scan, or is a login page gets none. Pictures of pages behind a login may show account details, so git ignores the folder. If you untick it, no pictures are taken, and the old ones are deleted when the next scan finishes.
 
 The settings are saved with the project when the scan starts, so the next one starts with them. **Settings** shows the ones saved now, and **Change and scan…** there opens the same window. **Use the defaults** puts the hidden ones back.
 

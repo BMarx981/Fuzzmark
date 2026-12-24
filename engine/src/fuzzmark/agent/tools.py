@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 
 from ..driver.models import DEFAULT_VARIANT
 from ..report.grid import lead_override
+from ..scanner.pictures import PICTURES_DIR
 from .client import TERMINAL_STATES, EngineError
 from .connect import EngineLocator
 from .images import ImageError, prepare_image
@@ -1281,6 +1282,8 @@ class Toolset:
         path = path.resolve()
         if not any(path.is_relative_to(root) for root in roots):
             raise ToolError(f"{path} is outside the project and its baselines folder")
+        if _in_pictures_folder(path, roots[0]):
+            raise ToolError(f"{path} is a page picture, which only the app shows")
         if not path.exists():
             raise ToolError(f"image not found: {path}")
         try:
@@ -1439,6 +1442,15 @@ _GUARD_NOTE = (
     "environment or run the CLI with an allow flag yourself; those are the "
     "user's decisions."
 )
+
+
+def _in_pictures_folder(path: Path, project_dir: Path) -> bool:
+    """True when `path` is in the project's page pictures, by whatever name
+    or letter case it was given."""
+    folder = project_dir / PICTURES_DIR
+    if not folder.exists():
+        return False
+    return any(p.exists() and p.samefile(folder) for p in path.parents)
 
 
 def _resolve_project_path(raw: str) -> str:

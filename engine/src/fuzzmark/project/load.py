@@ -112,7 +112,7 @@ def parse_scan_settings(raw: object) -> ScanSettings | None:
     if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
         raise ProjectError("'scan_settings.rate_limit' must be a number of seconds, 0 or more")
     values["rate_limit"] = float(rate)
-    for key in ("ignore_robots", "allow_cross_origin", "use_sitemap"):
+    for key in ("ignore_robots", "allow_cross_origin", "use_sitemap", "page_pictures"):
         v = raw.get(key, getattr(defaults, key))
         if not isinstance(v, bool):
             raise ProjectError(f"'scan_settings.{key}' must be true or false")

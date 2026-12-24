@@ -81,10 +81,12 @@ from ..report import Report, render_report
 from ..verdicts import remember_report
 from ..scanner import (
     DEFAULT_EXCLUDE_RULES,
+    PICTURES_DIR,
     SOURCE_ADDED,
     CrawlBounds,
     SiteMap,
     crawl as _real_crawl,
+    delete_pictures,
     is_excluded,
     is_login_url,
     normalize_url,
@@ -427,6 +429,8 @@ def _jobs_scan_start(payload: dict) -> dict:
     and marked `incomplete` before the job starts. Until the scan finishes,
     pages of the previous scan it has not reached yet stay in the file; a
     finished scan replaces them. Pages the user removed are skipped.
+    With `page_pictures`, on by default, a picture of each page goes into
+    `thumbnails/` beside the project file; the job's result never names one.
     `save: false` only looks: nothing is written and the result carries the
     pages, as before.
 
@@ -455,7 +459,10 @@ def _jobs_scan_start(payload: dict) -> dict:
         except ProjectError as exc:
             raise RouteError(400, str(exc)) from exc
     return _job_handle(
-        _start_scan(payload, path, project, bounds, headed=headed, save=save, only=only)
+        _start_scan(
+            payload, path, project, bounds,
+            headed=headed, save=save, only=only, pictures=settings.page_pictures,
+        )
     )
 
 
@@ -485,6 +492,7 @@ def _start_scan(
     headed: bool,
     save: bool,
     only: Optional[list[str]],
+    pictures: bool,
     label: Optional[str] = None,
 ) -> Job:
     session = _session_arg(project)
@@ -513,11 +521,13 @@ def _start_scan(
             old = {}
         if not isinstance(old, dict):
             old = {}
-    old_pages = old.get("pages") if isinstance(old.get("pages"), list) else []
-    old["pages"] = [
-        p for p in old_pages
-        if isinstance(p, dict) and isinstance(p.get("url"), str) and p["url"] not in removed
+    old_pages = [
+        p for p in (old.get("pages") if isinstance(old.get("pages"), list) else [])
+        if isinstance(p, dict) and isinstance(p.get("url"), str)
     ]
+    old["pages"] = [p for p in old_pages if p["url"] not in removed]
+    pictures_dir = Path(path).parent / PICTURES_DIR
+    known = removed.union(crawl_args["start_pages"], (p["url"] for p in old_pages))
     if scan_file is None:
         project_file = Path(path)
         scan_file = project_file.parent / DEFAULT_SCAN_FILENAME
@@ -528,7 +538,10 @@ def _start_scan(
         except (OSError, ProjectError) as exc:
             raise RouteError(400, f"could not save the scan: {exc}") from exc
     job = _create_job("scan", payload, path, label=label or project.base_url)
-    spawn(job, _scan_worker, scan_file=scan_file, old_site=old, **crawl_args)
+    spawn(
+        job, _scan_worker, scan_file=scan_file, old_site=old,
+        pictures_dir=pictures_dir, take_pictures=pictures, known_urls=known, **crawl_args,
+    )
     return job
 
 
@@ -578,6 +591,9 @@ def _scan_worker(
     start_pages: tuple[str, ...] = (),
     only: Optional[list[str]] = None,
     project_file: Optional[Path] = None,
+    pictures_dir: Optional[Path] = None,
+    take_pictures: bool = False,
+    known_urls: frozenset[str] = frozenset(),
 ) -> dict:
     """Crawl and save the site, or with `only` scan those pages alone and
     merge them into the saved scan.
@@ -585,6 +601,11 @@ def _scan_worker(
     An added page that robots.txt or an exclude rule keeps the one-page scan
     from leaves the project's `start_pages`, and the result's site map lists
     it in `refused_pages` with the reason in plain words.
+
+    With `take_pictures`, page pictures go into `pictures_dir`. A finished
+    scan of the whole site then deletes the pictures its map doesn't name,
+    of the pages it met and of `known_urls`: the pages of the scan it
+    replaces, and those the user removed or added.
     """
     old_pages: list[dict] = old_site.get("pages") or []
 
@@ -614,6 +635,7 @@ def _scan_worker(
             on_progress=save_progress,
             start_pages=start_pages,
             only=only,
+            pictures=pictures_dir if take_pictures else None,
         )
     except JobCancelled:
         raise
@@ -622,6 +644,14 @@ def _scan_worker(
     site_map = site.to_dict()
     if scan_file is not None:
         _write_scan_file(scan_file, _merge_found(old_site, site_map) if only is not None else site_map)
+    if pictures_dir is not None and only is None:
+        met = {p.url for p in site.pages} | {s.url for s in site.skipped}
+        named = {p.url for p in site.pages if p.thumbnail is not None}
+        delete_pictures(pictures_dir, (known_urls | met) - named)
+    site_map = {
+        **site_map,
+        "pages": [{k: v for k, v in p.items() if k != "thumbnail"} for p in site_map["pages"]],
+    }
     refused = _refused_added(site_map, only) if only is not None else []
     if refused and project_file is not None:
         try:
@@ -878,6 +908,7 @@ def _projects_pages_add(payload: dict) -> dict:
     job = _start_scan(
         payload, path, updated, CrawlBounds(),
         headed=bool(payload.get("headed", False)), save=True, only=[url], label=url,
+        pictures=(updated.scan_settings or ScanSettings()).page_pictures,
     )
     return {
         "status": "added",
@@ -1690,6 +1721,9 @@ def _parse_scan_settings(payload: dict, saved: Optional[ScanSettings]) -> ScanSe
     use_sitemap = payload.get("use_sitemap", base.use_sitemap)
     if not isinstance(use_sitemap, bool):
         raise RouteError(400, "'use_sitemap' must be true or false")
+    page_pictures = payload.get("page_pictures", base.page_pictures)
+    if not isinstance(page_pictures, bool):
+        raise RouteError(400, "'page_pictures' must be true or false")
     return ScanSettings(
         max_depth=max_depth,
         max_pages=max_pages,
@@ -1697,6 +1731,7 @@ def _parse_scan_settings(payload: dict, saved: Optional[ScanSettings]) -> ScanSe
         ignore_robots=bool(payload.get("ignore_robots", base.ignore_robots)),
         allow_cross_origin=bool(payload.get("allow_cross_origin", base.allow_cross_origin)),
         use_sitemap=use_sitemap,
+        page_pictures=page_pictures,
     )
 
 

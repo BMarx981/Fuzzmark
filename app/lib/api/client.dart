@@ -158,6 +158,7 @@ class CrawlBoundsRequest {
     this.rateLimit = 0.0,
     this.headed = false,
     this.useSitemap = true,
+    this.pagePictures = true,
   });
 
   final int maxDepth;
@@ -170,6 +171,9 @@ class CrawlBoundsRequest {
   /// Whether the scan reads the site's sitemaps for pages no link reaches.
   final bool useSitemap;
 
+  /// Whether the scan keeps a small picture of each page.
+  final bool pagePictures;
+
   /// The limits a project saved as `scan_settings`; a key left out takes
   /// its default, as the engine reads it.
   factory CrawlBoundsRequest.fromJson(Map<String, dynamic> json) {
@@ -181,6 +185,7 @@ class CrawlBoundsRequest {
       ignoreRobots: json['ignore_robots'] as bool? ?? d.ignoreRobots,
       allowCrossOrigin: json['allow_cross_origin'] as bool? ?? d.allowCrossOrigin,
       useSitemap: json['use_sitemap'] as bool? ?? d.useSitemap,
+      pagePictures: json['page_pictures'] as bool? ?? d.pagePictures,
     );
   }
 
@@ -193,11 +198,12 @@ class CrawlBoundsRequest {
       other.allowCrossOrigin == allowCrossOrigin &&
       other.rateLimit == rateLimit &&
       other.headed == headed &&
-      other.useSitemap == useSitemap;
+      other.useSitemap == useSitemap &&
+      other.pagePictures == pagePictures;
 
   @override
   int get hashCode => Object.hash(
-      maxDepth, maxPages, ignoreRobots, allowCrossOrigin, rateLimit, headed, useSitemap);
+      maxDepth, maxPages, ignoreRobots, allowCrossOrigin, rateLimit, headed, useSitemap, pagePictures);
 
   Map<String, dynamic> toJson() => {
         'max_depth': maxDepth,
@@ -207,6 +213,7 @@ class CrawlBoundsRequest {
         'rate_limit': rateLimit,
         'headed': headed,
         'use_sitemap': useSitemap,
+        'page_pictures': pagePictures,
       };
 }
 

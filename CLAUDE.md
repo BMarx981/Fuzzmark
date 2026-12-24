@@ -92,11 +92,16 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — between phases: item 24, page thumbnails, is next (spec §11)
+## Scope guardrails — item 24, page thumbnails, is under way (spec §11)
 
-- Next: page thumbnails (item 24), then journeys as a filmstrip (item 25).
-  Both are planned and wait for the user's go-ahead. Item 24's pictures
-  never reach the agent, and item 25 saves only ordinary steps.
+- Under way: page thumbnails (item 24). Step 1, pictures in the scan, is
+  done; step 2, pictures on the project's screens, waits for the user's
+  go-ahead, and so does item 25, journeys as a filmstrip, which saves only
+  ordinary steps. A saving scan writes `thumbnails/` beside the project file;
+  only a finished scan of the whole site deletes pictures, and only ones
+  named from the URLs of pages the project knew. No MCP tool or job result
+  gives a picture or its path. Pictures may show account details: never
+  commit one.
 - Done: navigation and layout, the spec's §11, item 23 (all 5 steps,
   acceptance included). Every screen past the projects screen opens inside
   `ProjectFrame` as a `FrameRoute`, never with a push of its own, and a

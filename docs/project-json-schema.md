@@ -53,6 +53,7 @@ folder, the project still works.
 | `success_text` | string | no | Text that appears only after a successful submit; same role as `success_selector`. |
 | `vendor_sandboxes` | string[] | no | Vendor sandbox portals whose requests are sent instead of blocked: URL patterns written `host/path?query` without the scheme. See the environment guard below. |
 | `removed_pages` | string[] | no | Page URLs the user took out of the scan's tree. The saved scan hides them, and later scans skip them and the links on them; a start page is still visited. Set through `POST /api/projects/pages/remove` and `/restore`. |
+| `scan_settings` | object | no | What the project's scans start with, saved when a scan of the whole site starts with anything but the defaults: `max_depth` (3), `max_pages` (50), `rate_limit` (seconds between pages, 0), `ignore_robots` (false), `allow_cross_origin` (false), `use_sitemap` (true), and `page_pictures` (true; see below). A key left out takes its default. |
 
 The app's project screen sets `name`, `environment`, `success_selector`, `success_text`, and `vendor_sandboxes` through `POST /api/projects/settings`; the MCP tools have no way to change them.
 
@@ -60,6 +61,19 @@ A scan started from the app or the agent writes the `scan` file as pages
 arrive, adding `"incomplete": true` until it finishes, so a stopped scan keeps
 what it found. Until then, pages of the previous scan it has not reached yet
 stay in the file; a finished scan replaces them.
+
+With `page_pictures` on, that scan also saves a picture of each page's first
+viewport, a JPEG 640 px wide, in `thumbnails/` beside the project file, and
+the page in the `scan` file gains `thumbnail`, the picture's path relative to
+the project file. A page that failed to load, refused the scan, or is a login
+page has none, and neither do scans from before pictures. Each picture is
+named from its page's URL, so a re-scan replaces it. When a scan of the whole
+site finishes, the pictures its map doesn't name are deleted, but only those
+of pages the project knew: other files in the folder are left alone. A
+stopped or failed scan, and adding a page, delete nothing. Pictures may show
+account details, so the folder carries a `.gitignore` that keeps it out of
+version control, and the MCP tools never return a picture or its path.
+`fuzzmark scan` only prints its result, so it takes no pictures.
 
 All path fields may be relative (resolved against the project file's
 directory) or absolute. Unknown top-level fields are ignored.

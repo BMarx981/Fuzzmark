@@ -38,7 +38,7 @@ class FakeCrawl:
         self.pages = ["", "about", "contact"]
 
     def __call__(self, base_url, bounds, *, headless=True, session=None, landing_url=None, on_event=None, cancel=None,
-                 skip_urls=(), on_progress=None, start_pages=(), only=None):
+                 skip_urls=(), on_progress=None, start_pages=(), only=None, pictures=None):
         self.calls.append({"max_pages": bounds.max_pages, "max_depth": bounds.max_depth,
                            "headless": headless})
         emit = on_event or (lambda e: None)

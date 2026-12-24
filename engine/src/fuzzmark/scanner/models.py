@@ -40,6 +40,8 @@ class Page:
     or what loaded was a login or a refusal rather than this page. `source`
     says how a page that no link led to was found (`added` or `sitemap`);
     it is None, and left out of the JSON, for a page reached by links.
+    `thumbnail` is the path of the page's picture relative to the project
+    file, left out of the JSON when it has none.
     """
 
     url: str
@@ -52,11 +54,13 @@ class Page:
     access: Optional[str] = None
     field_count: Optional[int] = None
     source: Optional[str] = None
+    thumbnail: Optional[str] = None
 
     def to_dict(self) -> dict:
         out = asdict(self)
-        if out["source"] is None:
-            del out["source"]
+        for key in ("source", "thumbnail"):
+            if out[key] is None:
+                del out[key]
         return out
 
 

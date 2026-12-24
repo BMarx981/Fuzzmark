@@ -142,7 +142,7 @@ class TestScanRoutes:
 
     def _stub_crawl(self, captured: dict) -> object:
         def fake(base_url, bounds, *, headless=True, session=None, landing_url=None, on_event=None, cancel=None,
-                 skip_urls=(), on_progress=None, start_pages=(), only=None):
+                 skip_urls=(), on_progress=None, start_pages=(), only=None, pictures=None):
             captured["base_url"] = base_url
             captured["bounds"] = bounds
             captured["headless"] = headless

@@ -20,6 +20,7 @@ List<String> scanSettingChanges({
   required bool ignoreRobots,
   required bool otherHosts,
   required bool sitemap,
+  required bool pictures,
 }) {
   const d = CrawlBoundsRequest();
   return [
@@ -30,6 +31,7 @@ List<String> scanSettingChanges({
     if (ignoreRobots != d.ignoreRobots) 'ignores robots.txt',
     if (otherHosts != d.allowCrossOrigin) 'follows other hosts',
     if (sitemap != d.useSitemap) 'no sitemap',
+    if (pictures != d.pagePictures) 'no page pictures',
   ];
 }
 
@@ -55,6 +57,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
   late bool _ignoreRobots = widget.initial.bounds.ignoreRobots;
   late bool _otherHosts = widget.initial.bounds.allowCrossOrigin;
   late bool _sitemap = widget.initial.bounds.useSitemap;
+  late bool _pictures = widget.initial.bounds.pagePictures;
   bool _more = false;
   String? _error;
 
@@ -77,6 +80,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
       _ignoreRobots = d.ignoreRobots;
       _otherHosts = d.allowCrossOrigin;
       _sitemap = d.useSitemap;
+      _pictures = d.pagePictures;
     });
   }
 
@@ -88,6 +92,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
     ignoreRobots: _ignoreRobots,
     otherHosts: _otherHosts,
     sitemap: _sitemap,
+    pictures: _pictures,
   );
 
   @override
@@ -131,6 +136,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
           ignoreRobots: _ignoreRobots,
           allowCrossOrigin: _otherHosts,
           useSitemap: _sitemap,
+          pagePictures: _pictures,
         ),
       ),
     );
@@ -195,6 +201,15 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
                     'After following links, visit pages the site\'s sitemap lists '
                     'that no link reached, at most 3 per section like /blog/.',
               ),
+              check(
+                const Key('scan-page-pictures'),
+                'Page pictures',
+                _pictures,
+                (v) => _pictures = v,
+                subtitle:
+                    'Keep a small picture of the top of each page in the project\'s '
+                    'folder. Pages behind a login may show account details.',
+              ),
               if (changed)
                 Align(
                   alignment: Alignment.centerLeft,
@@ -222,6 +237,7 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
     );
     final changes = _changes;
     return AlertDialog(
+      scrollable: true,
       title: const Text('Scan the site'),
       content: SizedBox(
         width: 520,

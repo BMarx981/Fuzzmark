@@ -996,6 +996,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       ignoreRobots: _bounds.ignoreRobots,
       otherHosts: _bounds.allowCrossOrigin,
       sitemap: _bounds.useSitemap,
+      pictures: _bounds.pagePictures,
     );
     return [
       'at most ${pagesLabel(_bounds.maxPages)}',

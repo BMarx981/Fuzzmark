@@ -14,6 +14,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Collection, Optional, Sequence
 from urllib.robotparser import RobotFileParser
 
@@ -21,15 +22,19 @@ from ..extractor.ctas import _EXTRACT_CTAS_JS, _to_cta
 from ..extractor.fields import count_fields
 from ..extractor.models import CTA
 from ..jobs import JobCancelled
-from .access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access
+from .access import LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access, is_login_url
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
 from .models import SOURCE_ADDED, SOURCE_SITEMAP, CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import absolutize, is_http_like, normalize_url, same_origin
+from .pictures import save_picture
 from .robots import fetch_robots, is_allowed
 from .sitemap import Fetch, SitemapResult, http_fetch, read_sitemaps, url_pattern
 
 SITEMAP_PER_PATTERN = 3
 """Sitemap pages visited per URL pattern (`/blog/*`), so one section can't spend the page budget."""
+
+SCREENSHOT_TIMEOUT_MS = 5000
+"""How long a page's picture may take before the scan goes on without it."""
 
 
 EventCallback = Callable[[dict], None]
@@ -50,6 +55,7 @@ class FetchResult:
     """What a fetcher returns for one URL.
 
     `final_url` is where redirects ended, which relative links resolve against.
+    `thumbnail` is the path of the picture the fetcher saved, when it took one.
     """
 
     title: str | None = None
@@ -59,6 +65,7 @@ class FetchResult:
     final_url: str | None = None
     access: str | None = None
     field_count: int | None = None
+    thumbnail: str | None = None
 
 
 FetchPage = Callable[[str], FetchResult]
@@ -208,6 +215,7 @@ def bfs_crawl(
             access=result.access,
             field_count=result.field_count if result.access is None else None,
             source=source,
+            thumbnail=result.thumbnail,
         )
         if url == landing and result.access == LOGIN_REQUIRED:
             site.login_expired = True
@@ -329,13 +337,20 @@ _LINK_JS = r"""
 
 
 def _browser_fetcher(
-    timeout_ms: int, headless: bool, session: str | None = None
+    timeout_ms: int,
+    headless: bool,
+    session: str | None = None,
+    pictures: Path | None = None,
 ) -> FetchPage:
     """Build a Chromium-backed fetcher in its own Playwright context.
 
     Account areas are often client-rendered, so a fetch with a session also
     waits briefly for the network to go idle: links drawn late are found, and
     a script that sends an expired session to the login page is noticed.
+
+    With `pictures`, a folder, each page but a login or a refusal has a
+    picture of its first viewport saved there, taken after everything else
+    is read. One that can't be taken or saved leaves the page without.
     """
     from playwright.sync_api import (
         Error as PlaywrightError,
@@ -353,6 +368,17 @@ def _browser_fetcher(
         except PlaywrightError:
             return None
 
+    def picture(page, url: str, access: str | None, login_form: bool) -> str | None:
+        if pictures is None or access is not None or is_login_url(page.url):
+            return None
+        if login_form and is_login_url(url):
+            return None
+        try:
+            shot = page.screenshot(animations="disabled", timeout=SCREENSHOT_TIMEOUT_MS)
+            return save_picture(pictures, url, shot)
+        except Exception:
+            return None
+
     def fetch(url: str) -> FetchResult:
         page = context.new_page()
         try:
@@ -367,18 +393,21 @@ def _browser_fetcher(
                 pass
             data = page.evaluate(_LINK_JS)
             raw_ctas = page.evaluate(_EXTRACT_CTAS_JS)
+            login_form = bool(page.evaluate(LOGIN_FORM_JS))
+            access = classify_access(
+                url,
+                page.url,
+                status=response.status if response is not None else None,
+                login_form=login_form,
+            )
             return FetchResult(
                 title=data.get("title"),
                 links=list(data.get("links") or []),
                 ctas=[_to_cta(item) for item in (raw_ctas or [])],
                 final_url=page.url,
-                access=classify_access(
-                    url,
-                    page.url,
-                    status=response.status if response is not None else None,
-                    login_form=bool(page.evaluate(LOGIN_FORM_JS)),
-                ),
+                access=access,
                 field_count=field_count(page),
+                thumbnail=picture(page, url, access, login_form),
             )
         except Exception as exc:
             return FetchResult(error=str(exc))
@@ -410,6 +439,7 @@ def crawl(
     start_pages: Collection[str] = (),
     only: Optional[Collection[str]] = None,
     sitemap_fetch: Optional[Fetch] = None,
+    pictures: Path | None = None,
 ) -> SiteMap:
     """Crawl `base_url` under `bounds` with a real Chromium browser.
 
@@ -424,6 +454,10 @@ def crawl(
     With `bounds.use_sitemap`, a full scan first reads the sitemaps
     robots.txt names, or the usual addresses, with plain GETs
     (`sitemap_fetch` stands in for them in tests).
+
+    With `pictures`, a folder beside the project file, the scan saves a
+    small picture of each page there and names it in the page's `thumbnail`.
+    Without it, none is taken.
     """
     bounds = bounds or CrawlBounds()
     if robots is None and bounds.respect_robots:
@@ -437,7 +471,7 @@ def crawl(
         sitemap = read_sitemaps(base_url, named, sitemap_fetch or http_fetch(bounds.user_agent))
 
     fetcher = _browser_fetcher(
-        timeout_ms=timeout_ms, headless=headless, session=session
+        timeout_ms=timeout_ms, headless=headless, session=session, pictures=pictures
     )
     logged_in = session is not None
 
