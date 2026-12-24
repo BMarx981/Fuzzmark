@@ -92,19 +92,19 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — item 24, page thumbnails, is under way (spec §11)
+## Scope guardrails — item 24 is done, item 25 is next (spec §11)
 
-- Under way: page thumbnails (item 24). Step 1, pictures in the scan, is
-  done, and so are steps 2 to 4, pictures on the project's screens, the page
-  screen, in the test builder, and of captures in results; step 5,
-  acceptance, waits for the user's go-ahead, and so does item 25, journeys as a filmstrip, which saves only ordinary steps.
-  The app shows a page with `PageThumb` or `PagePeek`, and a capture through
-  `TimedFileImage`, never a plain `Image.file`: scans, runs, and approvals
-  write over the same paths, so the cache needs the file's time. A saving scan writes `thumbnails/` beside the project file;
+- Next: journeys as a filmstrip (item 25), which waits for the user's
+  go-ahead and saves only ordinary steps.
+- Done: page thumbnails, the spec's §11, item 24 (all 5 steps, acceptance
+  included). A saving scan writes `thumbnails/` beside the project file;
   only a finished scan of the whole site deletes pictures, and only ones
   named from the URLs of pages the project knew. No MCP tool or job result
   gives a picture or its path. Pictures may show account details: never
-  commit one.
+  commit one. The app shows a page with `PageThumb` or `PagePeek`, and a
+  capture through `TimedFileImage`, never a plain `Image.file`: scans, runs,
+  and approvals write over the same paths, so the cache needs the file's
+  time.
 - Done: navigation and layout, the spec's §11, item 23 (all 5 steps,
   acceptance included). Every screen past the projects screen opens inside
   `ProjectFrame` as a `FrameRoute`, never with a push of its own, and a
