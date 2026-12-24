@@ -83,7 +83,7 @@ Each opens where the sidebar lists it, so a page opens under **Pages**. A test o
 
 ### The lists of tests
 
-**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Everywhere but on a page's own screen, small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
+**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
 
 The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
 
@@ -165,7 +165,7 @@ Forms that send to a vendor such as HubSpot or Marketo reach the vendor's real a
 
 ## A page
 
-Clicking a page in the tree opens it: its address, how many form fields it has, and the tests that visit it.
+Clicking a page in the tree or the grid opens it: its picture from the last scan, its address, how many form fields it has, and the tests that visit it. Click the picture to see it larger; **Esc** closes it.
 
 ![A page with a contact form](images/guide/page.png)
 
@@ -180,7 +180,7 @@ The test builder makes a test for one page's form: the values to fill, the varia
 
 ![The test builder with a drafted test for the contact form](images/guide/test-builder.png)
 
-The pages from the scan are on the left; pick one to read its fields, buttons, and links. Picking another page starts again. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
+The pages from the scan are on the left, each with its picture, its path, and how many buttons and links it has. Rest the pointer on a picture to see it larger. Pick a page to read its fields, buttons, and links. Picking another page starts again. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
 
 When a page has more than one form, **Which form?** asks which one to test.
 

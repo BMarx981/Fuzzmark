@@ -95,9 +95,9 @@ playwright install chromium
 ## Scope guardrails — item 24, page thumbnails, is under way (spec §11)
 
 - Under way: page thumbnails (item 24). Step 1, pictures in the scan, is
-  done, and so is step 2, pictures on the project's screens; step 3, the
-  page screen and the test builder, waits for the user's go-ahead, and so
-  does item 25, journeys as a filmstrip, which saves only ordinary steps.
+  done, and so are steps 2 and 3, pictures on the project's screens, the
+  page screen, and in the test builder; step 4, captures in results, waits
+  for the user's go-ahead, and so does item 25, journeys as a filmstrip, which saves only ordinary steps.
   The app shows a page with `PageThumb` or `PagePeek`, never a plain
   `Image.file`: a re-scan writes the same path, so the cache needs its time. A saving scan writes `thumbnails/` beside the project file;
   only a finished scan of the whole site deletes pictures, and only ones

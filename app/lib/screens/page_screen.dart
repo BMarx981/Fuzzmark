@@ -5,10 +5,11 @@ import '../api/client.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'test_table.dart';
 
-/// One scanned page: its form fields at a glance, the tests that visit it,
+/// One scanned page: its picture, its form fields at a glance, the tests that visit it,
 /// and the ways on from here.
 class PageScreen extends ConsumerWidget {
   const PageScreen({
@@ -36,6 +37,11 @@ class PageScreen extends ConsumerWidget {
 
   /// Opens the journey builder with a walk that starts on this page.
   final VoidCallback? onStartJourney;
+
+  static const _pictureWidth = 320.0;
+
+  /// Below this the picture stands above the rest.
+  static const _besideWidth = 640.0;
 
   Future<void> _openInBrowser(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -74,16 +80,17 @@ class PageScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.fuzz;
     // Read again after a test is saved, so the list below includes it.
-    final page = ref
-            .watch(scannedPagesProvider(projectPath))
-            .valueOrNull
-            ?.where((p) => p.url == this.page.url)
-            .firstOrNull ??
-        this.page;
+    final pages = {
+      for (final p in ref.watch(scannedPagesProvider(projectPath)).valueOrNull ??
+          const <ScannedPage>[])
+        p.url: p,
+    };
+    final page = pages[this.page.url] ?? this.page;
     final testForm = (page.fieldCount ?? 0) > 0 ? onTestForm : null;
     const newTestIcon = Icon(Icons.add, size: 18);
     const newTestLabel = Text('New test');
-    return ReadingScroll(
+    final about = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ScreenHeader(title: page.label),
         const SizedBox(height: 2),
@@ -123,6 +130,24 @@ class PageScreen extends ConsumerWidget {
         const SizedBox(height: FuzzSpace.sm),
         Text(_about(page),
             style: FuzzText.body.copyWith(color: c.textSecondary)),
+      ],
+    );
+    return ReadingScroll(
+      children: [
+        LayoutBuilder(builder: (context, box) {
+          final beside = box.maxWidth >= _besideWidth;
+          final picture = PageThumbButton(page: page, width: _pictureWidth);
+          return Flex(
+            direction: beside ? Axis.horizontal : Axis.vertical,
+            mainAxisSize: beside ? MainAxisSize.max : MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              picture,
+              const SizedBox(width: FuzzSpace.lg, height: FuzzSpace.md),
+              if (beside) Expanded(child: about) else about,
+            ],
+          );
+        }),
         const SizedBox(height: 24),
         if (page.tests.isEmpty)
           const FuzzStateCard(
@@ -138,6 +163,7 @@ class PageScreen extends ConsumerWidget {
             facts: ref.watch(nextUpProvider(projectPath)).valueOrNull?.tests,
             onOpen: onOpenTest,
             onRun: onRunTest,
+            pages: pages,
           ),
         ],
       ],

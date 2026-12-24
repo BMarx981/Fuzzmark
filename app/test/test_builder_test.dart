@@ -326,7 +326,7 @@ void main() {
     expect(find.text('BUTTONS AND LINKS'), findsOneWidget);
     expect(find.text('CTAS'), findsNothing);
     expect(find.text('d0'), findsNothing);
-    expect(find.textContaining('clickable'), findsWidgets);
+    expect(find.byTooltip(RegExp('clickable')), findsWidgets);
     expect(find.text('email field'), findsOneWidget);
     expect(find.text('text field'), findsWidgets);
     expect(find.text('input/email'), findsNothing);

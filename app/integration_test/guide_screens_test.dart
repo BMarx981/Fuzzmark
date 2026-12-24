@@ -303,7 +303,13 @@ void main() {
     await _tap(tester, find.text('/contact').first);
     await _waitFor(tester, find.text('Test this form'));
     await _helpAt(tester, HelpTopic.page);
-    await _shot(tester, 'page', rect: const Rect.fromLTWH(0, 0, 1280, 420));
+    await _shot(tester, 'page', rect: const Rect.fromLTWH(0, 0, 1280, 500));
+    await _tap(tester, find.byKey(const Key('page-picture-open')));
+    await _waitFor(tester, find.byKey(const ValueKey('page-picture-large')));
+    await _settle(tester);
+    await _shot(tester, 'page-picture');
+    await _tap(tester, find.byTooltip('Close'));
+    await _settle(tester);
 
     _phase('test builder');
     await _tap(tester, find.text('Test this form'));

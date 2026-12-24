@@ -8,7 +8,9 @@ import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart' show checkLabel;
 import 'form_choice_dialog.dart';
+import 'page_thumb.dart';
 import 'project_frame.dart';
+import 'project_sidebar.dart' show pathOf;
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
   const TestBuilderScreen({
@@ -773,13 +775,18 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         final p = pages[i];
         final selected = identical(_selectedPage, p) ||
             (_selectedPage != null && _selectedPage!.url == p.url);
+        final titled = p.title?.isNotEmpty == true;
+        final address = _addressOf(p);
         return Material(
           color: selected ? c.accentBg : c.surface2,
           child: ListTile(
             dense: true,
             selected: selected,
+            contentPadding: const EdgeInsets.symmetric(horizontal: FuzzSpace.md),
+            horizontalTitleGap: FuzzSpace.md,
+            leading: PagePeek(url: p.url, page: p, width: 52),
             title: Text(
-              p.title?.isNotEmpty == true ? p.title! : p.url,
+              titled ? p.title! : address,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: FuzzText.body.copyWith(
@@ -788,7 +795,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               ),
             ),
             subtitle: Text(
-              p.url,
+              titled ? address : 'No title',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style:
@@ -898,18 +905,29 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     );
   }
 
+  /// The path of [page], or its whole address when it is on another site.
+  String _addressOf(ScannedPage page) {
+    final uri = Uri.tryParse(page.url);
+    final base = Uri.tryParse(widget.project.baseUrl);
+    final same = uri != null &&
+        base != null &&
+        (uri.scheme, uri.host, uri.port) == (base.scheme, base.host, base.port);
+    return same ? pathOf(page.url) : page.url;
+  }
+
+  /// How many buttons and links [count] is, kept short so the page's path
+  /// has the room.
   Widget _ctaBadge(BuildContext context, int count) {
     final c = context.fuzz;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: c.accentBg,
-        borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
-      ),
-      child: Text(
-        '$count clickable',
-        style: FuzzText.caption
-            .copyWith(color: c.accentText, fontWeight: FontWeight.w500),
+    return Tooltip(
+      message: '$count clickable',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.ads_click, size: 14, color: c.textMuted),
+          const SizedBox(width: 4),
+          Text('$count', style: FuzzText.caption.copyWith(color: c.textMuted)),
+        ],
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -157,6 +158,118 @@ class PagePeek extends StatelessWidget {
         label: label,
         image: true,
         child: PageThumb(picture: picture, icon: placeholderIcon(page), width: width),
+      ),
+    );
+  }
+}
+
+/// A page's picture that opens larger on a click or from the keyboard. A
+/// page without a picture shows its placeholder, with nothing to open.
+class PageThumbButton extends StatelessWidget {
+  const PageThumbButton({super.key, required this.page, required this.width});
+
+  final ScannedPage page;
+  final double width;
+
+  static const _radius = 8.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final picture = page.picture;
+    final thumb = PageThumb(
+      picture: picture,
+      icon: placeholderIcon(page),
+      width: width,
+      radius: _radius,
+    );
+    if (picture == null) return thumb;
+    return Tooltip(
+      message: 'Show larger',
+      child: Semantics(
+        button: true,
+        child: Stack(children: [
+          thumb,
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: const Key('page-picture-open'),
+                borderRadius: BorderRadius.circular(_radius),
+                onTap: () => showPagePicture(context, page, picture),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Shows [picture] of [page] in a dialog, as large as fits.
+Future<void> showPagePicture(BuildContext context, ScannedPage page, PagePicture picture) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => _PagePictureDialog(page: page, picture: picture),
+    );
+
+class _PagePictureDialog extends StatelessWidget {
+  const _PagePictureDialog({required this.page, required this.picture});
+
+  final ScannedPage page;
+  final PagePicture picture;
+
+  static const _inset = 24.0;
+  static const _header = 56.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final window = MediaQuery.sizeOf(context);
+    final room = window.height - 2 * _inset - _header - FuzzSpace.md;
+    final width = math.min(
+      math.min(960.0, window.width - 2 * _inset - 2 * FuzzSpace.md),
+      room * 16 / 9,
+    );
+    return Dialog(
+      backgroundColor: c.surface2,
+      insetPadding: const EdgeInsets.all(_inset),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        side: BorderSide(color: c.border, width: 0.5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(FuzzSpace.md, 0, FuzzSpace.md, FuzzSpace.md),
+        child: SizedBox(
+          width: width,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: _header,
+                child: Row(children: [
+                  Expanded(
+                    child: Text(page.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FuzzText.title.copyWith(color: c.textPrimary)),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    autofocus: true,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, size: 20),
+                  ),
+                ]),
+              ),
+              PageThumb(
+                key: const ValueKey('page-picture-large'),
+                picture: picture,
+                icon: placeholderIcon(page),
+                width: width,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

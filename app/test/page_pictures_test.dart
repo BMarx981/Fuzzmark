@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -283,6 +284,83 @@ void main() {
     expect(_iconIn(tester, find.byKey(const Key('next-item-2'))), Icons.lock_outline);
     expect(_pictureIn(tester, find.byKey(const Key('idea-contact'))), isNotNull);
     expect(_pictureIn(tester, find.byKey(const Key('idea-spring'))), isNull);
+  });
+
+  Future<void> openPage(WidgetTester tester, String path) async {
+    await openSection(tester, 'pages');
+    await tester.tap(find.text(path).first);
+    await _settle(tester);
+  }
+
+  testWidgets('a page leads with its picture, which opens larger and closes', (tester) async {
+    final engine = _Engine();
+    engine.pages[1]['tests'] = ['tests/tour.json'];
+    await _pump(tester, engine, size: const Size(1200, 900));
+    await openPage(tester, '/contact');
+    final button = find.byType(PageThumbButton);
+    expect(_pictureIn(tester, button), isNotNull);
+    expect(tester.getSize(button), const Size(320, 180));
+    expect(tester.getTopLeft(button).dx, lessThan(tester.getTopLeft(find.text('Open in browser')).dx));
+    expect(
+        find.descendant(
+            of: onScreen(find.byKey(const Key('test-tests/tour.json'))), matching: find.byType(PagePeek)),
+        findsNWidgets(3),
+        reason: 'its tests show the pages they visit');
+
+    final large = find.byKey(const ValueKey('page-picture-large'));
+    await tester.tap(find.byKey(const Key('page-picture-open')));
+    await _settle(tester);
+    expect(tester.getSize(large).width, 960);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(large, findsNothing);
+    await tester.tap(find.byKey(const Key('page-picture-open')));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+    expect(large, findsNothing);
+    expect(find.byType(PageScreen), findsOneWidget);
+  });
+
+  testWidgets('a page without a picture has a placeholder and nothing to open', (tester) async {
+    await _pump(tester, _Engine());
+    await openPage(tester, '/account');
+    expect(_pictureIn(tester, find.byType(PageThumbButton)), isNull);
+    expect(_iconIn(tester, find.byType(PageThumbButton)), Icons.lock_outline);
+    expect(find.byKey(const Key('page-picture-open')), findsNothing);
+  });
+
+  for (final size in const [Size(960, 640), Size(760, 640)]) {
+    testWidgets('the page and its larger picture fit ${size.width.toInt()} by 640', (tester) async {
+      await _pump(tester, _Engine(), size: size);
+      await openPage(tester, '/contact');
+      await tester.tap(find.byKey(const Key('page-picture-open')));
+      await _settle(tester);
+      final large = tester.getRect(find.byKey(const ValueKey('page-picture-large')));
+      expect((Offset.zero & size).contains(large.bottomRight), isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the test builder lists pages by picture and path', (tester) async {
+    final engine = _Engine()
+      ..pages = [
+        _page('contact', title: 'Contact', fields: 4),
+        _page('bare', pictured: false),
+        {..._page('x', title: 'Elsewhere'), 'url': 'http://other.test/x'},
+      ];
+    await _pump(tester, engine);
+    await tester.tap(find.text('New test'));
+    await _settle(tester);
+    Finder inRow(int i, Finder f) => find.descendant(of: find.byType(ListTile).at(i), matching: f);
+    expect(inRow(0, find.text('Contact')), findsOneWidget);
+    expect(inRow(0, find.text('/contact')), findsOneWidget);
+    expect(_pictureIn(tester, find.byType(ListTile).at(0)), isNotNull);
+    expect(inRow(1, find.text('/bare')), findsOneWidget);
+    expect(_pictureIn(tester, find.byType(ListTile).at(1)), isNull);
+    expect(inRow(2, find.text('http://other.test/x')), findsOneWidget,
+        reason: 'a page of another site keeps its whole address');
+    expect(find.textContaining(_base), findsNothing);
   });
 
   testWidgets('recent projects show their home page', (tester) async {
