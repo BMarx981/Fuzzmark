@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../api/client.dart';
@@ -16,23 +17,37 @@ ScannedPage? scannedPageAt(PagesByUrl pages, String url) {
 
 /// A journey as the pages it goes through, in a row joined by arrows. The
 /// last card can say the walk is [here]; [trailing] follows it.
+///
+/// The first card of a group the journey goes to by its address moves the
+/// group: dragged to a gap between groups, or with its arrows, which the
+/// keyboard reaches. A card reached by a click shows a lock, and dragging a
+/// card that can't move says why.
 class JourneyFilmstrip extends StatefulWidget {
   const JourneyFilmstrip({
     super.key,
-    required this.pages,
+    required this.groups,
     required this.selected,
     required this.onSelect,
     required this.scanned,
     required this.trailing,
+    this.onMoveGroup,
+    this.onStays,
     this.here,
     this.compact = false,
   });
 
-  final List<JourneyPage> pages;
+  final List<JourneyGroup> groups;
   final int selected;
   final ValueChanged<JourneyPage> onSelect;
   final PagesByUrl scanned;
   final Widget trailing;
+
+  /// Moves the group at `from` so it becomes the group at `to`; null while
+  /// nothing can move.
+  final void Function(int from, int to)? onMoveGroup;
+
+  /// Says why a card someone tried to drag stays where it is.
+  final ValueChanged<String>? onStays;
 
   /// What the last card's badge says, such as "You are here".
   final String? here;
@@ -49,15 +64,45 @@ class JourneyFilmstrip extends StatefulWidget {
 class _JourneyFilmstripState extends State<JourneyFilmstrip> {
   final _scroll = ScrollController();
 
+  /// The group being dragged, while it is.
+  int? _dragging;
+
+  /// Each movable group's arrows, by the step that opens its first page, so
+  /// the keyboard stays on a group's arrow after it moves.
+  final _earlier = <JourneyStep, FocusNode>{};
+  final _later = <JourneyStep, FocusNode>{};
+
+  /// The arrow to give the keyboard back to once the group can move again,
+  /// and the other one, for when the group has reached an end.
+  (FocusNode, FocusNode)? _refocus;
+
+  int get _pageCount => widget.groups.fold(0, (n, g) => n + g.pages.length);
+
   @override
   void didUpdateWidget(JourneyFilmstrip old) {
     super.didUpdateWidget(old);
-    final last = widget.pages.length - 1;
-    if (widget.pages.length > old.pages.length && widget.selected == last) {
+    final last = _pageCount - 1;
+    final before = old.groups.fold(0, (n, g) => n + g.pages.length);
+    if (_pageCount > before && widget.selected == last) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients) return;
         _scroll.animateTo(_scroll.position.maxScrollExtent,
             duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      });
+    }
+    final firsts = {for (final g in widget.groups) g.pages.first.arrival};
+    for (final nodes in [_earlier, _later]) {
+      nodes.removeWhere((step, node) {
+        if (firsts.contains(step)) return false;
+        node.dispose();
+        return true;
+      });
+    }
+    if (_refocus case (final node, final other) when widget.onMoveGroup != null) {
+      _refocus = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        (node.canRequestFocus ? node : other).requestFocus();
       });
     }
   }
@@ -65,12 +110,89 @@ class _JourneyFilmstripState extends State<JourneyFilmstrip> {
   @override
   void dispose() {
     _scroll.dispose();
+    for (final node in [..._earlier.values, ..._later.values]) {
+      node.dispose();
+    }
     super.dispose();
+  }
+
+  /// Moves group [from] by the arrow [node], and keeps the keyboard on it,
+  /// or on [other] when [node] can't go further.
+  void _step(int from, int to, FocusNode node, FocusNode other) {
+    _refocus = (node, other);
+    widget.onMoveGroup?.call(from, to);
+  }
+
+  /// Where a group dragged from [from] would go if dropped in the gap before
+  /// group [gap], or null when that leaves it where it is.
+  static int? _target(int from, int gap) {
+    final to = gap > from ? gap - 1 : gap;
+    return to == from || to < 1 ? null : to;
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
+    final groups = widget.groups;
+    final total = _pageCount;
+    final children = <Widget>[];
+    var n = 0;
+    for (final (g, group) in groups.indexed) {
+      for (final (p, page) in group.pages.indexed) {
+        n++;
+        if (n > 1) {
+          children.add(p == 0
+              ? _gap(context, g)
+              : SizedBox(width: 28, child: Icon(Icons.arrow_forward, size: 16, color: c.textMuted)));
+        }
+        final first = p == 0 && !group.isStart;
+        final why = whyPageStays(page, n);
+        Widget card({Key? key}) => _PageCard(
+              key: key,
+              page: page,
+              number: n,
+              selected: n - 1 == widget.selected,
+              onTap: () => widget.onSelect(page),
+              scanned: scannedPageAt(widget.scanned, page.url),
+              here: n == total ? widget.here : null,
+              compact: widget.compact,
+              lock: p > 0 ? why : null,
+              moves: first ? _arrows(context, g, group, n) : null,
+            );
+        final key = ValueKey('journey-page-$n');
+        if (first && widget.onMoveGroup != null) {
+          children.add(Draggable<int>(
+            key: ObjectKey(page.arrival),
+            data: g,
+            onDragStarted: () => setState(() => _dragging = g),
+            onDragEnd: (_) => setState(() => _dragging = null),
+            feedback: Material(
+              color: Colors.transparent,
+              elevation: 6,
+              borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+              child: SizedBox(
+                height: JourneyFilmstrip.heightOf(compact: widget.compact) - FuzzSpace.md,
+                child: card(),
+              ),
+            ),
+            childWhenDragging: Opacity(opacity: 0.35, child: card(key: key)),
+            child: card(key: key),
+          ));
+        } else {
+          children.add(GestureDetector(
+            key: ObjectKey(page.arrival),
+            supportedDevices: const {
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.touch,
+              PointerDeviceKind.stylus,
+            },
+            onPanStart: why == null || widget.onStays == null ? null : (_) => widget.onStays!(why),
+            child: card(key: key),
+          ));
+        }
+      }
+    }
+    children.add(_gap(context, groups.length));
     return Scrollbar(
       controller: _scroll,
       child: SingleChildScrollView(
@@ -81,27 +203,83 @@ class _JourneyFilmstripState extends State<JourneyFilmstrip> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final (i, page) in widget.pages.indexed) ...[
-              if (i > 0)
-                SizedBox(
-                  width: 28,
-                  child: Icon(Icons.arrow_forward, size: 16, color: c.textMuted),
-                ),
-              _PageCard(
-                key: ValueKey('journey-page-${i + 1}'),
-                page: page,
-                number: i + 1,
-                selected: i == widget.selected,
-                onTap: () => widget.onSelect(page),
-                scanned: scannedPageAt(widget.scanned, page.url),
-                here: i == widget.pages.length - 1 ? widget.here : null,
-                compact: widget.compact,
-              ),
-            ],
+            ...children,
             const SizedBox(width: FuzzSpace.md),
             Center(child: widget.trailing),
           ],
         ),
+      ),
+    );
+  }
+
+  /// The arrow before group [gap], or after the last group when [gap] is
+  /// past it; while a group is dragged, a place to drop it where that moves it.
+  Widget _gap(BuildContext context, int gap) {
+    final c = context.fuzz;
+    final end = gap == widget.groups.length;
+    final dragging = _dragging;
+    final to = dragging == null ? null : _target(dragging, gap);
+    if (to == null) {
+      if (end) return const SizedBox.shrink();
+      return SizedBox(width: 28, child: Icon(Icons.arrow_forward, size: 16, color: c.textMuted));
+    }
+    return DragTarget<int>(
+      key: ValueKey('gap-$gap'),
+      onWillAcceptWithDetails: (d) => _target(d.data, gap) != null,
+      onAcceptWithDetails: (d) => widget.onMoveGroup?.call(d.data, _target(d.data, gap)!),
+      builder: (context, candidates, _) {
+        final over = candidates.isNotEmpty;
+        return Semantics(
+          label: 'Drop here',
+          child: Container(
+            width: 44,
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: over ? c.accentBg : null,
+              borderRadius: const BorderRadius.all(FuzzSpace.controlRadius),
+              border: Border.all(color: c.accentFill, width: over ? 2 : 1),
+            ),
+            child: Center(child: Container(width: 3, height: 48, color: c.accentFill)),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The arrows that move group [g], whose first page is page [number].
+  Widget _arrows(BuildContext context, int g, JourneyGroup group, int number) {
+    final c = context.fuzz;
+    final arrival = group.pages.first.arrival;
+    final earlier = _earlier.putIfAbsent(arrival, FocusNode.new);
+    final later = _later.putIfAbsent(arrival, FocusNode.new);
+    final move = widget.onMoveGroup;
+    final what = group.pages.length == 1 ? 'this page' : 'these ${group.pages.length} pages';
+    Widget arrow(String key, IconData icon, String tip, FocusNode node, FocusNode other, int? to) =>
+        IconButton(
+          key: ValueKey('$key-$number'),
+          focusNode: node,
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+          iconSize: 16,
+          color: c.textPrimary,
+          onPressed: move == null || to == null ? null : () => _step(g, to, node, other),
+          icon: Icon(icon),
+        );
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface2.withValues(alpha: 0.92),
+        borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          arrow('move-earlier', Icons.chevron_left, 'Move $what earlier', earlier, later, g > 1 ? g - 1 : null),
+          arrow('move-later', Icons.chevron_right, 'Move $what later', later, earlier,
+              g < widget.groups.length - 1 ? g + 1 : null),
+        ],
       ),
     );
   }
@@ -117,6 +295,8 @@ class _PageCard extends StatelessWidget {
     required this.scanned,
     required this.here,
     required this.compact,
+    this.lock,
+    this.moves,
   });
 
   final JourneyPage page;
@@ -126,6 +306,12 @@ class _PageCard extends StatelessWidget {
   final ScannedPage? scanned;
   final String? here;
   final bool compact;
+
+  /// Why the page stays after the one before it, shown on a lock.
+  final String? lock;
+
+  /// The arrows that move the group this page starts.
+  final Widget? moves;
 
   static const _width = 172.0;
   static const _picture = (_width - 2) * 9 / 16;
@@ -157,7 +343,7 @@ class _PageCard extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: 'Page $number, $title, $reached',
+      label: 'Page $number, $title, $reached${lock == null ? '' : '. $lock'}',
       child: SizedBox(
         width: _width,
         child: Material(
@@ -199,6 +385,11 @@ class _PageCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (moves case final moves?)
+                        Align(
+                          alignment: Alignment.topRight,
+                          child: Padding(padding: const EdgeInsets.all(4), child: moves),
+                        ),
                       if (here case final here?)
                         Align(
                           alignment: Alignment.bottomLeft,
@@ -230,7 +421,20 @@ class _PageCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11)),
-                        _line(context, icon, reached, c.textSecondary),
+                        _line(
+                          context,
+                          icon,
+                          reached,
+                          c.textSecondary,
+                          trailing: switch (lock) {
+                            final lock? => Tooltip(
+                                message: lock,
+                                child: Icon(Icons.lock_outline,
+                                    key: ValueKey('lock-$number'), size: 12, color: c.textMuted),
+                              ),
+                            null => null,
+                          },
+                        ),
                         const SizedBox(height: 2),
                         for (final (i, s) in steps.indexed)
                           if (!cut || i == 0 || i == steps.length - 1)
@@ -270,7 +474,8 @@ class _PageCard extends StatelessWidget {
         _ => Icons.ads_click,
       };
 
-  Widget _line(BuildContext context, IconData icon, String text, Color color) => Row(
+  Widget _line(BuildContext context, IconData icon, String text, Color color, {Widget? trailing}) =>
+      Row(
         children: [
           Icon(icon, size: 12, color: color),
           const SizedBox(width: 4),
@@ -280,6 +485,7 @@ class _PageCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: FuzzText.caption.copyWith(color: color)),
           ),
+          ?trailing,
         ],
       );
 }

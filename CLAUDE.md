@@ -95,8 +95,11 @@ playwright install chromium
 ## Scope guardrails — item 25 is under way (spec §11)
 
 - Under way: journeys as a filmstrip, the spec's §11, item 25, which saves
-  only ordinary steps. Steps 1 and 2 are done; step 3 (moving steps and
-  pages) waits for the user's go-ahead. The builder's cards are
+  only ordinary steps. Steps 1 to 3 are done; step 4 is acceptance. A
+  group is the start or a Go to's page with the pages clicked from it,
+  and moves as one; a page's steps move only before the one that leaves
+  it. From the first move on a capture keeps its number, so its name and
+  baseline follow it. The builder's cards are
   `Journey.pages`, worked out from the step that opened each page
   (`JourneyStep.opened`), never saved. A walk's rebuild answers with every
   page it leaves, so each card keeps its picture. Steps that go on to

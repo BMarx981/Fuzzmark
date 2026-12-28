@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -108,6 +109,10 @@ class _Engine {
   var walks = 0;
   var path = '/';
 
+  /// Whether the comment form was sent: the page then shows its thanks, and
+  /// its fields are gone.
+  var sent = false;
+
   /// Selectors that no longer work on a rebuild.
   final broken = <String>{};
 
@@ -189,7 +194,23 @@ class _Engine {
         'fields': _pages[path]!['fields'],
       };
 
+  /// Why [step] can't run on the page the fake walk is on, in a rebuild:
+  /// a click on something the page doesn't have, or a field of a form that
+  /// was sent.
+  String? _missing(Map<String, dynamic> step) {
+    final selector = step['selector'];
+    if (step['kind'] == 'interact' && step['action'] == 'click') {
+      final ctas = (_pages[path]!['ctas'] as List).cast<Map<String, dynamic>>();
+      final here = ctas.any((c) => c['selector'] == selector || (c['list'] as Map?)?['selector'] == selector);
+      return here ? null : 'no $selector here';
+    }
+    if (sent && (step['kind'] == 'fill' || step['kind'] == 'interact')) return 'no $selector: the form was sent';
+    return null;
+  }
+
   String? _move(Map<String, dynamic> step) {
+    if (step['kind'] == 'visit') sent = false;
+    if (step['selector'] == '#comment-submit') sent = true;
     if (step['kind'] == 'visit') {
       final to = Uri.parse(step['url'] as String).path;
       path = to.isEmpty ? '/' : to;
@@ -275,6 +296,7 @@ class _Engine {
       final steps = (body['steps'] as List).cast<Map<String, dynamic>>();
       path = Uri.parse(steps.first['url'] as String).path;
       if (path.isEmpty) path = '/';
+      sent = false;
       int? failedAt;
       final results = <Map<String, dynamic>>[];
       for (final (i, step) in steps.indexed) {
@@ -286,6 +308,9 @@ class _Engine {
         } else if (broken.contains(step['selector'])) {
           failedAt = i;
           results.add({'step': step, 'status': 'failed', 'error': 'step $i could not run: no ${step['selector']}'});
+        } else if (_missing(step) case final why?) {
+          failedAt = i;
+          results.add({'step': step, 'status': 'failed', 'error': 'step $i could not run: $why'});
         } else {
           _move(step);
           if (i > 0 && (step['kind'] == 'visit' || left['url'] != '$_site$path')) {
@@ -433,7 +458,229 @@ JourneyIdea _idea({String kind = 'list'}) => JourneyIdea.fromJson({
       if (kind == 'form') 'then': 'test-form',
     });
 
+/// Drags with the mouse from [from] to where [to] says once the drag has
+/// begun, a few pixels at a time, and drops there.
+Future<void> _mouseDrag(WidgetTester tester, Offset from, Offset Function() to) async {
+  final gesture = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+  await tester.pump();
+  await gesture.moveBy(const Offset(0, -2));
+  await tester.pump();
+  await gesture.moveBy(const Offset(-2, 0));
+  await tester.pump(const Duration(milliseconds: 50));
+  final start = from + const Offset(-2, -2);
+  final end = to();
+  const steps = 16;
+  for (var i = 1; i <= steps; i++) {
+    await gesture.moveTo(Offset.lerp(start, end, i / steps)!);
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await gesture.up();
+  await tester.pump();
+  await _settle(tester);
+  await tester.pumpAndSettle();
+}
+
+/// The path on each card of the filmstrip, in order.
+List<String> _cardPaths(WidgetTester tester) => [
+      for (var n = 1; _card(n).evaluate().isNotEmpty; n++)
+        tester
+            .widget<Text>(find.descendant(
+                of: _card(n),
+                matching: find.byWidgetPredicate((w) => w is Text && (w.data ?? '').startsWith('/'))))
+            .data!,
+    ];
+
+/// The capture names and step kinds the last rebuild sent.
+List<String> _lastRebuild(_Engine engine) => [
+      for (final s in (engine.requests.lastWhere((r) => r.$1.endsWith('/rebuild')).$2['steps'] as List)
+          .cast<Map<String, dynamic>>())
+        s['kind'] == 'capture' ? s['name'] as String : s['kind'] as String,
+    ];
+
+/// Home, a click to the posts, Go to a post, then Go to home and click to
+/// the posts again: three groups of pages.
+Future<_Engine> _threeGroups(WidgetTester tester, {bool steps = false}) async {
+  final engine = await _open(tester, steps: steps);
+  await _toPosts(tester);
+  await _goTo(tester, '/posts/alpha');
+  await _goTo(tester, '/');
+  await _toPosts(tester);
+  expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts']);
+  return engine;
+}
+
+IconButton _arrow(WidgetTester tester, String key) => tester.widget<IconButton>(find.byKey(ValueKey(key)));
+
+/// The handle that drags a step in the steps panel: a step's by its text,
+/// a capture's by its name.
+Finder _stepHandle(String text) => find.descendant(
+    of: find.ancestor(of: _step(text), matching: find.byType(InkWell)).first,
+    matching: find.byKey(const Key('step-drag')));
+Finder _captureHandle(String name) => find.descendant(
+    of: find.ancestor(of: _step('capture: $name'), matching: find.byType(Row)).first,
+    matching: find.byKey(const Key('step-drag')));
+
 void main() {
+  testWidgets('a page reached by a click shows a lock, and dragging it or the start says why', (tester) async {
+    await _open(tester, steps: false);
+    await _toPosts(tester);
+    await _goTo(tester, '/posts/alpha');
+    expect(find.byKey(const ValueKey('lock-2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lock-1')), findsNothing);
+    expect(find.byKey(const ValueKey('lock-3')), findsNothing);
+    const why = 'Reached from page 1 by Click "Read the posts", so it stays right after that page.';
+    expect(
+        tester
+            .widget<Tooltip>(
+                find.ancestor(of: find.byKey(const ValueKey('lock-2')), matching: find.byType(Tooltip)).first)
+            .message,
+        why);
+    expect(find.byKey(const ValueKey('move-earlier-2')), findsNothing, reason: 'no arrows on a locked page');
+    expect(_arrow(tester, 'move-earlier-3').onPressed, isNull, reason: 'nothing goes before the start');
+    expect(_arrow(tester, 'move-later-3').onPressed, isNull, reason: 'it is already last');
+
+    await _mouseDrag(tester, tester.getCenter(_card(2)), () => tester.getCenter(_card(2)) + const Offset(200, 0));
+    expect(find.text(why), findsOneWidget);
+    await _mouseDrag(tester, tester.getCenter(_card(1)), () => tester.getCenter(_card(1)) + const Offset(200, 0));
+    expect(find.text('The journey starts here, so this page stays first.'), findsOneWidget);
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha']);
+  });
+
+  testWidgets('a group moves with its arrows from the keyboard, keeps its captures\' names, and undo puts it back',
+      (tester) async {
+    final engine = await _threeGroups(tester);
+    expect(engine.paths('/rebuild'), isEmpty, reason: 'the steps ran one by one');
+    _arrow(tester, 'move-later-3').focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha']);
+    expect(_lastRebuild(engine), [
+      'visit', 'home-journey-1-home', 'interact', 'home-journey-2-posts',
+      'visit', 'home-journey-4-home', 'interact', 'home-journey-5-posts',
+      'visit', 'home-journey-3-alpha',
+    ], reason: 'a capture keeps its name when it moves, so its baseline stays');
+    expect(_onCard(5, 'You are here'), findsOneWidget);
+    expect(_arrow(tester, 'move-earlier-5').focusNode!.hasPrimaryFocus, isTrue,
+        reason: 'the keyboard stays with the group: at the end, on its other arrow');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts']);
+    expect(_arrow(tester, 'move-later-3').focusNode!.hasPrimaryFocus, isTrue);
+
+    await _tapAndSettle(tester, find.byKey(const ValueKey('move-later-3')));
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha']);
+    final replays = engine.paths('/rebuild').length;
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts'], reason: 'undo puts the order back');
+    expect(engine.paths('/rebuild'), hasLength(replays + 1));
+    expect(_lastRebuild(engine).where((s) => s.startsWith('home-journey')),
+        ['home-journey-1-home', 'home-journey-2-posts', 'home-journey-3-alpha', 'home-journey-4-home', 'home-journey-5-posts']);
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha'], reason: 'each move in turn');
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts']);
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/'], reason: 'then the click before the moves');
+  });
+
+  testWidgets('a group dragged to a gap between groups moves there; no gap leaves it where it was', (tester) async {
+    await _threeGroups(tester);
+    final gesture = await tester.startGesture(tester.getCenter(_card(4)), kind: PointerDeviceKind.mouse);
+    await gesture.moveBy(const Offset(-30, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-10, 0));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('gap-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('gap-2')), findsNothing, reason: 'just before itself');
+    expect(find.byKey(const ValueKey('gap-3')), findsNothing, reason: 'just after itself, at the end');
+    await gesture.moveTo(tester.getCenter(find.byKey(const ValueKey('gap-1'))));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha']);
+    expect(_onCard(3, 'Go to'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lock-4')), findsOneWidget, reason: 'its clicked page came with it');
+    expect(find.byKey(const ValueKey('gap-1')), findsNothing, reason: 'the gaps go once it is dropped');
+  });
+
+  testWidgets('a step moves among its page\'s steps, before the one that leaves, and the journey replays',
+      (tester) async {
+    final engine = await _open(tester);
+    await _tapAndSettle(tester, _add('Scroll'));
+    await _tapAndSettle(tester, _add('Capture'));
+    await _toPosts(tester);
+    expect(find.byKey(const ValueKey('steps-page-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('steps-page-2')), findsOneWidget);
+    final replays = engine.paths('/rebuild').length;
+
+    await _mouseDrag(tester, tester.getCenter(_stepHandle('Scroll to the bottom')),
+        () => tester.getCenter(_step('capture: home-journey-1-home')));
+    double y(String text) => tester.getTopLeft(_step(text)).dy;
+    expect(y('Scroll to the bottom'), lessThan(y('capture: home-journey-1-home')));
+    expect(engine.paths('/rebuild'), hasLength(replays),
+        reason: 'the browser runs the same steps in the same order, so nothing replays');
+
+    await _mouseDrag(tester, tester.getCenter(_captureHandle('home-journey-2-home')),
+        () => tester.getCenter(_step('capture: home-journey-1-home')));
+    expect(engine.paths('/rebuild'), hasLength(replays));
+    final listed = [
+      for (final t in tester.widgetList<Text>(find.descendant(
+          of: find.byKey(const Key('steps-list')), matching: find.textContaining('capture: '))))
+        t.data!,
+    ];
+    expect(listed, ['capture: home-journey-2-home', 'capture: home-journey-1-home', 'capture: home-journey-3-posts']);
+
+    await _mouseDrag(tester, tester.getCenter(_stepHandle('Scroll to the bottom')),
+        () => tester.getCenter(_step('Click "Read the posts"')) + const Offset(0, 8));
+    expect(find.text('The step that goes on to the next page stays last, so put this one before it.'),
+        findsOneWidget);
+    await _mouseDrag(tester, tester.getCenter(_stepHandle('Scroll to the bottom')),
+        () => tester.getCenter(_step('capture: home-journey-3-posts')));
+    expect(find.text('A step moves within its own page. To have it on another page, add it there.'),
+        findsOneWidget);
+    expect(engine.paths('/rebuild'), hasLength(replays), reason: 'neither moved');
+
+    await _mouseDrag(tester, tester.getCenter(_step('Click "Read the posts"')),
+        () => tester.getCenter(_step('Click "Read the posts"')) + const Offset(0, -60));
+    expect(find.text('This step goes on to the next page, so it stays last on its page.'), findsOneWidget);
+    final start = find.descendant(of: find.byKey(const Key('steps-list')), matching: find.textContaining('Start at /'));
+    await _mouseDrag(tester, tester.getCenter(start),
+        () => tester.getCenter(start) + const Offset(0, 60));
+    expect(find.text('The journey starts here.'), findsOneWidget);
+  });
+
+  testWidgets('a move that breaks a step marks it, and undo puts the order back', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha');
+    await tester.tap(_outline('#comment-name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Value'), 'Ada');
+    await _tapAndSettle(tester, find.text('Fill'));
+    await _tapAndSettle(tester, _outline('#comment-submit'));
+    expect(_card(2), findsNothing, reason: 'the form answers at its own address');
+
+    await _mouseDrag(tester, tester.getCenter(_stepHandle('Click "Post comment"')),
+        () => tester.getCenter(_step('Fill "Your name" with "Ada"')));
+    expect(_lastRebuild(engine), ['visit', 'alpha-journey-1-alpha', 'interact', 'fill']);
+    expect(find.text('After the move a step no longer works. Undo puts the order back.'), findsOneWidget);
+    expect(find.textContaining('the form was sent'), findsOneWidget);
+    bool enabled(Finder f) => tester.widget<ButtonStyleButton>(f).enabled;
+    expect(enabled(_add('Capture')), isFalse);
+
+    await _tapAndSettle(tester, find.text('Undo last step'));
+    expect(_lastRebuild(engine), ['visit', 'alpha-journey-1-alpha', 'fill', 'interact']);
+    expect(find.textContaining('the form was sent'), findsNothing);
+    expect(enabled(_add('Capture')), isTrue);
+    expect(_step('Fill "Your name" with "Ada"'), findsOneWidget);
+  });
+
   testWidgets('Test this form fills and submits the form in the walk and keeps its variants', (tester) async {
     final engine = await _open(tester, start: '$_site/posts/alpha');
     await _tapAndSettle(tester, find.text('Test this form'));

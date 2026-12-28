@@ -238,4 +238,143 @@ void main() {
     s.step = {...s.step, 'selector': '.post-1 a'};
     expect(describeStep(s), 'Click "Alpha"');
   });
+
+  test('the start and each Go to begin a group with the pages clicked from them', () {
+    final j = _three();
+    expect(_paths(j), ['/', '/blog', '/contact', '/about', '/shop']);
+    final groups = j.groups;
+    expect([for (final g in groups) [for (final p in g.pages) Uri.parse(p.url).path]], [
+      ['/', '/blog'],
+      ['/contact', '/about'],
+      ['/shop'],
+    ]);
+    expect([for (final g in groups) (g.from, g.to)], [(0, 6), (6, 10), (10, 12)]);
+    expect(groups.first.isStart, isTrue);
+    final pages = j.pages;
+    expect(whyPageStays(pages[0], 1), 'The journey starts here, so this page stays first.');
+    expect(whyPageStays(pages[1], 2),
+        'Reached from page 1 by Click "#blog", so it stays right after that page.');
+    expect(whyPageStays(pages[2], 3), isNull);
+    expect(whyPageStays(pages[3], 4), startsWith('Reached from page 3 by'));
+  });
+
+  test('a group moves whole to another place after the start; the start stays first', () {
+    final j = _three();
+    final names = _names(j);
+    expect(names, ['tour-1-home', 'tour-2-blog', 'tour-3-contact', 'tour-4-about', 'tour-5-shop']);
+    expect(j.moveGroup(0, 1), isFalse, reason: 'the start stays first');
+    expect(j.moveGroup(1, 0), isFalse, reason: 'nothing goes before the start');
+    expect(j.moveGroup(2, 3), isFalse);
+    expect(j.moveGroup(1, 1), isFalse);
+    expect(j.moveGroup(2, 1), isTrue);
+    expect(_paths(j), ['/', '/blog', '/shop', '/contact', '/about']);
+    expect(_names(j), ['tour-1-home', 'tour-2-blog', 'tour-5-shop', 'tour-3-contact', 'tour-4-about'],
+        reason: 'a capture keeps its name, so its baseline stays');
+    j.name = 'trip';
+    expect(_names(j).first, 'trip-1-home', reason: 'renaming still renames them');
+  });
+
+  test('a capture added after a move counts on from the highest kept', () {
+    final j = _three()..moveGroup(2, 1);
+    j.addCapture('about', j.newAction());
+    expect(_names(j).last, 'tour-6-about');
+    j.addCapture('home', j.newAction(), at: 1);
+    expect(_names(j).take(2), ['tour-6-home', 'tour-1-home'],
+        reason: 'the new ones count among themselves');
+    expect(_names(j).last, 'tour-7-about');
+    expect(_names(j).toSet(), hasLength(7));
+  });
+
+  test('a page\'s steps move among themselves, before the step that leaves', () {
+    final j = _three();
+    final home = j.pages.first;
+    expect(home.movable.map((s) => s.kind), ['capture', 'scroll', 'expect']);
+    expect(home.leaving!.step['selector'], '#blog');
+    expect(j.whyStepStays(j.steps.first), 'The journey starts here.');
+    expect(j.whyStepStays(home.leaving!), 'This step goes on to the next page, so it stays last on its page.');
+    expect(j.whyStepStays(j.groups[1].pages.first.arrival), startsWith('Go to opens its page'));
+    expect(j.whyStepStays(home.movable[1]), isNull);
+
+    final scroll = home.movable[1];
+    expect(j.moveStep(scroll, 3), isFalse, reason: 'not past the step that leaves');
+    expect(j.moveStep(home.leaving!, 0), isFalse);
+    expect(j.moveStep(scroll, 0), isTrue);
+    expect(j.steps.take(5).map((s) => s.kind), ['visit', 'scroll', 'capture', 'expect', 'interact']);
+    expect(j.moveStep(scroll, 2), isTrue);
+    expect(j.steps.take(5).map((s) => s.kind), ['visit', 'capture', 'expect', 'scroll', 'interact']);
+
+    final shop = j.pages.last;
+    expect(shop.leaving, isNull);
+    final more = j.add({'kind': 'wait', 'seconds': 1}, j.newAction());
+    expect(j.moveStep(more, 0), isTrue, reason: 'on the last page every step can move');
+    expect(j.steps.sublist(10).map((s) => s.kind), ['visit', 'wait', 'capture']);
+  });
+
+  test('undo puts the order back, and takes back actions and moves in the order they were done', () {
+    final j = _three();
+    final order = List.of(j.steps);
+    j.moveGroup(2, 1);
+    final moved = List.of(j.steps);
+    final added = j.newAction();
+    j.add({'kind': 'wait', 'seconds': 1}, added);
+    j.moveStep(j.pages.first.movable[1], 0);
+
+    expect(j.undo().map((s) => s.kind), containsAll(['capture', 'scroll']), reason: 'the step move first');
+    expect(j.steps.take(10), moved.take(10));
+    expect(j.undo().map((s) => s.kind), ['wait'], reason: 'then the step added after the group move');
+    expect(j.steps, moved);
+    j.undo();
+    expect(j.steps, order, reason: 'then the group move');
+    expect(_names(j), ['tour-1-home', 'tour-2-blog', 'tour-3-contact', 'tour-4-about', 'tour-5-shop']);
+    expect(j.steps.where((s) => s.isCapture).every((s) => s.number == null), isTrue,
+        reason: 'the numbers are counted again, as before any move');
+    expect(j.undo().map((s) => s.kind), ['visit', 'capture'], reason: 'then the last action');
+  });
+
+  test('undoing a move after one of its steps was removed leaves that step out', () {
+    final j = _three();
+    j.moveGroup(2, 1);
+    final about = j.groups[2].pages.last;
+    j.removeAction(about.arrival.action);
+    j.undo();
+    expect(_paths(j), ['/', '/blog', '/contact', '/shop']);
+  });
 }
+
+/// Start at home, click to the blog, go to /contact and click on to /about,
+/// then go to /shop: three groups, each page with its capture.
+Journey _three() {
+  final j = Journey(name: 'tour');
+  JourneyStep go(String path, int action) =>
+      j.add({'kind': 'visit', 'url': 'http://site.test$path'}, action)..opened = 'http://site.test$path';
+  JourneyStep click(String selector, String path, int action) =>
+      j.add({'kind': 'interact', 'selector': selector, 'action': 'click'}, action, target: selector)
+        ..opened = 'http://site.test$path';
+  var a = j.newAction();
+  go('/', a);
+  j.addCapture('home', a);
+  a = j.newAction();
+  j.add({'kind': 'scroll', 'to': 'bottom'}, a);
+  a = j.newAction();
+  j.add({'kind': 'expect', 'check': 'text_visible', 'text': 'Hi'}, a);
+  a = j.newAction();
+  click('#blog', '/blog', a);
+  j.addCapture('blog', a);
+  a = j.newAction();
+  go('/contact', a);
+  j.addCapture('contact', a);
+  a = j.newAction();
+  click('#about', '/about', a);
+  j.addCapture('about', a);
+  a = j.newAction();
+  go('/shop', a);
+  j.addCapture('shop', a);
+  return j;
+}
+
+List<String> _paths(Journey j) => [for (final p in j.pages) Uri.parse(p.url).path];
+
+List<String> _names(Journey j) => [
+      for (final s in j.flow())
+        if (s['kind'] == 'capture') s['name'] as String,
+    ];

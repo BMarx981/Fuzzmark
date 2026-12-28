@@ -5,6 +5,7 @@ how many walks stay open. Skipped unless `pytest --run-browser` is passed."""
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 
@@ -360,3 +361,64 @@ def test_production_still_refuses_submits_after_going_to_a_page(
     wid = _open(project, f"{fixture_http_url}/journey/")["walk_id"]
     _step(wid, {"kind": "visit", "url": f"{fixture_http_url}/journey/contact"})
     _refused(403, _step, wid, {"kind": "interact", "selector": "#c-send", "action": "click"})
+
+
+def test_a_reordered_journey_replays_and_its_moved_captures_keep_their_baselines(
+    fixture_http_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the journey builder moves pages and steps (item 25, step 3): the
+    group a Go to starts moves whole, the steps on a page change order, and
+    every capture keeps its name, so the baselines approved before the move
+    still match it."""
+    from fuzzmark import check as check_module
+    from fuzzmark.baselines import apply_approval, plan_approval
+    from fuzzmark.check import check_test
+    from fuzzmark.compare import PASS
+    from fuzzmark.driver import parse_test, run_flow
+
+    project = _project(tmp_path, fixture_http_url)
+    home = f"{fixture_http_url}/journey/"
+    posts = f"{fixture_http_url}/journey/posts"
+    contact = f"{fixture_http_url}/journey/contact"
+    alpha = f"{fixture_http_url}/journey/posts/alpha"
+    start = [
+        {"kind": "visit", "url": home},
+        {"kind": "capture", "name": "tour-1-journey"},
+        {"kind": "interact", "selector": "#read-posts", "action": "click"},
+        {"kind": "capture", "name": "tour-2-posts"},
+    ]
+    name = {"kind": "fill", "selector": "#c-name", "value": "Ada"}
+    email = {"kind": "fill", "selector": "#c-email", "value": "ada@example.com"}
+    to_contact = [{"kind": "visit", "url": contact}, name, email, {"kind": "capture", "name": "tour-3-contact"}]
+    to_alpha = [{"kind": "visit", "url": alpha}, {"kind": "capture", "name": "tour-4-alpha"}]
+    built = [*start, *to_contact, *to_alpha]
+    moved = [*start, *to_alpha, to_contact[0], email, name, to_contact[3]]
+
+    wid = _open(project, home)["walk_id"]
+    assert dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": built})["failed_at"] is None
+    rebuilt = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": moved})
+    assert rebuilt["failed_at"] is None
+    assert [s["status"] for s in rebuilt["steps"]] == [
+        "ok", "skipped", "ok", "skipped", "ok", "skipped", "ok", "ok", "ok", "skipped",
+    ]
+    assert [s.get("url") for s in rebuilt["steps"]] == [
+        home, None, posts, None, alpha, None, contact, contact, contact, None,
+    ]
+    assert rebuilt["page"]["url"] == contact
+    dispatch("POST", f"/api/walks/{wid}/close", {})
+
+    monkeypatch.setattr(check_module, "_run_flow", functools.partial(run_flow, timeout_ms=5000))
+    baselines = tmp_path / "baselines"
+    first = run_flow(parse_test({"name": "tour", "flow": built}), tmp_path / "run-0", timeout_ms=5000)
+    assert not first.control_stopped
+    apply_approval(plan_approval(first.to_dict(), baselines))
+    checked = check_test(
+        parse_test({"name": "tour", "flow": moved}),
+        tmp_path / "run-1",
+        report_dir=tmp_path / "report-1",
+        baselines_dir=baselines,
+    )
+    assert not checked.stopped
+    assert [(e.name, e.verdict) for e in checked.report.entries] == [
+        ("tour-1-journey", PASS), ("tour-2-posts", PASS), ("tour-4-alpha", PASS), ("tour-3-contact", PASS),
+    ]

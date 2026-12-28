@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -146,6 +148,10 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 
   bool get _canAdd =>
       _busy == null && !_saving && !_isRecording && _page != null && _journey.failedAt == null;
+
+  /// Whether pages and steps can be moved: not while the walk is busy, a
+  /// recording is open, or the journey saves.
+  bool get _canMove => _busy == null && !_saving && !_isRecording && _page != null;
 
   /// Whether a capture, check, or wait can be added: in the walk, or at the
   /// moment the user has reached in a recording's window.
@@ -518,6 +524,100 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 
   Future<void> _undo() => _replayAfter(_journey.undo());
 
+  /// Moves the group of pages at [from] so it becomes the group at [to], and
+  /// keeps its first page selected.
+  Future<void> _moveGroup(int from, int to) async {
+    if (!_canMove) return;
+    final before = List.of(_journey.steps);
+    final first = _journey.groups[from].pages.first.arrival;
+    if (!_journey.moveGroup(from, to)) return;
+    _selected = identical(first, _journey.pages.last.arrival) ? null : first;
+    await _afterMove(before);
+  }
+
+  /// Moves [step] to place [to] among the steps of its page that can move.
+  Future<void> _moveStep(JourneyStep step, int to) async {
+    if (!_canMove) return;
+    final before = List.of(_journey.steps);
+    if (!_journey.moveStep(step, to)) return;
+    await _afterMove(before);
+  }
+
+  /// Replays the journey after a move, as after an edit, unless only steps
+  /// the browser doesn't run changed places. A step that no longer replays
+  /// is marked, and Undo puts the order back.
+  Future<void> _afterMove(List<JourneyStep> before) async {
+    final walked = [for (final s in before) if (s.runsInWalk) s];
+    final now = [for (final s in _journey.steps) if (s.runsInWalk) s];
+    if (listEquals(walked, now) && _journey.failedAt == null) {
+      setState(() {});
+      return;
+    }
+    await _run('Replaying the journey', () async {
+      try {
+        await _rebuild();
+      } on EngineApiException {
+        _journey.undo();
+        try {
+          await _rebuild();
+        } on EngineApiException {
+          _walkId = null;
+        }
+        rethrow;
+      }
+      if (_journey.failedAt != null) {
+        _error = 'After the move a step no longer works. Undo puts the order back.';
+      }
+    });
+  }
+
+  /// The steps panel's rows: each page's heading, then its steps.
+  List<_StepsRow> _stepsRows() => [
+        for (final (i, p) in _journey.pages.indexed) ...[
+          (page: p, number: i + 1, step: null),
+          if (p.arrival.kind == 'visit') (page: null, number: i + 1, step: p.arrival),
+          for (final s in p.steps) (page: null, number: i + 1, step: s),
+        ],
+      ];
+
+  /// A step dragged in the steps panel from row [from] to row [to]:
+  /// it moves among its page's other steps, or says why it can't go there.
+  void _dropStep(List<_StepsRow> rows, int from, int to) {
+    final row = rows[from];
+    final step = row.step;
+    if (step == null || !_canMove) return;
+    final why = _journey.whyStepStays(step);
+    if (why != null) {
+      _snack(why);
+      return;
+    }
+    final page = _journey.pageOf(step)!;
+    final moved = List.of(rows)
+      ..removeAt(from)
+      ..insert(to, row);
+    final heading = moved.indexWhere((r) => identical(r.page?.arrival, page.arrival));
+    var end = moved.indexWhere((r) => r.page != null, heading + 1);
+    if (end < 0) end = moved.length;
+    final movable = page.movable.toSet();
+    final at = [
+      for (final (i, r) in moved.indexed)
+        if (movable.contains(r.step)) i,
+    ];
+    if (to <= heading || to >= end) {
+      if (to != from) _snack('A step moves within its own page. To have it on another page, add it there.');
+      return;
+    }
+    if (at.last - at.first != at.length - 1) {
+      final leaving = page.leaving;
+      _snack(leaving != null && to > moved.indexWhere((r) => identical(r.step, leaving))
+          ? 'The step that goes on to the next page stays last, so put this one before it.'
+          : 'A page\'s steps come after the step that opens it.');
+      return;
+    }
+    final order = [for (final r in moved) if (movable.contains(r.step)) r.step!];
+    unawaited(_moveStep(step, order.indexOf(step)));
+  }
+
   Future<void> _clickCta(ExtractedCta cta) async {
     if (!_canGoOn || cta.disabled) return;
     final list = cta.list;
@@ -743,8 +843,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     }
   }
 
-  void _snack(String message) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  void _snack(String message) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
 
   static String _ctaName(ExtractedCta cta) =>
       cta.label?.isNotEmpty == true ? cta.label! : cta.selector;
@@ -858,7 +959,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   Widget _filmstrip(BuildContext context, bool compact) {
     final phase = _recording?.phase;
     return JourneyFilmstrip(
-      pages: _journey.pages,
+      groups: _journey.groups,
+      onMoveGroup: _canMove ? _moveGroup : null,
+      onStays: _snack,
       selected: _viewed?.index ?? 0,
       onSelect: (page) => setState(() {
         _selected = identical(page.arrival, _journey.pages.last.arrival) ? null : page.arrival;
@@ -1002,46 +1105,111 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   Widget _stepsPanel(BuildContext context) {
     final c = context.fuzz;
     final failedAt = _journey.failedAt;
+    final rows = _stepsRows();
     var number = 0;
-    return ListView(
+    final numbers = {
+      for (final r in rows)
+        if (r.step case final s? when !s.isCapture) s: ++number,
+    };
+    final canMove = _canMove;
+    return ReorderableListView.builder(
       key: const Key('steps-list'),
       padding: const EdgeInsets.all(16),
-      children: [
-        Text('STEPS', style: FuzzText.label.copyWith(color: c.textMuted)),
-        const SizedBox(height: FuzzSpace.sm),
-        for (final s in _journey.steps)
-          if (s.isCapture)
-            _captureRow(context, s)
-          else
-            _stepRow(context, s, ++number, editable: number > 1 && !_isRecording),
-        if (_recording case final recording?)
-          Padding(
-            key: const Key('recording-here'),
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-                '${number + 1}  > ${recording.phase == _RecordPhase.opening ? 'opening the window' : 'recording'}'
-                ' (${_pathOf(recording.url)})',
-                style: FuzzText.body.copyWith(color: c.accentText)),
-          )
-        else if (_page != null && failedAt == null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text('${number + 1}  > you are here (${_page!.path})',
-                style: FuzzText.body.copyWith(color: c.accentText)),
-          ),
-        if (failedAt != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'A step no longer works. Edit or remove it, or undo, to go on.',
-              style: FuzzText.caption.copyWith(color: c.dangerText),
+      buildDefaultDragHandles: false,
+      header: Padding(
+        padding: const EdgeInsets.only(bottom: FuzzSpace.sm),
+        child: Text('STEPS', style: FuzzText.label.copyWith(color: c.textMuted)),
+      ),
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_recording case final recording?)
+            Padding(
+              key: const Key('recording-here'),
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                  '${number + 1}  > ${recording.phase == _RecordPhase.opening ? 'opening the window' : 'recording'}'
+                  ' (${_pathOf(recording.url)})',
+                  style: FuzzText.body.copyWith(color: c.accentText)),
+            )
+          else if (_page != null && failedAt == null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text('${number + 1}  > you are here (${_page!.path})',
+                  style: FuzzText.body.copyWith(color: c.accentText)),
             ),
-          ),
-      ],
+          if (failedAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'A step no longer works. Edit or remove it, or undo, to go on.',
+                style: FuzzText.caption.copyWith(color: c.dangerText),
+              ),
+            ),
+        ],
+      ),
+      itemCount: rows.length,
+      onReorderItem: (from, to) => _dropStep(rows, from, to),
+      itemBuilder: (context, i) {
+        final r = rows[i];
+        if (r.page case final page?) {
+          return KeyedSubtree(key: ValueKey(('page', page.arrival)), child: _pageHeading(context, page, r.number));
+        }
+        final s = r.step!;
+        final why = _journey.whyStepStays(s);
+        final Widget handle = why != null
+            ? Tooltip(
+                message: why,
+                child: Icon(Icons.lock_outline, size: 14, color: c.textMuted),
+              )
+            : ReorderableDragStartListener(
+                index: i,
+                enabled: canMove,
+                child: Tooltip(
+                  message: 'Drag to move it among this page\'s steps',
+                  child: MouseRegion(
+                    cursor: canMove ? SystemMouseCursors.grab : SystemMouseCursors.basic,
+                    child: Icon(Icons.drag_indicator,
+                        key: const Key('step-drag'), size: 16, color: canMove ? c.textSecondary : c.textMuted),
+                  ),
+                ),
+              );
+        final Widget row = s.isCapture
+            ? _captureRow(context, s, handle)
+            : _stepRow(context, s, numbers[s]!, editable: numbers[s]! > 1 && !_isRecording, handle: handle);
+        return KeyedSubtree(
+          key: ObjectKey(s),
+          child: why == null
+              ? row
+              : GestureDetector(
+                  supportedDevices: const {
+                    PointerDeviceKind.mouse,
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.stylus,
+                  },
+                  onPanStart: (_) => _snack(why),
+                  child: row,
+                ),
+        );
+      },
     );
   }
 
-  Widget _stepRow(BuildContext context, JourneyStep s, int number, {required bool editable}) {
+  /// A page's heading among the steps: its number and path.
+  Widget _pageHeading(BuildContext context, JourneyPage page, int number) {
+    final c = context.fuzz;
+    return Padding(
+      key: ValueKey('steps-page-$number'),
+      padding: EdgeInsets.only(top: number == 1 ? 0 : FuzzSpace.sm, bottom: 2),
+      child: Text('PAGE $number  ${_pathOf(page.url)}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: FuzzText.caption.copyWith(color: c.textMuted)),
+    );
+  }
+
+  Widget _stepRow(BuildContext context, JourneyStep s, int number,
+      {required bool editable, required Widget handle}) {
     final c = context.fuzz;
     final color = switch (s.status) {
       JourneyStepStatus.ok => c.textPrimary,
@@ -1072,6 +1240,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
                   Icon(Icons.error_outline, size: 16, color: c.dangerText),
                 if (s.status == JourneyStepStatus.notRun)
                   Text('not run', style: FuzzText.caption.copyWith(color: c.textMuted)),
+                const SizedBox(width: 6),
+                handle,
               ],
             ),
             if (s.error case final error?)
@@ -1203,7 +1373,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     );
   }
 
-  Widget _captureRow(BuildContext context, JourneyStep s) {
+  Widget _captureRow(BuildContext context, JourneyStep s, Widget handle) {
     final c = context.fuzz;
     final name = _journey.captureName(s);
     return Padding(
@@ -1222,6 +1392,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             icon: Icon(Icons.close, size: 14, color: c.textMuted),
             onPressed: _busy == null && !_saving ? () => _removeCapture(s) : null,
           ),
+          Padding(padding: const EdgeInsets.only(right: 4), child: handle),
         ],
       ),
     );
@@ -1444,6 +1615,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
 }
 
 enum _RecordPhase { opening, recording, stopping }
+
+/// A row of the steps panel: a page's heading, or one of its steps.
+typedef _StepsRow = ({JourneyPage? page, int number, JourneyStep? step});
 
 /// A recording in progress: its job, where the window is, and the steps it
 /// has written so far, by the engine's index.

@@ -267,6 +267,14 @@ Click a card to go back to that page. **Capture**, **Check text**, **Scroll**, *
 
 Links and buttons, **Test this form**, and **Record in a browser** go on from the last page only. An arrow marks the link the journey leaves an earlier page by. **Show the last page** goes back to where you were.
 
+### Moving pages and steps
+
+A page you went to with **Go to an address…** starts a group: that page and the pages you clicked on to from it. A group moves as one. Drag its first card to a gap between two groups, or use the arrows at the top of that card, which the Tab key also reaches. The start page and the pages clicked from it stay first. A page reached by a click shows a lock, because it stays right after the page it was clicked from. Dragging a card that can't move says why.
+
+Under **Show steps** the steps are listed page by page. Drag a step by its handle to put it somewhere else on its page. The step that goes on to the next page stays last, and **Start at** or **Go to** stays first, so those show a lock instead of a handle.
+
+After a move the journey replays, as it does after an edit, and a step that no longer works is marked. **Undo last step** puts the order back. A capture keeps its name wherever it moves.
+
 ### Recording in a browser
 
 **Record in a browser** opens a browser window that replays the journey so far, then records what you do there. Each link or button you click, field you fill, and choice you make joins the steps as you go, and so does a scroll that loads more. Each new page gets a capture.
@@ -279,7 +287,7 @@ A recording keeps the same rules as walking: a link to another site isn't follow
 
 ### Editing steps
 
-**Show steps** opens the list of every step in order. Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, the steps open with it in red and its page is selected, and the journey can't go on until you edit it, remove it, or undo.
+**Show steps** opens the list of every step in order, under the page each runs on. Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, the steps open with it in red and its page is selected, and the journey can't go on until you edit it, remove it, or undo.
 
 ### Saving a journey
 

@@ -34,6 +34,10 @@ class JourneyStep {
   /// For a capture: the page it shows, as it appears in the capture's name.
   final String? pageSlug;
 
+  /// For a capture: its number in its name, kept from the first move on, so
+  /// a capture keeps its name, and its baseline, wherever it goes.
+  int? number;
+
   JourneyStepStatus status = JourneyStepStatus.ok;
   String? error;
 
@@ -94,6 +98,48 @@ class JourneyPage {
     }
     return arrival.status;
   }
+
+  /// The steps that can be put in another order: all but the one that goes
+  /// on to the next page.
+  List<JourneyStep> get movable => [
+        for (final s in steps)
+          if (!identical(s, leaving)) s,
+      ];
+}
+
+/// The start, or a page the journey goes to by its address, with the pages
+/// clicked from it: they move as one, since each of those was reached from
+/// the page before it. The start's group stays first.
+class JourneyGroup {
+  const JourneyGroup({required this.pages, required this.from, required this.to});
+
+  final List<JourneyPage> pages;
+
+  /// Its steps in the journey: from [from] up to, not including, [to].
+  final int from;
+  final int to;
+
+  bool get isStart => from == 0;
+}
+
+/// Why [page] can't be moved on its own, or null when it starts a group
+/// that can. [number] is its place in the journey, from 1.
+String? whyPageStays(JourneyPage page, int number) {
+  if (page.isStart) return 'The journey starts here, so this page stays first.';
+  if (page.arrival.kind == 'visit') return null;
+  return 'Reached from page ${number - 1} by ${describeStep(page.arrival)}, '
+      'so it stays right after that page.';
+}
+
+/// A move, as it can be taken back: the order before it, and the captures'
+/// numbers then.
+class _Move {
+  _Move({required this.after, required this.order, required this.numbers});
+
+  /// The last action when it was made.
+  final int after;
+  final List<JourneyStep> order;
+  final Map<JourneyStep, int?> numbers;
 }
 
 /// A journey being built: a test whose flow crosses pages, walked one step at
@@ -139,11 +185,14 @@ class Journey {
   /// A number for the next user action's steps.
   int newAction() => ++_actions;
 
+  /// Moves that can be taken back, the last made last.
+  final List<_Move> _moves = [];
+
   /// The journey as the pages it goes through, in order.
   List<JourneyPage> get pages {
     final out = <JourneyPage>[];
     for (final (i, s) in steps.indexed) {
-      if (i == 0 || s.opened != null) {
+      if (i == 0 || s.opened != null || s.kind == 'visit') {
         if (i > 0 && s.kind != 'visit') out.last.steps.add(s);
         out.add(JourneyPage(arrival: s, steps: [], isStart: i == 0));
       } else {
@@ -159,6 +208,89 @@ class Journey {
     final all = pages;
     final i = all.indexWhere((p) => identical(p.arrival, page.arrival));
     return i < 0 || i == all.length - 1 ? steps.length : steps.indexOf(all[i + 1].arrival);
+  }
+
+  /// The pages in the groups that move as one: the start's first, then one
+  /// for each page the journey goes to by its address.
+  List<JourneyGroup> get groups {
+    final out = <JourneyGroup>[];
+    var current = <JourneyPage>[];
+    var from = 0;
+    for (final p in pages) {
+      if (!p.isStart && p.arrival.kind == 'visit') {
+        final at = steps.indexOf(p.arrival);
+        out.add(JourneyGroup(pages: current, from: from, to: at));
+        current = [];
+        from = at;
+      }
+      current.add(p);
+    }
+    if (current.isNotEmpty) out.add(JourneyGroup(pages: current, from: from, to: steps.length));
+    return out;
+  }
+
+  /// The page [step] is on: the one it opened when it is a visit, else the
+  /// one it runs on.
+  JourneyPage? pageOf(JourneyStep step) {
+    for (final p in pages) {
+      if (p.steps.contains(step) || (identical(p.arrival, step) && step.kind == 'visit')) return p;
+    }
+    return null;
+  }
+
+  /// Why [step] can't be moved within its page, or null when it can.
+  String? whyStepStays(JourneyStep step) {
+    if (identical(step, steps.firstOrNull)) return 'The journey starts here.';
+    if (step.kind == 'visit') {
+      return 'Go to opens its page, so it comes first there. To move the page, '
+          'use the arrows on its card above.';
+    }
+    final page = pageOf(step);
+    if (page != null && identical(page.leaving, step)) {
+      return 'This step goes on to the next page, so it stays last on its page.';
+    }
+    return null;
+  }
+
+  /// Moves the group at [from] so it becomes the group at [to]. The start's
+  /// group stays first. Answers whether anything moved.
+  bool moveGroup(int from, int to) {
+    final all = groups;
+    if (from < 1 || from >= all.length || to < 1 || to >= all.length || from == to) return false;
+    final slices = [for (final g in all) steps.sublist(g.from, g.to)];
+    slices.insert(to, slices.removeAt(from));
+    _remember();
+    steps
+      ..clear()
+      ..addAll(slices.expand((s) => s));
+    return true;
+  }
+
+  /// Moves [step] to place [to] among the steps of its page that can move.
+  /// Answers whether it moved.
+  bool moveStep(JourneyStep step, int to) {
+    if (whyStepStays(step) != null) return false;
+    final page = pageOf(step);
+    if (page == null) return false;
+    final movable = page.movable;
+    final from = movable.indexOf(step);
+    if (from < 0 || to < 0 || to >= movable.length || to == from) return false;
+    final first = steps.indexOf(movable.first);
+    _remember();
+    movable.insert(to, movable.removeAt(from));
+    steps.replaceRange(first, first + movable.length, movable);
+    return true;
+  }
+
+  /// Keeps the order for undo, and from now on each capture's number.
+  void _remember() {
+    _moves.add(_Move(
+      after: _actions,
+      order: List.of(steps),
+      numbers: {for (final s in steps) if (s.isCapture) s: s.number},
+    ));
+    final numbers = {for (final s in steps) if (s.isCapture) s: captureNumber(s)};
+    numbers.forEach((s, n) => s.number = n);
   }
 
   /// Forgets the pages the walk has shown: a closed walk's pictures are gone.
@@ -218,15 +350,25 @@ class Journey {
     return added;
   }
 
-  /// The capture's name: the journey's name, the capture's place among the
-  /// captures, and its page.
-  String captureName(JourneyStep capture) {
+  /// The capture's name: the journey's name, its number, and its page.
+  String captureName(JourneyStep capture) =>
+      fileSafeName('$name-${captureNumber(capture)}-${capture.pageSlug ?? 'page'}');
+
+  /// A capture's number: its place among the captures, or the number it
+  /// kept when the journey was put in another order. A capture added after
+  /// that counts on from the highest kept.
+  int captureNumber(JourneyStep capture) {
+    if (capture.number case final n?) return n;
+    var kept = 0;
+    for (final s in steps) {
+      if (s.isCapture && s.number != null && s.number! > kept) kept = s.number!;
+    }
     var n = 0;
     for (final s in steps) {
-      if (s.isCapture) n++;
+      if (s.isCapture && s.number == null) n++;
       if (identical(s, capture)) break;
     }
-    return fileSafeName('$name-$n-${capture.pageSlug ?? 'page'}');
+    return kept + n;
   }
 
   /// The steps as a test saves them.
@@ -241,14 +383,32 @@ class Journey {
     return i < 0 ? null : i;
   }
 
-  /// Removes the steps of the last action and answers them.
+  /// Takes back the last thing done: removes the steps of the last action,
+  /// or puts the order back as it was before the last move. Answers the
+  /// steps it removed or moved back.
   List<JourneyStep> undo() {
     if (steps.length <= 1) return const [];
     var last = 0;
     for (final s in steps.skip(1)) {
       if (s.action > last) last = s.action;
     }
+    if (_moves.isNotEmpty && _moves.last.after >= last) return _undoMove(_moves.removeLast());
     return removeAction(last);
+  }
+
+  List<JourneyStep> _undoMove(_Move move) {
+    final before = List.of(steps);
+    final present = before.toSet();
+    final known = move.order.toSet();
+    steps
+      ..clear()
+      ..addAll([for (final s in move.order) if (present.contains(s)) s])
+      ..addAll([for (final s in before) if (!known.contains(s)) s]);
+    move.numbers.forEach((s, n) => s.number = n);
+    return [
+      for (final (i, s) in before.indexed)
+        if (!identical(steps[i], s)) s,
+    ];
   }
 
   /// Removes every step added with [action] and answers them. The start is
