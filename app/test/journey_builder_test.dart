@@ -15,6 +15,7 @@ import 'package:fuzzmark_app/screens/journey_builder_screen.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
 import 'package:fuzzmark_app/screens/page_thumb.dart';
 import 'package:fuzzmark_app/screens/pages_section.dart';
+import 'package:fuzzmark_app/state/drafts.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
@@ -349,6 +350,7 @@ Future<_Engine> _open(
   JourneyIdea? idea,
   PagesByUrl pages = const {},
   bool steps = true,
+  Draft? draft,
 }) async {
   tester.view.physicalSize = const Size(1600, 1400);
   tester.view.devicePixelRatio = 1.0;
@@ -365,8 +367,9 @@ Future<_Engine> _open(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => JourneyBuilderScreen(
                   project: FuzzmarkProject.fromJson(_projectJson),
-                  startUrl: idea?.steps.first.url ?? start,
+                  startUrl: draft?.page ?? idea?.steps.first.url ?? start,
                   idea: idea,
+                  draft: draft,
                   pages: pages,
                   onClose: () => Navigator.of(context).pop(),
                   onProjectUpdated: (_) {},
@@ -397,6 +400,29 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
   await _settle(tester);
   await tester.pumpAndSettle();
 }
+
+/// Presses ⌘Z, or with [redo] ⇧⌘Z.
+Future<void> _undoKeys(WidgetTester tester, {bool redo = false}) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+  if (redo) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+  if (redo) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+  await tester.pump();
+  await _settle(tester);
+  await tester.pumpAndSettle();
+}
+
+/// Leaves the builder the way the sidebar or the breadcrumb does.
+Future<void> _leave(WidgetTester tester) async {
+  Navigator.of(tester.element(find.byType(JourneyBuilderScreen))).pop();
+  await tester.pump();
+  await _settle(tester);
+  await tester.pumpAndSettle();
+}
+
+List<Draft> _draftsLeft(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.text('open'))).read(draftsProvider).of(_projectPath);
 
 /// [text] in the list of steps.
 Finder _step(String text) =>
@@ -576,16 +602,16 @@ void main() {
     await _tapAndSettle(tester, find.byKey(const ValueKey('move-later-3')));
     expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha']);
     final replays = engine.paths('/rebuild').length;
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts'], reason: 'undo puts the order back');
     expect(engine.paths('/rebuild'), hasLength(replays + 1));
     expect(_lastRebuild(engine).where((s) => s.startsWith('home-journey')),
         ['home-journey-1-home', 'home-journey-2-posts', 'home-journey-3-alpha', 'home-journey-4-home', 'home-journey-5-posts']);
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha'], reason: 'each move in turn');
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts']);
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/'], reason: 'then the click before the moves');
   });
 
@@ -674,7 +700,7 @@ void main() {
     bool enabled(Finder f) => tester.widget<ButtonStyleButton>(f).enabled;
     expect(enabled(_add('Capture')), isFalse);
 
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_lastRebuild(engine), ['visit', 'alpha-journey-1-alpha', 'fill', 'interact']);
     expect(find.textContaining('the form was sent'), findsNothing);
     expect(enabled(_add('Capture')), isTrue);
@@ -743,7 +769,7 @@ void main() {
     await _goTo(tester, '/posts');
     expect(_step('Go to /posts'), findsOneWidget);
     expect(_step('capture: posts-journey-2-posts'), findsOneWidget);
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_step('Go to /posts'), findsNothing);
     expect(_step('capture: posts-journey-2-posts'), findsNothing);
     expect(_step('capture: posts-journey-1-posts'), findsOneWidget);
@@ -914,7 +940,7 @@ void main() {
     expect(_onCard(1, 'Read the posts'), findsOneWidget);
     expect(_listed('Read the posts'), findsOneWidget, reason: 'the page stays selected');
 
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_step('Scroll to the bottom'), findsNothing);
     expect(_step('capture: home-journey-2-home'), findsOneWidget);
 
@@ -993,7 +1019,7 @@ void main() {
     expect(find.text('You are here'), findsNothing);
     await _tapAndSettle(tester, _card(3));
     expect(find.byKey(const Key('page-not-shown')), findsOneWidget);
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_card(3), findsNothing);
     expect(_onCard(2, 'You are here'), findsOneWidget);
   });
@@ -1048,7 +1074,7 @@ void main() {
     final engine = await _open(tester, start: '$_site/posts/alpha');
     await _tapAndSettle(tester, find.text('Test this form'));
     await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(find.byKey(const Key('journey-variants')), findsNothing);
     expect(_step('Click "Post comment"'), findsNothing);
     await _tapAndSettle(tester, find.text('Save'));
@@ -1115,7 +1141,7 @@ void main() {
     await _open(tester, idea: _idea(), engine: engine);
     expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
     expect(_step('This step could not run: no .post-1 a'), findsOneWidget);
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_step('Click "Alpha"'), findsNothing);
     expect(find.text('3  > you are here (/posts)'), findsOneWidget);
   });
@@ -1176,7 +1202,7 @@ void main() {
     expect(_step('Click "Alpha"'), findsOneWidget);
     expect(_step('capture: home-journey-3-alpha'), findsOneWidget);
 
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     await tester.tap(_listed('Alpha'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('The 1st item of the list, every run'));
@@ -1248,7 +1274,7 @@ void main() {
   testWidgets('undo takes a click with its capture and replays the rest', (tester) async {
     final engine = await _open(tester);
     await _toPosts(tester);
-    await _tapAndSettle(tester, find.text('Undo last step'));
+    await _tapAndSettle(tester, find.text('Undo'));
     expect(_step('Click "Read the posts"'), findsNothing);
     expect(_step('capture: home-journey-2-posts'), findsNothing);
     expect(engine.paths('/rebuild'), hasLength(1));
@@ -1433,7 +1459,7 @@ void main() {
     expect(enabled(find.byKey(const Key('add-Scroll'))), isFalse);
     expect(enabled(find.byKey(const Key('add-Test this form'))), isFalse);
     expect(enabled(find.byKey(const Key('record'))), isFalse);
-    expect(enabled(find.ancestor(of: find.text('Undo last step'), matching: find.bySubtype<TextButton>())), isFalse);
+    expect(enabled(find.ancestor(of: find.text('Undo'), matching: find.bySubtype<TextButton>())), isFalse);
 
     await _tapAndSettle(tester, find.text('Stop recording'));
     expect(engine.paths('/done'), ['/api/jobs/rec1/done']);
@@ -1526,6 +1552,11 @@ void main() {
     expect(find.textContaining('capture: home-journey-2'), findsNothing);
     expect(engine.paths('/rebuild'), isEmpty, reason: 'the walk never moved');
     expect(find.text('2  > you are here (/)'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+
+    await _tapAndSettle(tester, find.text('Undo'));
+    expect(_step('Click "Read the posts"'), findsOneWidget, reason: 'what was discarded comes back');
+    expect(engine.paths('/rebuild'), hasLength(1), reason: 'and the walk catches up with it');
   });
 
   testWidgets('a recording the engine refuses says why', (tester) async {
@@ -1556,6 +1587,107 @@ void main() {
     await _settle(tester);
     expect(find.text('open'), findsOneWidget);
     expect(engine.paths('/cancel'), ['/api/jobs/rec1/cancel']);
+  });
+
+  testWidgets('leaving asks nothing and keeps the journey, which opens again as it was', (tester) async {
+    await _open(tester);
+    await _tapAndSettle(tester, _listed('Read the posts'));
+    await _tapAndSettle(tester, _add('Capture'));
+    await _leave(tester);
+    expect(find.text('open'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    final draft = _draftsLeft(tester).single;
+    expect(draft.kind, DraftKind.journey);
+    expect(draft.title, 'home-journey');
+
+    final engine = await _open(tester, draft: draft);
+    expect(engine.paths('/rebuild'), hasLength(1));
+    expect(_step('Click "Read the posts"'), findsOneWidget);
+    expect(_onCard(2, 'Posts'), findsOneWidget);
+    await _tapAndSettle(tester, _add('Scroll'));
+    await _tapAndSettle(tester, find.text('Save'));
+    expect((engine.saved!['flow'] as List).map((s) => (s as Map)['kind']),
+        ['visit', 'capture', 'interact', 'capture', 'capture', 'scroll']);
+    await _tapAndSettle(tester, find.text('Back to project'));
+    expect(_draftsLeft(tester), isEmpty, reason: 'a saved journey is no draft');
+  });
+
+  testWidgets('a journey not changed, or put back as it was, leaves no draft', (tester) async {
+    await _open(tester);
+    await _leave(tester);
+    expect(_draftsLeft(tester), isEmpty);
+
+    await _open(tester);
+    await _tapAndSettle(tester, _listed('Read the posts'));
+    await _tapAndSettle(tester, find.text('Undo'));
+    await _leave(tester);
+    expect(_draftsLeft(tester), isEmpty);
+  });
+
+  testWidgets('leaving while recording keeps what it recorded', (tester) async {
+    final engine = await _recording(tester);
+    await _emit(tester, engine, [
+      {
+        'event': 'step_recorded',
+        'index': 0,
+        'step': {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+        'target': 'Read the posts',
+      },
+      {'event': 'page_changed', 'url': '$_site/posts'},
+    ]);
+    await _leave(tester);
+    final steps = (_draftsLeft(tester).single.data['steps'] as List).cast<Map>();
+    expect(steps.map((s) => (s['step'] as Map)['kind']), ['visit', 'capture', 'interact', 'capture']);
+  });
+
+  testWidgets('undo and redo cover an edit and a removal, from the keyboard too', (tester) async {
+    final engine = await _open(tester, start: '$_site/posts/alpha');
+    await _tapAndSettle(tester, _listed('Your name'));
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Ada');
+    await _tapAndSettle(tester, find.text('Fill'));
+    await _tapAndSettle(tester, _step('Fill "Your name" with "Ada"'));
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Grace');
+    await _tapAndSettle(tester, find.text('Apply'));
+    expect(_step('Fill "Your name" with "Grace"'), findsOneWidget);
+
+    await _undoKeys(tester);
+    expect(_step('Fill "Your name" with "Ada"'), findsOneWidget, reason: 'the edit, not the step');
+    final replayed = engine.requests.lastWhere((r) => r.$1.endsWith('/rebuild')).$2['steps'] as List;
+    expect((replayed[2] as Map)['value'], 'Ada', reason: 'the page is walked again');
+    await _undoKeys(tester, redo: true);
+    expect(_step('Fill "Your name" with "Grace"'), findsOneWidget);
+
+    await _tapAndSettle(tester, _step('Fill "Your name" with "Grace"'));
+    await _tapAndSettle(tester, find.text('Remove step'));
+    expect(_step('Fill "Your name" with "Grace"'), findsNothing);
+    await _undoKeys(tester);
+    expect(_step('Fill "Your name" with "Grace"'), findsOneWidget);
+
+    final replays = engine.paths('/rebuild').length;
+    await tester.tap(find.widgetWithText(TextField, 'Journey name'));
+    await tester.pump();
+    await _undoKeys(tester);
+    expect(_step('Fill "Your name" with "Grace"'), findsOneWidget, reason: 'in a text field ⌘Z is the field\'s');
+    expect(engine.paths('/rebuild'), hasLength(replays));
+  });
+
+  testWidgets('a step of a form\'s test says what goes with it, and undo brings it all back', (tester) async {
+    await _open(tester, start: '$_site/posts/alpha');
+    await _tapAndSettle(tester, _add('Test this form'));
+    await _tapAndSettle(tester, find.descendant(of: find.byType(AlertDialog), matching: find.byType(FilledButton)));
+    expect(find.byKey(const Key('journey-variants')), findsOneWidget);
+    await _tapAndSettle(tester, _step('Fill "Your name" with "Ada Lovelace"'));
+    expect(
+      tester.widget<Text>(find.byKey(const Key('also-removed'))).data,
+      'This step is part of the form\'s test. Removing it removes the whole test: '
+      'its 3 steps, its capture and its 2 variants.',
+    );
+    await _tapAndSettle(tester, find.text('Remove the form\'s test'));
+    expect(find.byKey(const Key('journey-variants')), findsNothing);
+    await _tapAndSettle(tester, find.text('Undo'));
+    expect(find.byKey(const Key('journey-variants')), findsOneWidget);
+    expect(_step('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
   });
 
   testWidgets('a page offers to start a journey there', (tester) async {

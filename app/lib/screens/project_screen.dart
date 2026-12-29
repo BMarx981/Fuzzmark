@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../state/drafts.dart';
 import '../state/providers.dart';
 import '../state/scan_controller.dart';
 import '../help/help.dart';
@@ -11,6 +12,7 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
 import 'journey_builder_screen.dart';
+import 'drafts_section.dart';
 import 'jump_dialog.dart';
 import 'login_panel.dart';
 import 'next_up_section.dart';
@@ -334,7 +336,24 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     _showSnack('Login saved. Re-scan to reach the pages behind it.');
   }
 
+  /// Asks first: a removed login can't be put back, only made again.
   Future<void> _removeLogin() async {
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove the saved login?'),
+        content: const Text('Scans and tests will open the site logged out. '
+            'To get it back, you log in again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove login'),
+          ),
+        ],
+      ),
+    );
+    if (remove != true || !mounted) return;
     try {
       final updated = await ref.read(apiProvider).clearLogin(_project.path);
       if (mounted) setState(() => _project = updated);
@@ -368,22 +387,23 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     _refreshNext();
   }
 
-  /// Opens the journey builder on [page], on [idea]'s steps, or on the
-  /// site's base URL.
-  Future<void> _openJourneyBuilder({ScannedPage? page, JourneyIdea? idea}) async {
+  /// Opens the journey builder on [page], on [idea]'s steps, on a [draft]
+  /// left unsaved, or on the site's base URL.
+  Future<void> _openJourneyBuilder({ScannedPage? page, JourneyIdea? idea, Draft? draft}) async {
     final scan = _project.scan == null
         ? null
         : ref.read(savedScanProvider(_project.path)).valueOrNull;
     await _frame.push(
       FrameRoute.item(
         section: () => FrameSection.journeys,
-        label: idea?.title ?? 'New journey',
+        label: draft?.title ?? idea?.title ?? 'New journey',
         help: HelpTopic.journeyBuilder,
         working: true,
         builder: (_) => JourneyBuilderScreen(
           project: _project,
-          startUrl: idea?.steps.first.url ?? page?.url ?? _project.baseUrl,
+          startUrl: draft?.page ?? idea?.steps.first.url ?? page?.url ?? _project.baseUrl,
           idea: idea,
+          draft: draft,
           pages: {for (final p in scan?.pages ?? const <ScannedPage>[]) p.url: p},
           onClose: _frame.close,
           onProjectUpdated: _contentUpdated,
@@ -402,6 +422,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     String? pageUrl,
     bool fromForm = false,
     String? form,
+    Draft? draft,
   }) async {
     await _frame.push(
       FrameRoute.item(
@@ -414,6 +435,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           initialPageUrl: pageUrl ?? page?.url,
           startFromForm: fromForm,
           startForm: form,
+          draft: draft,
           onClose: _frame.close,
           onProjectUpdated: _contentUpdated,
           onRunTest: (testPath) => _openResults(testPath, start: ResultsStart.run),
@@ -644,6 +666,23 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       _button('New test', Icons.add, _project.scan == null ? null : _openTestBuilder,
           filled: filled);
 
+  /// What was left unsaved, of one [kind] or of both.
+  Widget _drafts(WidgetRef ref, [DraftKind? kind]) => DraftsSection(
+        drafts: ref.watch(draftsProvider).of(_project.path, kind),
+        onOpen: (d) => d.kind == DraftKind.journey
+            ? _openJourneyBuilder(draft: d)
+            : _openTestBuilder(draft: d),
+        onRemove: (d) {
+          final drafts = ref.read(draftsProvider)..drop(d.id);
+          _frame.messenger
+            ..clearSnackBars()
+            ..showSnackBar(SnackBar(
+              content: Text('Threw away the draft of ${d.title}.'),
+              action: SnackBarAction(label: 'Undo', onPressed: () => drafts.keep(d)),
+            ));
+        },
+      );
+
   /// What the engine says of each test; null until it has answered.
   List<ProjectTestFacts>? _allFacts(WidgetRef ref) =>
       ref.watch(nextUpProvider(_project.path)).valueOrNull?.tests;
@@ -700,6 +739,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       ),
       ..._scanError(scanState),
       const SizedBox(height: FuzzSpace.xl),
+      _drafts(ref),
       if (!scanned) ...[
         _noScan(scanState),
         const SizedBox(height: FuzzSpace.md),
@@ -755,6 +795,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     final tests = _project.tests.where((t) => !journeys.contains(t)).toList();
     return [
       _head('Tests', [_newTestButton()]),
+      _drafts(ref, DraftKind.test),
       if (tests.isEmpty) _noTests() else _table(ref, tests),
     ];
   }
@@ -765,6 +806,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     ];
     return [
       _head('Journeys', [_newJourneyButton(filled: true)]),
+      _drafts(ref, DraftKind.journey),
       if (journeys.isEmpty)
         const FuzzStateCard(
           kind: FuzzStateKind.empty,

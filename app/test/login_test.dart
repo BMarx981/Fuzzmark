@@ -150,6 +150,15 @@ void main() {
     expect(find.text('Login saved'), findsOneWidget);
     await tester.tap(find.text('Remove'));
     await _settle(tester);
+    expect(find.text('Remove the saved login?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _settle(tester);
+    expect(find.text('Login saved'), findsOneWidget);
+    expect(engine.paths, isNot(contains('/api/projects/login/clear')));
+    await tester.tap(find.text('Remove'));
+    await _settle(tester);
+    await tester.tap(find.text('Remove login'));
+    await _settle(tester);
     expect(engine.paths.where((p) => p != '/api/projects/next'), ['/api/projects/login/clear']);
     expect(find.text('Not logged in'), findsOneWidget);
   });

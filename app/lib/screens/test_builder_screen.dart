@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../state/drafts.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
@@ -11,6 +15,7 @@ import 'form_choice_dialog.dart';
 import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'project_sidebar.dart' show pathOf;
+import 'undo_keys.dart';
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
   const TestBuilderScreen({
@@ -23,6 +28,7 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
     this.returnLabel = 'Back to project',
     this.startFromForm = false,
     this.startForm,
+    this.draft,
   });
 
   final FuzzmarkProject project;
@@ -36,6 +42,10 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
   /// with several forms does not ask. If the page no longer has it, the
   /// builder asks as usual.
   final String? startForm;
+
+  /// A test left before it was saved: the builder opens on its page with
+  /// everything it held.
+  final Draft? draft;
 
   /// The page to start on, as if the user had picked it from the list.
   final String? initialPageUrl;
@@ -54,7 +64,8 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
   ConsumerState<TestBuilderScreen> createState() => _TestBuilderScreenState();
 }
 
-class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
+class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
+    with UndoKeys<TestBuilderScreen> {
   final _pagesScroll = ScrollController();
   List<ScannedPage>? _pages;
   ScannedPage? _selectedPage;
@@ -102,11 +113,218 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   /// The starter test the builder started from, if it did.
   StarterTest? _starter;
 
+  late final Drafts _drafts = ref.read(draftsProvider);
+
+  /// The test as its page opened it, before the user changed anything; null
+  /// until the page has been read.
+  Map<String, dynamic>? _untouched;
+
+  /// The test as last looked at, as a snapshot and as text.
+  Map<String, dynamic>? _seen;
+  String _seenText = '';
+
+  /// The test before each change, the latest last, and after each one taken
+  /// back.
+  final List<Map<String, dynamic>> _past = [];
+  final List<Map<String, dynamic>> _future = [];
+  static const _maxPast = 200;
+
+  /// The text field being typed in, so a run of typing is one change.
+  String? _typing;
+  String? _typed;
+
+  /// Whether the page opened with a draft, and what of it the page no longer
+  /// has a field for.
+  bool _resumed = false;
+  int _leftOut = 0;
+
+  bool _saved = false;
+
   @override
   void initState() {
     super.initState();
     _loadPages();
   }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _noteChange();
+  }
+
+  /// Everything the user can set, as a draft and Undo keep it.
+  Map<String, dynamic> _snapshot() => {
+        'values': {for (final e in _values.entries) if (e.value.text.isNotEmpty) e.key: e.value.text},
+        'toggles': {for (final f in _fields) f.selector: ?_toggles[f.selector]},
+        'selects': {for (final f in _fields) f.selector: ?_selects[f.selector]},
+        'unique': _unique.toList()..sort(),
+        'novalidate': _novalidate,
+        'ctas': [for (final c in _ctas) if (_selectedCtas.contains(c.selector)) c.selector],
+        if (_expectSelector != null)
+          'expect': {
+            'selector': _expectSelector,
+            'outcome': _expectOutcome,
+            'value': _expectValue,
+          },
+        'checks': [for (final c in _checks) {'check': c.check, 'input': c.input.text}],
+        'variants': [for (final v in _variants) v.toJson()],
+      };
+
+  /// Sets everything [snapshot] holds. What belongs to a field, button, or
+  /// link the page doesn't have is left out and counted.
+  void _apply(Map<String, dynamic> snapshot) {
+    var left = 0;
+    final fields = {for (final f in _fields) f.selector};
+    final ctas = {for (final c in _ctas) c.selector};
+    Map<String, String> settings(String key) => {
+          for (final e in (snapshot[key] as Map).entries)
+            if (fields.contains(e.key)) e.key as String: e.value as String else ...() {
+              left++;
+              return const <String, String>{};
+            }(),
+        };
+    final values = settings('values');
+    for (final e in _values.entries) {
+      final text = values[e.key] ?? '';
+      if (e.value.text != text) e.value.text = text;
+    }
+    _toggles
+      ..clear()
+      ..addAll(settings('toggles'));
+    _selects
+      ..clear()
+      ..addAll(settings('selects'));
+    _unique
+      ..clear()
+      ..addAll((snapshot['unique'] as List).cast<String>().where(fields.contains));
+    _novalidate = snapshot['novalidate'] as bool;
+    final picked = (snapshot['ctas'] as List).cast<String>();
+    left += picked.where((c) => !ctas.contains(c)).length;
+    _selectedCtas
+      ..clear()
+      ..addAll(picked.where(ctas.contains));
+    final expect = snapshot['expect'] as Map?;
+    _expectSelector = fields.contains(expect?['selector']) ? expect!['selector'] as String : null;
+    _expectOutcome = expect?['outcome'] as String?;
+    _expectValue = expect?['value'] as String?;
+    for (final check in _checks) {
+      check.input.dispose();
+    }
+    _checks
+      ..clear()
+      ..addAll([
+        for (final raw in (snapshot['checks'] as List).cast<Map>())
+          _CheckDraft()
+            ..check = raw['check'] as String
+            ..input.text = raw['input'] as String,
+      ]);
+    for (final v in _variants) {
+      v.value.dispose();
+    }
+    _variants.clear();
+    for (final raw in (snapshot['variants'] as List).cast<Map>()) {
+      if (fields.contains(raw['selector'])) {
+        _variants.add(_VariantDraft.fromJson(raw.cast<String, dynamic>()));
+      } else {
+        left++;
+      }
+    }
+    _leftOut = left;
+  }
+
+  /// After any change to the test: keeps the test before it for Undo, and
+  /// the test as it is as a draft, so leaving the builder, or quitting,
+  /// loses nothing and asks nothing.
+  void _noteChange() {
+    final typing = _typing;
+    _typing = null;
+    final seen = _seen;
+    if (seen == null || _extracting || _saving || _saved) return;
+    final now = _snapshot();
+    final text = jsonEncode(now);
+    if (text == _seenText) return;
+    if (typing == null || typing != _typed) {
+      _past.add(seen);
+      if (_past.length > _maxPast) _past.removeAt(0);
+    }
+    _typed = typing;
+    _future.clear();
+    _look(now, text);
+  }
+
+  void _look(Map<String, dynamic> now, String text) {
+    _seen = now;
+    _seenText = text;
+    _keepDraft();
+  }
+
+  bool get _changed => _seen != null && _seenText != jsonEncode(_untouched);
+
+  String _draftId(ScannedPage page) =>
+      'test-${widget.project.path}-${page.url}-${_starter?.form ?? ''}';
+
+  void _keepDraft() {
+    final page = _selectedPage;
+    if (page == null) return;
+    if (!_changed) {
+      _drafts.drop(_draftId(page));
+      return;
+    }
+    _drafts.keep(Draft(
+      id: _draftId(page),
+      kind: DraftKind.test,
+      projectPath: widget.project.path,
+      title: _starter?.name ?? _defaultName(page),
+      page: page.url,
+      form: _starter?.form,
+      data: {..._seen!, 'from': _untouched, 'starter': ?_starter?.toJson()},
+      at: DateTime.now(),
+      secrets: [for (final f in _fields) if (f.type == 'password') f.selector],
+    ));
+  }
+
+  /// Takes the test as it stands as the one the page opened with, or with
+  /// [draft] carries on from what was left.
+  void _begin([Draft? draft]) {
+    _past.clear();
+    _future.clear();
+    _typed = null;
+    _resumed = draft != null;
+    if (draft == null) {
+      _untouched = _snapshot();
+    } else {
+      if (draft.data['starter'] case final Map<String, dynamic> starter) {
+        _starter = StarterTest.fromJson(starter);
+        _offerSubmit(_starter!);
+      }
+      _apply(draft.data['from'] as Map<String, dynamic>);
+      _untouched = _snapshot();
+      _apply(draft.data);
+    }
+    final now = _snapshot();
+    _look(now, jsonEncode(now));
+  }
+
+  bool get _canUndo => _seen != null && !_extracting && !_saving;
+
+  @override
+  VoidCallback? get onUndo => _canUndo && _past.isNotEmpty ? () => _swap(_past, _future) : null;
+
+  @override
+  VoidCallback? get onRedo => _canUndo && _future.isNotEmpty ? () => _swap(_future, _past) : null;
+
+  void _swap(List<Map<String, dynamic>> from, List<Map<String, dynamic>> to) {
+    super.setState(() {
+      to.add(_seen!);
+      final then = from.removeLast();
+      _apply(then);
+      _typed = null;
+      _look(then, jsonEncode(then));
+    });
+  }
+
+  /// Puts the test back as the page opens it. Undo brings the work back.
+  void _startOver() => setState(() => _apply(_untouched!));
 
   @override
   void dispose() {
@@ -375,9 +593,18 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
   }
 
   void _startOnInitialPage(List<ScannedPage> pages) {
-    final index = pages.indexWhere((p) => p.url == widget.initialPageUrl);
-    if (index < 0) return;
-    _pickPage(pages[index]);
+    final draft = widget.draft;
+    final index = pages.indexWhere((p) => p.url == (draft?.page ?? widget.initialPageUrl));
+    if (index < 0) {
+      if (draft != null) {
+        _pickPage(
+          ScannedPage(url: draft.page, depth: 0, title: null, error: null, ctas: const []),
+          draft: draft,
+        );
+      }
+      return;
+    }
+    _pickPage(pages[index], draft: draft);
     // Rows are equally tall, so scrolling as far through the list as the page
     // is brings its row into view.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -388,10 +615,23 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     });
   }
 
-  Future<void> _pickPage(ScannedPage page) async {
+  /// Reads [page] and opens on what was left there, if anything was. The
+  /// page before keeps its own draft.
+  Future<void> _pickPage(ScannedPage page, {Draft? draft}) async {
     setState(() {
       _selectedPage = page;
       _extracting = true;
+      _seen = null;
+      _untouched = null;
+      _resumed = false;
+      _leftOut = 0;
+      _past.clear();
+      _future.clear();
+      _novalidate = false;
+      for (final check in _checks) {
+        check.input.dispose();
+      }
+      _checks.clear();
       _starter = null;
       _fields = const [];
       _suggestions = const {};
@@ -437,15 +677,27 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           _values[f.selector] = TextEditingController();
         }
       });
-      if (widget.startFromForm && page.url == widget.initialPageUrl && fields.isNotEmpty) {
-        await _loadStarter(page);
+      final fromForm =
+          draft == null && widget.startFromForm && page.url == widget.initialPageUrl;
+      final left = draft ??
+          _drafts.testOn(widget.project.path, page.url,
+              form: fromForm ? widget.startForm : null, anyForm: fromForm);
+      if (left != null) {
+        super.setState(() => _begin(left));
+        return;
       }
+      if (fromForm && fields.isNotEmpty) await _loadStarter(page);
     } on EngineApiException catch (e) {
       _setError(e.message);
     } catch (e) {
       _setError(e.toString());
     } finally {
-      if (mounted) setState(() => _extracting = false);
+      if (mounted) {
+        super.setState(() {
+          if (_seen == null && (_fields.isNotEmpty || _ctas.isNotEmpty)) _begin();
+          _extracting = false;
+        });
+      }
     }
   }
 
@@ -480,6 +732,22 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     setState(() => _applyStarter(draft));
   }
 
+  /// Lists [draft]'s submit button when the scan's buttons and links don't.
+  void _offerSubmit(StarterTest draft) {
+    final selector = draft.submitSelector;
+    if (selector == null || _ctas.any((c) => c.selector == selector)) return;
+    _ctas = [
+      ..._ctas,
+      ExtractedCta(
+        selector: selector,
+        kind: 'button',
+        label: draft.submitLabel,
+        href: null,
+        disabled: false,
+      ),
+    ];
+  }
+
   /// Sets the control values, the submit, and the variants of [draft]. A
   /// step or variant for a field this page's fields don't have is left out.
   void _applyStarter(StarterTest draft) {
@@ -498,18 +766,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
           case 'check' when bySelector.containsKey(selector):
             _toggles[selector] = 'check';
           case 'click':
-            if (!_ctas.any((c) => c.selector == selector)) {
-              _ctas = [
-                ..._ctas,
-                ExtractedCta(
-                  selector: selector,
-                  kind: 'button',
-                  label: draft.submitLabel,
-                  href: null,
-                  disabled: false,
-                ),
-              ];
-            }
+            _offerSubmit(draft);
             _selectedCtas.add(selector);
         }
       }
@@ -625,6 +882,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         test: test,
         filename: draft.filename.isEmpty ? null : draft.filename,
       );
+      _saved = true;
+      _drafts.drop(_draftId(page));
       if (!mounted) return;
       widget.onProjectUpdated(saved.project);
       setState(() => _saving = false);
@@ -767,6 +1026,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         ),
       );
     }
+    final drafted = {
+      for (final d in ref.watch(draftsProvider).of(widget.project.path, DraftKind.test)) d.page,
+    };
     return ListView.separated(
       controller: _pagesScroll,
       itemCount: pages.length,
@@ -801,7 +1063,19 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
               style:
                   FuzzText.mono.copyWith(color: c.textMuted, fontSize: 11),
             ),
-            trailing: p.ctas.isEmpty ? null : _ctaBadge(context, p.ctas.length),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (drafted.contains(p.url)) ...[
+                  Tooltip(
+                    message: 'Not saved yet: picking the page brings it back',
+                    child: Text('Draft', style: FuzzText.caption.copyWith(color: c.accentText)),
+                  ),
+                  const SizedBox(width: FuzzSpace.sm),
+                ],
+                if (p.ctas.isNotEmpty) _ctaBadge(context, p.ctas.length),
+              ],
+            ),
             enabled: !_extracting && !_saving,
             onTap: () => _pickPage(p),
           ),
@@ -847,7 +1121,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
       );
     }
     final children = <Widget>[];
-    if (_starter case final starter?) {
+    if (_resumed && _changed) {
+      children
+        ..add(_resumedNote(context))
+        ..add(const SizedBox(height: 16));
+    } else if (_starter case final starter?) {
       children
         ..add(_starterNote(context, starter))
         ..add(const SizedBox(height: 16));
@@ -861,7 +1139,25 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
     }
     if (_variants.isNotEmpty) {
       children.add(const SizedBox(height: 20));
-      children.add(_sectionHeader(context, 'Variants (${_variants.length})'));
+      children.add(Row(
+        children: [
+          _sectionHeader(context, 'Variants (${_variants.length})'),
+          const Spacer(),
+          if (_variants.length > 1)
+            TextButton(
+              key: const Key('remove-variants'),
+              onPressed: _saving
+                  ? null
+                  : () => setState(() {
+                        for (final v in _variants) {
+                          v.value.dispose();
+                        }
+                        _variants.clear();
+                      }),
+              child: const Text('Remove all'),
+            ),
+        ],
+      ));
       children.add(const SizedBox(height: 4));
       children.add(Text(
         'The field values above are the control: values the form accepts. '
@@ -1098,7 +1394,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                         onPressed: () => setState(() => controller.clear()),
                       ),
               ),
-              onChanged: (_) => setState(() => _onValueEdited(field.selector)),
+              onChanged: (_) {
+                _typing = 'value-${field.selector}';
+                setState(() => _onValueEdited(field.selector));
+              },
             ),
             if (_variants.isEmpty) ...[
               const SizedBox(height: 6),
@@ -1288,7 +1587,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             isDense: true,
             hintText: '(empty)',
           ),
-          onChanged: (_) => setState(v.onValueEdited),
+          onChanged: (_) {
+            _typing = 'variant-${v.id}';
+            setState(v.onValueEdited);
+          },
         ),
         if (v.value.text.contains(payloadPlaceholder))
           Tooltip(
@@ -1494,6 +1796,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                           isDense: true,
                           hintText: hint,
                         ),
+                        onChanged: (_) {
+                          _typing = 'check-${_checks.indexOf(check)}';
+                          setState(() {});
+                        },
                       ),
           ),
           IconButton(
@@ -1505,6 +1811,40 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
                       _checks.remove(check);
                       check.input.dispose();
                     }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Says the test was brought back, with the way to begin again.
+  Widget _resumedNote(BuildContext context) {
+    final c = context.fuzz;
+    return Container(
+      key: const Key('resumed-note'),
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+      decoration: BoxDecoration(
+        color: c.surface1,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              [
+                'Picked up where you left off.',
+                if (_leftOut > 0)
+                  '${_leftOut == 1 ? '1 setting was' : '$_leftOut settings were'} left out: '
+                      'the page no longer has what they were for.',
+              ].join(' '),
+              style: FuzzText.body.copyWith(color: c.textSecondary),
+            ),
+          ),
+          TextButton(
+            key: const Key('start-over'),
+            onPressed: _saving ? null : _startOver,
+            child: const Text('Start over'),
           ),
         ],
       ),
@@ -1560,8 +1900,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
         border: Border(top: BorderSide(color: c.border, width: 0.5)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
+      child: LayoutBuilder(builder: (context, box) => Row(
         children: [
+          if (_seen != null) ...[
+            UndoButtons(onUndo: onUndo, onRedo: onRedo, compact: box.maxWidth < 1040),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: Text(
               summary,
@@ -1607,7 +1951,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen> {
             label: const Text('Save test'),
           ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -1685,6 +2029,24 @@ class _VariantDraft {
     this.group,
   })  : value = TextEditingController(text: value),
         _expectValue = value;
+
+  factory _VariantDraft.fromJson(Map<String, dynamic> json) => _VariantDraft(
+        id: json['id'] as String,
+        selector: json['selector'] as String,
+        value: json['value'] as String,
+        expect: json['expect'] as String?,
+        kind: json['kind'] as String,
+        group: json['group'] as String?,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'selector': selector,
+        'value': value.text,
+        'expect': ?expect,
+        'kind': kind,
+        'group': ?group,
+      };
 
   final String id;
   final String selector;

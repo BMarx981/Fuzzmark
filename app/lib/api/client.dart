@@ -800,6 +800,18 @@ class StarterTest {
   List<Map<String, dynamic>> get variants =>
       (test['variants'] as List? ?? const []).whereType<Map<String, dynamic>>().toList(growable: false);
 
+  /// As [StarterTest.fromJson] reads it.
+  Map<String, dynamic> toJson() => {
+        'form': form,
+        'name': name,
+        'capture': capture,
+        'test': test,
+        'submit': {'selector': submitSelector, 'label': submitLabel},
+        'submits': submits,
+        'left_out': {'needs_novalidate': leftOutNeedsNovalidate, 'over_cap': leftOutOverCap},
+        'note': note,
+      };
+
   factory StarterTest.fromJson(Map<String, dynamic> json) {
     final submit = json['submit'] as Map<String, dynamic>?;
     final leftOut = json['left_out'] as Map<String, dynamic>? ?? const {};

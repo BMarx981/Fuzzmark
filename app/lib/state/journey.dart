@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show listEquals;
+
 import '../api/client.dart';
 
 /// How a step fared the last time the walk ran it.
@@ -131,15 +135,22 @@ String? whyPageStays(JourneyPage page, int number) {
       'so it stays right after that page.';
 }
 
-/// A move, as it can be taken back: the order before it, and the captures'
-/// numbers then.
-class _Move {
-  _Move({required this.after, required this.order, required this.numbers});
+/// A journey as it stood before a change, so the change can be taken back.
+class _Moment {
+  _Moment({required this.steps, required this.states, required this.variants});
 
-  /// The last action when it was made.
-  final int after;
-  final List<JourneyStep> order;
-  final Map<JourneyStep, int?> numbers;
+  final List<JourneyStep> steps;
+
+  /// Each step's own state then: its saved form, its number, and the page it
+  /// opened.
+  final List<({String step, int? number, String? opened})> states;
+  final Map<int, List<Map<String, dynamic>>> variants;
+
+  bool same(_Moment other) =>
+      listEquals(steps, other.steps) &&
+      listEquals([for (final s in states) (s.step, s.number)],
+          [for (final s in other.states) (s.step, s.number)]) &&
+      jsonEncode([...variants.values]) == jsonEncode([...other.variants.values]);
 }
 
 /// A journey being built: a test whose flow crosses pages, walked one step at
@@ -182,11 +193,116 @@ class Journey {
     return added.length - kept.length;
   }
 
-  /// A number for the next user action's steps.
-  int newAction() => ++_actions;
+  /// A number for the next user action's steps. What the action changes can
+  /// be taken back with [undo].
+  int newAction() {
+    record();
+    return ++_actions;
+  }
 
-  /// Moves that can be taken back, the last made last.
-  final List<_Move> _moves = [];
+  /// The journey before each change, the latest last, and after each one
+  /// taken back.
+  final List<_Moment> _past = [];
+  final List<_Moment> _future = [];
+  static const _maxPast = 200;
+
+  _Moment _now() => _Moment(
+        steps: List.of(steps),
+        states: [
+          for (final s in steps) (step: jsonEncode(s.step), number: s.number, opened: s.opened),
+        ],
+        variants: {for (final e in variants.entries) e.key: List.of(e.value)},
+      );
+
+  void _restore(_Moment m) {
+    steps
+      ..clear()
+      ..addAll(m.steps);
+    for (final (i, s) in m.steps.indexed) {
+      s
+        ..step = (jsonDecode(m.states[i].step) as Map).cast<String, dynamic>()
+        ..number = m.states[i].number
+        ..opened = m.states[i].opened;
+    }
+    variants
+      ..clear()
+      ..addAll({for (final e in m.variants.entries) e.key: List.of(e.value)});
+  }
+
+  /// Keeps the journey as it is, before a change to it. The start is never
+  /// taken back, so nothing is kept before it.
+  void record() {
+    if (steps.isEmpty) return;
+    _past.add(_now());
+    if (_past.length > _maxPast) _past.removeAt(0);
+    _future.clear();
+  }
+
+  /// Puts the journey back as it was at the last [record], as if the change
+  /// had not been tried.
+  void revert() {
+    if (_past.isNotEmpty) _restore(_past.removeLast());
+  }
+
+  /// Takes back the last change: an added or removed step, an edit, or a
+  /// move. False when there is none.
+  bool undo() => _step(_past, _future);
+
+  /// Makes the last change taken back again.
+  bool redo() => _step(_future, _past);
+
+  bool _step(List<_Moment> from, List<_Moment> to) {
+    final now = _now();
+    while (from.isNotEmpty) {
+      final m = from.removeLast();
+      if (m.same(now)) continue;
+      to.add(now);
+      _restore(m);
+      return true;
+    }
+    return false;
+  }
+
+  /// What [undo] would take back, in words, or null when there is nothing.
+  String? get undoes => switch (_other(_past)) {
+        final m? => _change(m.steps, m, steps, _now()),
+        null => null,
+      };
+
+  /// What [redo] would make again, or null when there is nothing.
+  String? get redoes => switch (_other(_future)) {
+        final m? => _change(steps, _now(), m.steps, m),
+        null => null,
+      };
+
+  _Moment? _other(List<_Moment> moments) {
+    if (moments.isEmpty) return null;
+    final now = _now();
+    return moments.reversed.where((m) => !m.same(now)).firstOrNull;
+  }
+
+  String _change(List<JourneyStep> before, _Moment was, List<JourneyStep> after, _Moment now) {
+    String name(JourneyStep s) => describeStep(s, captureName: (s) => s.pageSlug ?? 'page');
+    String some(List<JourneyStep> steps) => switch (steps.where((s) => s.runsInWalk).length) {
+          0 || 1 => name(steps.first),
+          final n => '$n steps',
+        };
+    final had = before.toSet();
+    final has = after.toSet();
+    final added = [for (final s in after) if (!had.contains(s)) s];
+    final removed = [for (final s in before) if (!has.contains(s)) s];
+    if (added.isNotEmpty && removed.isEmpty) return 'added: ${some(added)}';
+    if (removed.isNotEmpty && added.isEmpty) return 'removed: ${some(removed)}';
+    if (added.isEmpty && !listEquals(before, after)) return 'moved';
+    return 'edited';
+  }
+
+  /// The steps the browser runs, in order and as they are: when two of these
+  /// are equal, nothing needs replaying.
+  List<(JourneyStep, String)> get walked => [
+        for (final s in steps)
+          if (s.runsInWalk) (s, jsonEncode(s.step)),
+      ];
 
   /// The journey as the pages it goes through, in order.
   List<JourneyPage> get pages {
@@ -284,11 +400,7 @@ class Journey {
 
   /// Keeps the order for undo, and from now on each capture's number.
   void _remember() {
-    _moves.add(_Move(
-      after: _actions,
-      order: List.of(steps),
-      numbers: {for (final s in steps) if (s.isCapture) s: s.number},
-    ));
+    record();
     final numbers = {for (final s in steps) if (s.isCapture) s: captureNumber(s)};
     numbers.forEach((s, n) => s.number = n);
   }
@@ -383,33 +495,12 @@ class Journey {
     return i < 0 ? null : i;
   }
 
-  /// Takes back the last thing done: removes the steps of the last action,
-  /// or puts the order back as it was before the last move. Answers the
-  /// steps it removed or moved back.
-  List<JourneyStep> undo() {
-    if (steps.length <= 1) return const [];
-    var last = 0;
-    for (final s in steps.skip(1)) {
-      if (s.action > last) last = s.action;
-    }
-    if (_moves.isNotEmpty && _moves.last.after >= last) return _undoMove(_moves.removeLast());
-    return removeAction(last);
-  }
-
-  List<JourneyStep> _undoMove(_Move move) {
-    final before = List.of(steps);
-    final present = before.toSet();
-    final known = move.order.toSet();
-    steps
-      ..clear()
-      ..addAll([for (final s in move.order) if (present.contains(s)) s])
-      ..addAll([for (final s in before) if (!known.contains(s)) s]);
-    move.numbers.forEach((s, n) => s.number = n);
-    return [
-      for (final (i, s) in before.indexed)
-        if (!identical(steps[i], s)) s,
-    ];
-  }
+  /// The steps [step] was added with, itself included: they are removed as
+  /// one.
+  List<JourneyStep> addedWith(JourneyStep step) => [
+        for (final s in steps.skip(1))
+          if (s.action == step.action) s,
+      ];
 
   /// Removes every step added with [action] and answers them. The start is
   /// never removed.
@@ -463,6 +554,50 @@ class Journey {
         'flow': flow(),
         if (variantCount > 0) 'variants': [for (final v in variants.values) ...v],
       };
+
+  /// What a draft of the journey keeps: enough to open it again and replay
+  /// it.
+  Map<String, dynamic> toDraft() => {
+        'name': name,
+        'actions': _actions,
+        'steps': [
+          for (final s in steps)
+            {
+              'step': s.step,
+              'action': s.action,
+              'target': ?s.target,
+              if (s.list case final l?)
+                'list': {'selector': l.selector, 'index': l.index, 'count': l.count},
+              'item_selector': ?s.itemSelector,
+              'page_slug': ?s.pageSlug,
+              'number': ?s.number,
+              'opened': ?s.opened,
+            },
+        ],
+        'variants': {for (final e in variants.entries) '${e.key}': e.value},
+      };
+
+  /// The journey a draft kept. The walk has not run it yet: rebuild it to
+  /// see its pages.
+  factory Journey.fromDraft(Map<String, dynamic> draft) {
+    final journey = Journey(name: draft['name'] as String).._actions = draft['actions'] as int;
+    for (final raw in (draft['steps'] as List).cast<Map<String, dynamic>>()) {
+      final list = raw['list'] as Map<String, dynamic>?;
+      journey.steps.add(JourneyStep(
+        step: Map.of(raw['step'] as Map<String, dynamic>),
+        action: raw['action'] as int,
+        target: raw['target'] as String?,
+        list: list == null ? null : ListPosition.fromJson(list),
+        itemSelector: raw['item_selector'] as String?,
+        pageSlug: raw['page_slug'] as String?,
+      )
+        ..number = raw['number'] as int?
+        ..opened = raw['opened'] as String?);
+    }
+    (draft['variants'] as Map<String, dynamic>).forEach((action, added) =>
+        journey.variants[int.parse(action)] = (added as List).cast<Map<String, dynamic>>().toList());
+    return journey;
+  }
 
   /// A journey with [idea]'s steps, each followed by a capture of the page
   /// it leads to. The walk has not run them yet: rebuild it to see them.

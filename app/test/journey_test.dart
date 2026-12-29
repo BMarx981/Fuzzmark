@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
@@ -54,7 +56,8 @@ void main() {
     expect(item.itemSelector, '.post-a a');
     expect(item.followsPosition, isFalse);
     expect(describeStep(item), 'Click "Post A"');
-    expect(j.undo().map((s) => s.kind), ['interact', 'capture']);
+    expect(j.undo(), isTrue);
+    expect(j.steps, hasLength(4), reason: 'the last click and its capture are gone');
     expect(JourneyIdea.fromJson({...{
       'kind': 'form', 'title': 't', 'name': 'n', 'page': 'p', 'steps': const [],
     }, 'then': 'test-form'}).testsForm, isTrue);
@@ -127,13 +130,81 @@ void main() {
 
   test('undo takes the last action whole, and never the start', () {
     final j = _journey();
-    final removed = j.undo();
-    expect(removed.map((s) => s.kind), ['interact', 'capture']);
+    expect(j.undoes, 'added: Click "Blog"');
+    expect(j.undo(), isTrue);
     expect(j.steps.map((s) => s.kind), ['visit', 'capture']);
-    expect(j.undo().map((s) => s.kind), ['capture']);
-    expect(j.steps.map((s) => s.kind), ['visit']);
-    expect(j.undo(), isEmpty);
-    expect(j.steps, hasLength(1));
+    expect(j.undoes, isNull);
+    expect(j.undo(), isFalse);
+    expect(j.steps, hasLength(2));
+    expect(j.redoes, 'added: Click "Blog"');
+    expect(j.redo(), isTrue);
+    expect(j.steps.map((s) => s.kind), ['visit', 'capture', 'interact', 'capture']);
+    expect(j.redo(), isFalse);
+  });
+
+  test('undo takes back an edit and a removal, with the variants that went', () {
+    final j = _journey();
+    final form = j.newAction();
+    final name = j.add({'kind': 'fill', 'selector': '#name', 'value': 'Ada'}, form);
+    j.add({'kind': 'interact', 'selector': '#send', 'action': 'click'}, form);
+    j.addCapture('blog', form);
+    j.addVariants(form, [
+      {'id': 'name-blank', 'fill': {'#name': {'value': ''}}},
+    ]);
+    expect(j.addedWith(name), hasLength(3));
+
+    j.record();
+    name.step = {...name.step, 'value': 'Grace'};
+    expect(j.undoes, 'edited');
+    j.record();
+    j.removeAction(form);
+    expect(j.undoes, 'removed: 2 steps');
+    expect(j.variantCount, 0);
+
+    j.undo();
+    expect(j.variantCount, 1);
+    expect(j.steps, hasLength(7));
+    expect(name.step['value'], 'Grace');
+    j.undo();
+    expect(name.step['value'], 'Ada', reason: 'the edit, and not the form added before it');
+    expect(j.steps, hasLength(7));
+    j.redo();
+    expect(name.step['value'], 'Grace');
+
+    j.record();
+    j.steps.removeLast();
+    expect(j.redo(), isFalse, reason: 'a new change leaves nothing to redo');
+  });
+
+  test('a change that was tried and failed leaves nothing to undo', () {
+    final j = _journey();
+    final before = j.undoes;
+    j.add({'kind': 'wait', 'seconds': 1}, j.newAction());
+    j.revert();
+    expect(j.steps, hasLength(4));
+    expect(j.undoes, before);
+  });
+
+  test('a draft opens as the journey it was', () {
+    final j = _three();
+    j.moveGroup(2, 1);
+    final form = j.newAction();
+    j.add({'kind': 'interact', 'selector': 'li >> nth=0', 'action': 'click'}, form,
+        target: 'Post A',
+        list: const ListPosition(selector: 'li >> nth=0', index: 1, count: 3),
+        itemSelector: '.a');
+    j.addVariants(form, [
+      {'id': 'name-blank', 'fill': {'#name': {'value': ''}}},
+    ]);
+    final saved = jsonDecode(jsonEncode(j.toDraft())) as Map<String, dynamic>;
+    final again = Journey.fromDraft(saved);
+    expect(again.toTest(), j.toTest());
+    expect(_paths(again), _paths(j));
+    expect(again.steps.last.followsPosition, isTrue);
+    expect(again.steps.last.itemSelector, '.a');
+    again.removeAction(again.steps.last.action);
+    expect(again.variantCount, 0, reason: 'variants still belong to the steps they came with');
+    expect(again.newAction(), greaterThan(form));
   });
 
   test('a replay marks the failed step and the ones after it', () {
@@ -199,9 +270,11 @@ void main() {
     expect(j.endOf(pages[1]), j.steps.indexOf(visit));
     expect(j.endOf(pages[2]), j.steps.length);
 
-    final wait = j.add({'kind': 'wait', 'seconds': 1}, 4, at: j.endOf(pages[0]));
+    final action = j.newAction();
+    final wait = j.add({'kind': 'wait', 'seconds': 1}, action, at: j.endOf(pages[0]));
     expect(j.steps.indexOf(wait), 2);
-    expect(j.undo(), [wait], reason: 'undo takes the last thing done, wherever it is');
+    expect(j.undo(), isTrue);
+    expect(j.steps, isNot(contains(wait)), reason: 'undo takes the last thing done, wherever it is');
 
     WalkReplayedStep ran(String? url) =>
         WalkReplayedStep(step: const {}, status: url == null ? 'skipped' : 'ok', url: url);
@@ -319,25 +392,31 @@ void main() {
     j.add({'kind': 'wait', 'seconds': 1}, added);
     j.moveStep(j.pages.first.movable[1], 0);
 
-    expect(j.undo().map((s) => s.kind), containsAll(['capture', 'scroll']), reason: 'the step move first');
-    expect(j.steps.take(10), moved.take(10));
-    expect(j.undo().map((s) => s.kind), ['wait'], reason: 'then the step added after the group move');
+    expect(j.undoes, 'moved');
+    expect(j.undo(), isTrue);
+    expect(j.steps.take(10), moved.take(10), reason: 'the step move first');
+    expect(j.undoes, 'added: Wait 1 s');
+    expect(j.undo(), isTrue, reason: 'then the step added after the group move');
     expect(j.steps, moved);
     j.undo();
     expect(j.steps, order, reason: 'then the group move');
     expect(_names(j), ['tour-1-home', 'tour-2-blog', 'tour-3-contact', 'tour-4-about', 'tour-5-shop']);
     expect(j.steps.where((s) => s.isCapture).every((s) => s.number == null), isTrue,
         reason: 'the numbers are counted again, as before any move');
-    expect(j.undo().map((s) => s.kind), ['visit', 'capture'], reason: 'then the last action');
+    expect(j.undo(), isTrue);
+    expect(_paths(j), isNot(contains('/shop')), reason: 'then the last action');
   });
 
-  test('undoing a move after one of its steps was removed leaves that step out', () {
+  test('a page removed after a move comes back first, then the move is taken back', () {
     final j = _three();
     j.moveGroup(2, 1);
     final about = j.groups[2].pages.last;
+    j.record();
     j.removeAction(about.arrival.action);
     j.undo();
-    expect(_paths(j), ['/', '/blog', '/contact', '/shop']);
+    expect(_paths(j), ['/', '/blog', '/shop', '/contact', '/about']);
+    j.undo();
+    expect(_paths(j), ['/', '/blog', '/contact', '/about', '/shop']);
   });
 }
 

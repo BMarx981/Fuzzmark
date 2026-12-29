@@ -19,6 +19,7 @@ Marked `gate`: runs only with `--run-gate` (and `--run-browser`).
 from __future__ import annotations
 
 import functools
+import json
 import os
 from pathlib import Path
 
@@ -211,3 +212,86 @@ def test_the_journey_stops_at_a_removed_post_and_follows_a_reordered_list(
         f"{fixture_http_url}/journey/posts?order=reversed",
         f"{fixture_http_url}/journey/posts/romeo",
     ]
+
+
+def _three_group_journey(base: str, tmp_path: Path) -> tuple[Path, dict]:
+    """Walks a journey of three groups as the journey builder does (item 25):
+    the start, home and a click on to the posts; a Go to the contact page,
+    where two fields are filled; and a Go to a post, scrolled. Each new page
+    gets a capture named as the builder names it."""
+    project = tmp_path / "project.json"
+    init_project(project, "reorder-dod", f"{base}/journey/")
+    opened = dispatch("POST", "/api/walks", {"path": str(project), "url": f"{base}/journey/"})
+    wid = opened["walk_id"]
+    flow = [*opened["steps"], {"kind": "capture", "name": "reorder-dod-1-journey"}]
+
+    def step(s: dict) -> dict:
+        answer = dispatch("POST", f"/api/walks/{wid}/steps", {"step": s})
+        flow.append(answer["step"])
+        return answer["page"]
+
+    assert step({"kind": "interact", "selector": "#read-posts", "action": "click"})["url"] == (
+        f"{base}/journey/posts"
+    )
+    flow.append({"kind": "capture", "name": "reorder-dod-2-posts"})
+    step({"kind": "visit", "url": f"{base}/journey/contact"})
+    flow.append({"kind": "capture", "name": "reorder-dod-3-contact"})
+    step({"kind": "fill", "selector": "#c-name", "value": "Ada Lovelace"})
+    step({"kind": "fill", "selector": "#c-email", "value": "ada@example.com"})
+    step({"kind": "visit", "url": f"{base}/journey/posts/alpha"})
+    flow.append({"kind": "capture", "name": "reorder-dod-4-alpha"})
+    step({"kind": "scroll", "to": "bottom"})
+    dispatch("POST", f"/api/walks/{wid}/close", {})
+    return project, {"name": "reorder-dod", "flow": flow}
+
+
+def test_a_journey_reordered_by_group_and_by_step_has_no_false_verdict_in_identical_runs(
+    fixture_http_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item 25's definition of done: the post's group moves before the
+    contact page's, and on the contact page the fills change order and the
+    capture moves after them, each capture keeping its name, as the builder
+    moves them. The journey replays in a walk, saves, and the saved test
+    passes `RUNS` identical runs against the baselines of its first."""
+    project, raw = _three_group_journey(fixture_http_url, tmp_path)
+    start, contact, alpha = raw["flow"][:4], raw["flow"][4:8], raw["flow"][8:]
+    assert [s["kind"] for s in contact] == ["visit", "capture", "fill", "fill"]
+    assert [s["kind"] for s in alpha] == ["visit", "capture", "scroll"]
+    visit, capture, name, email = contact
+    moved = {"name": raw["name"], "flow": [*start, *alpha, visit, email, name, capture]}
+
+    wid = dispatch("POST", "/api/walks", {"path": str(project), "url": start[0]["url"]})["walk_id"]
+    rebuilt = dispatch("POST", f"/api/walks/{wid}/rebuild", {"steps": moved["flow"]})
+    assert rebuilt["failed_at"] is None
+    assert rebuilt["page"]["url"] == f"{fixture_http_url}/journey/contact"
+    dispatch("POST", f"/api/walks/{wid}/close", {})
+
+    saved = dispatch("POST", "/api/projects/tests/save", {"path": str(project), "test": moved})
+    test = parse_test(json.loads(Path(saved["test_path"]).read_text(encoding="utf-8")))
+    assert [s.name for s in test.flow if s.kind == "capture"] == [
+        "reorder-dod-1-journey", "reorder-dod-2-posts", "reorder-dod-4-alpha", "reorder-dod-3-contact",
+    ]
+    monkeypatch.setattr(check_module, "_run_flow", functools.partial(run_flow, timeout_ms=TIMEOUT_MS))
+
+    baselines = tmp_path / "baselines"
+    first = run_flow(test, tmp_path / "run-0", timeout_ms=TIMEOUT_MS)
+    assert not first.control_stopped
+    assert [c.url for c in first.captures] == [
+        f"{fixture_http_url}/journey/",
+        f"{fixture_http_url}/journey/posts",
+        f"{fixture_http_url}/journey/posts/alpha",
+        f"{fixture_http_url}/journey/contact",
+    ]
+    apply_approval(plan_approval(first.to_dict(), baselines))
+    assert len(list(baselines.rglob("*.png"))) == 4
+
+    false = []
+    for i in range(1, RUNS + 1):
+        checked = check_test(
+            test, tmp_path / f"run-{i}", report_dir=tmp_path / f"report-{i}", baselines_dir=baselines
+        )
+        verdicts = [(e.name, e.verdict) for e in checked.report.entries]
+        assert len(verdicts) == 4
+        assert not checked.stopped
+        false += [(i, name, verdict) for name, verdict in verdicts if verdict != PASS]
+    assert false == [], f"false verdicts in {RUNS} identical runs: {false}"

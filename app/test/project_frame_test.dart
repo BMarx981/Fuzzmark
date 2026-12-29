@@ -22,6 +22,7 @@ import 'package:fuzzmark_app/screens/project_sidebar.dart';
 import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
 import 'package:fuzzmark_app/screens/test_table.dart';
+import 'package:fuzzmark_app/state/drafts.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/sidebar.dart';
 import 'package:fuzzmark_app/theme.dart';
@@ -248,6 +249,44 @@ void main() {
     expect(ago(const Duration(hours: 23)), '23 hours ago');
     expect(ago(const Duration(days: 1)), '1 day ago');
     expect(ago(const Duration(days: 40)), '40 days ago');
+  });
+
+  testWidgets('drafts are listed where they belong; one opens in its builder, and a thrown one comes back',
+      (tester) async {
+    Map<String, Object> draft(String kind, String title) => {
+          'id': title,
+          'kind': kind,
+          'project': '/work/bakery/project.json',
+          'title': title,
+          'page': '${_base}contact',
+          'at': DateTime.now().subtract(const Duration(minutes: 5, seconds: 5)).toIso8601String(),
+          'data': <String, Object>{},
+        };
+    final engine = _Engine();
+    await _pump(tester, engine, prefs: {
+      Drafts.prefsKey: jsonEncode([
+        for (final d in [draft('test', 'order-form'), draft('journey', 'menu-journey')])
+          {...d, 'project': engine.project['path']},
+      ]),
+    });
+    final list = find.byKey(const Key('drafts'));
+    Finder row(String text) => find.descendant(of: list, matching: find.textContaining(text));
+    expect(row('order-form   not saved yet · 5 minutes ago'), findsOneWidget);
+    expect(row('menu-journey'), findsOneWidget);
+    await _goTo(tester, FrameSection.journeys);
+    expect(row('order-form'), findsNothing);
+    expect(row('menu-journey'), findsOneWidget);
+
+    await _goTo(tester, FrameSection.tests);
+    expect(row('menu-journey'), findsNothing);
+    await tester.tap(find.byTooltip('Throw away this draft'));
+    await _pumpFor(tester);
+    expect(list, findsNothing);
+    await tester.tap(find.text('Undo'));
+    await _pumpFor(tester);
+    await tester.tap(row('order-form'));
+    await _pumpFor(tester);
+    expect(find.byType(TestBuilderScreen), findsOneWidget);
   });
 
   group('breadcrumb', () {

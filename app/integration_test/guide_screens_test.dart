@@ -293,6 +293,22 @@ void main() {
     await _tap(tester, find.byKey(const Key('stop-recording')));
     await _waitFor(tester, find.byKey(const Key('recording-panel')), gone: true, seconds: 30);
     await _at(tester, '/contact');
+    // Two pages by their addresses, each a group its arrows move; undone
+    // again, so the journey saves as before.
+    for (final path in ['/spring', '/wholesale']) {
+      await _tap(tester, find.byKey(const Key('add-Go to an address')));
+      await _waitFor(tester, find.byKey(const Key('add-page-url')));
+      await tester.enterText(find.byKey(const Key('add-page-url')), path);
+      await tester.pump();
+      await _tap(tester, find.byKey(const Key('add-page-go')));
+      await _at(tester, path);
+    }
+    expect(find.byKey(const ValueKey('move-later-4')), findsOneWidget);
+    await _shot(tester, 'journey-groups', crop: find.byKey(const Key('filmstrip')), margin: 8);
+    for (final path in ['/spring', '/contact']) {
+      await _tap(tester, find.text('Undo'));
+      await _at(tester, path);
+    }
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     await _waitFor(tester, find.text('Run now'));
     await _tap(tester, find.text('Back to project'));

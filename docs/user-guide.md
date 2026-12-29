@@ -32,7 +32,7 @@ Type the address of a site you can test under **Test a site**, such as `http://l
 
 ### Recent projects
 
-Projects you have opened are listed under **Recent projects**, with a picture of their home page, their environment, and how many tests they have. Click one to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
+Projects you have opened are listed under **Recent projects**, with a picture of their home page, their environment, and how many tests they have. Click one to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone; **Undo** puts it back. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
 
 ![Recent projects, with the bakery site's project](images/guide/projects.png)
 
@@ -84,6 +84,8 @@ Each opens where the sidebar lists it, so a page opens under **Pages**. A test o
 ### The lists of tests
 
 **Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
+
+A test or journey you left before saving it is listed above the others as **not saved yet**, with how long ago you left it. **Continue** opens it as it was. The cross throws it away, and **Undo** brings it back.
 
 The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
 
@@ -180,7 +182,7 @@ The test builder makes a test for one page's form: the values to fill, the varia
 
 ![The test builder with a drafted test for the contact form](images/guide/test-builder.png)
 
-The pages from the scan are on the left, each with its picture, its path, and how many buttons and links it has. Rest the pointer on a picture to see it larger. Pick a page to read its fields, buttons, and links. Picking another page starts again. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
+The pages from the scan are on the left, each with its picture, its path, and how many buttons and links it has. Rest the pointer on a picture to see it larger. Pick a page to read its fields, buttons, and links. Each page keeps its own work: pick another page, or leave the builder, and what you did stays as a draft, marked **Draft** in the list. Come back and it carries on where you left off; **Start over** clears it. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
 
 When a page has more than one form, **Which form?** asks which one to test.
 
@@ -221,6 +223,12 @@ Without variants, a field's **Expected outcome** can say whether the site should
 ### Checks after the clicks
 
 **Add check** adds something to check once the clicks are done: **Text is visible**, **URL contains**, **Element is visible**, **Element is hidden**, **Field is marked invalid**, **Response status is**, or **No console errors**. A check that fails is reported, and the run goes on.
+
+### Undo and drafts
+
+**Undo** at the bottom takes back your last change, whether that was a value, a variant you removed, or a check, and the arrow beside it makes it again. ⌘Z and ⇧⌘Z do the same; while you type in a field they work on that field's text. **Remove all** beside **Variants** clears them in one go, and Undo brings them back.
+
+You never have to save before leaving. A test you haven't saved is kept as a draft, also when you quit Fuzzmark, until you save it or throw it away. Drafts are kept by Fuzzmark on this Mac, not in the project's folder. A password you typed is kept only until you quit.
 
 ### Saving and running
 
@@ -273,7 +281,7 @@ A page you went to with **Go to an address…** starts a group: that page and th
 
 Under **Show steps** the steps are listed page by page. Drag a step by its handle to put it somewhere else on its page. The step that goes on to the next page stays last, and **Start at** or **Go to** stays first, so those show a lock instead of a handle.
 
-After a move the journey replays, as it does after an edit, and a step that no longer works is marked. **Undo last step** puts the order back. A capture keeps its name wherever it moves.
+After a move the journey replays, as it does after an edit, and a step that no longer works is marked. **Undo** puts the order back. A capture keeps its name wherever it moves.
 
 ### Recording in a browser
 
@@ -281,13 +289,17 @@ After a move the journey replays, as it does after an edit, and a step that no l
 
 ![Recording in the browser window](images/guide/recording.png)
 
-**Capture**, **Check text**, and **Wait** still work while recording; they add a step at the page the window is on. When you are done, press **Stop recording** or close the window. The whole journey then replays, and any step that didn't work is marked. **Discard what it recorded** throws away everything since recording began.
+**Capture**, **Check text**, and **Wait** still work while recording; they add a step at the page the window is on. When you are done, press **Stop recording** or close the window. The whole journey then replays, and any step that didn't work is marked. **Discard what it recorded** throws away everything since recording began; **Undo** brings it back.
 
 A recording keeps the same rules as walking: a link to another site isn't followed, password and file fields are never recorded, and something Fuzzmark can't repeat, such as typing an address or pressing Back, is noted beside the steps instead of recorded.
 
 ### Editing steps
 
-**Show steps** opens the list of every step in order, under the page each runs on. Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. **Undo last step** takes back the last thing you did. If a step stops working, the steps open with it in red and its page is selected, and the journey can't go on until you edit it, remove it, or undo.
+**Show steps** opens the list of every step in order, under the page each runs on. Click a step to change its value, its wait, or the text it checks, or to remove it. The address of a **Go to** step can't be changed: remove it and go to another. The steps after it are kept and run again. Removing one step of a form added with **Test this form** removes that whole test, and the step says so first. **Undo** takes back the last thing you did, whether you added, changed, moved, or removed something, and the arrow beside it makes it again; ⌘Z and ⇧⌘Z do the same. Rest the pointer on either to see what it changes. If a step stops working, the steps open with it in red and its page is selected, and the journey can't go on until you edit it, remove it, or undo.
+
+### Leaving a journey
+
+You can leave the builder at any time. A journey you haven't saved is kept as a draft and listed on **Overview** and **Journeys** as **not saved yet**. **Continue** walks its steps again, which submits any form in it, and carries on from there. Leaving while you record closes the window and keeps what was recorded.
 
 ### Saving a journey
 

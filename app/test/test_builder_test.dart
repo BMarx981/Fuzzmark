@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/test_builder_screen.dart';
+import 'package:fuzzmark_app/state/drafts.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 import 'package:fuzzmark_app/theme/fuzzmark_tokens.dart';
@@ -183,6 +185,7 @@ Future<_Engine> _open(
   bool fromForm = false,
   String? startForm,
   bool message = false,
+  Draft? draft,
 }) async {
   tester.view.physicalSize = const Size(1600, 2400);
   tester.view.devicePixelRatio = 1.0;
@@ -202,6 +205,7 @@ Future<_Engine> _open(
                   initialPageUrl: fromForm ? _pageUrl : null,
                   startFromForm: fromForm,
                   startForm: startForm,
+                  draft: draft,
                   onClose: () {
                     engine.closed = true;
                     Navigator.of(context).pop();
@@ -218,7 +222,7 @@ Future<_Engine> _open(
     ),
   ));
   await tester.tap(find.text('open'));
-  if (fromForm) {
+  if (fromForm || draft != null) {
     await _pumpFor(tester);
   } else {
     await tester.pumpAndSettle();
@@ -231,6 +235,22 @@ Future<_Engine> _open(
     await tester.pump();
   }
   return engine;
+}
+
+Finder _value(String selector) => find.byKey(ValueKey('value-$selector'));
+
+/// Leaves the builder the way the sidebar or the breadcrumb does.
+Future<void> _leave(WidgetTester tester) async {
+  Navigator.of(tester.element(find.byType(TestBuilderScreen))).pop();
+  await tester.pumpAndSettle();
+}
+
+List<Draft> _draftsLeft(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.text('open'))).read(draftsProvider).of(_projectPath);
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await tester.pump();
 }
 
 /// Lets the fake engine answer while a spinner keeps the screen from settling.
@@ -293,6 +313,112 @@ Map<String, dynamic> _step(Map<String, dynamic> test, String selector) =>
     (test['flow'] as List).cast<Map<String, dynamic>>().firstWhere((s) => s['selector'] == selector);
 
 void main() {
+  testWidgets('leaving asks nothing and keeps the test, which opens again as it was', (tester) async {
+    await _open(tester);
+    await tester.enterText(_value('#email'), 'ada@example.com');
+    await _tap(tester, find.byKey(const ValueKey('chip-#name-blank')));
+    await _tap(tester, find.text('Send'));
+    await _tap(tester, find.text('Bypass browser validation'));
+    await _leave(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    final draft = _draftsLeft(tester).single;
+    expect(draft.page, _pageUrl);
+
+    final engine = await _open(tester, draft: draft);
+    expect(find.text('Picked up where you left off.'), findsOneWidget);
+    expect(_text(tester, '#email'), 'ada@example.com');
+    expect(find.byKey(const ValueKey('variant-name-blank')), findsOneWidget);
+    await _save(tester);
+    await _pumpFor(tester);
+    expect(engine.saved!['novalidate'], isTrue);
+    expect((engine.saved!['variants'] as List), hasLength(1));
+    expect((engine.saved!['flow'] as List).map((s) => (s as Map)['selector']), contains('#send'));
+    await tester.tap(find.text('Back to project'));
+    await tester.pumpAndSettle();
+    expect(_draftsLeft(tester), isEmpty, reason: 'a saved test is no draft');
+  });
+
+  testWidgets('picking the page again brings its work back; start over clears it, and undo returns it',
+      (tester) async {
+    await _open(tester);
+    await tester.enterText(_value('#name'), 'Ada');
+    await tester.pump();
+    expect(find.text('Draft'), findsOneWidget);
+    await _tap(tester, find.text('Contact'));
+    await _pumpFor(tester);
+    expect(_text(tester, '#name'), 'Ada');
+
+    await _tap(tester, find.byKey(const Key('start-over')));
+    expect(_text(tester, '#name'), '');
+    expect(find.byKey(const Key('resumed-note')), findsNothing);
+    expect(find.text('Draft'), findsNothing);
+    await _tap(tester, find.byKey(const Key('undo')));
+    expect(_text(tester, '#name'), 'Ada');
+    expect(find.text('Draft'), findsOneWidget);
+  });
+
+  testWidgets('a starter test left as drafted is no draft; a changed one keeps its form', (tester) async {
+    await _open(tester, fromForm: true, startForm: '#contact');
+    await _pumpFor(tester);
+    await _leave(tester);
+    expect(_draftsLeft(tester), isEmpty);
+
+    await _open(tester, fromForm: true, startForm: '#contact');
+    await _pumpFor(tester);
+    await tester.enterText(_value('#name'), 'Grace');
+    await _leave(tester);
+    expect(_draftsLeft(tester).single.form, '#contact');
+
+    await tester.tap(find.text('open'));
+    await _pumpFor(tester);
+    expect(_text(tester, '#name'), 'Grace', reason: 'opened the same way, it carries on');
+    await _tap(tester, find.byKey(const Key('start-over')));
+    expect(_text(tester, '#name'), 'Ada Lovelace', reason: 'the draft the form gives');
+    expect(find.byKey(const Key('starter-note')), findsOneWidget);
+  });
+
+  testWidgets('undo brings back removed variants, and takes a run of typing as one change', (tester) async {
+    await _open(tester);
+    await tester.enterText(_value('#email'), 'a');
+    await tester.enterText(_value('#email'), 'ad');
+    await tester.enterText(_value('#email'), 'ada');
+    await tester.enterText(_value('#name'), 'Ada');
+    await _tap(tester, find.byKey(const ValueKey('chip-#name-blank')));
+    await _tap(tester, find.byKey(const ValueKey('chip-#email-no at sign')));
+    expect(find.text('VARIANTS (2)'), findsOneWidget);
+
+    await _tap(tester, find.byKey(const Key('remove-variants')));
+    expect(find.text('VARIANTS (2)'), findsNothing);
+    await _tap(tester, find.byKey(const Key('undo')));
+    expect(find.text('VARIANTS (2)'), findsOneWidget);
+    await _tap(tester, find.byTooltip('Remove variant').first);
+    expect(find.text('VARIANTS (1)'), findsOneWidget);
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    Future<void> keys({bool redo = false}) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      if (redo) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      if (redo) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+    }
+
+    await keys();
+    expect(find.text('VARIANTS (2)'), findsOneWidget);
+    await keys(redo: true);
+    expect(find.text('VARIANTS (1)'), findsOneWidget);
+    for (var i = 0; i < 4; i++) {
+      await keys();
+    }
+    expect(_text(tester, '#name'), '');
+    expect(_text(tester, '#email'), 'ada');
+    await keys();
+    expect(_text(tester, '#email'), '');
+  });
+
   testWidgets('the expected outcome goes on one field at a time', (tester) async {
     final engine = await _open(tester);
     await _type(tester, '#email', 'not-an-email');

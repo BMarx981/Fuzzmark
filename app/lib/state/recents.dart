@@ -20,6 +20,9 @@ class RecentProjects {
     await _prefs.setStringList(_key, next);
   }
 
+  /// Puts [before] back, as [paths] was before a [remove].
+  Future<void> restore(List<String> before) => _prefs.setStringList(_key, before);
+
   Future<void> remove(String path) async {
     final next = paths.where((p) => p != path).toList();
     await _prefs.setStringList(_key, next);

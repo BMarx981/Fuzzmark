@@ -2,7 +2,9 @@
 // run journey: Start makes the project and scans it, Add a page adds the
 // contact page no link reaches and a journey starts on it, the journey builder
 // walks the engine's `/journey/` fixture pages (home, the scroll-loaded
-// posts list, a post, and its comment form with a starter test), Save and
+// posts list, a post, and its comment form with a starter test), goes to the
+// contact page and another post by their addresses and moves the post's
+// group before the contact page's, Save and
 // Run now run it, and the results show its pages. Needs no site: it serves
 // the fixture pages itself with the engine's Python. Run from app/:
 //
@@ -297,6 +299,32 @@ void main() {
     expect(here(), before, reason: 'a recording stopped at once adds no steps');
     expect(find.byKey(const Key('record-note')), findsNothing);
 
+    // Go to an address twice, each a group of its own; the last group moves
+    // before the one before it, the journey replays in the new order, and
+    // the captures keep their names.
+    _phase('go to and move a group');
+    Future<void> goTo(String path) async {
+      await _tap(tester, find.byKey(const Key('add-Go to an address')));
+      await _waitFor(tester, find.byKey(const Key('add-page-url')));
+      await tester.enterText(find.byKey(const Key('add-page-url')), path);
+      await tester.pump();
+      await _tap(tester, find.byKey(const Key('add-page-go')));
+      await _at(tester, path);
+    }
+
+    await goTo('/journey/contact');
+    await goTo('/journey/posts/bravo');
+    expect(find.byKey(const ValueKey('journey-page-6')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lock-2')), findsOneWidget, reason: 'a page reached by a click');
+    await _tap(tester, find.byKey(const ValueKey('move-earlier-6')));
+    await _at(tester, '/journey/contact');
+    expect(
+        find.descendant(of: find.byKey(const ValueKey('journey-page-5')), matching: find.text('/journey/posts/bravo')),
+        findsOneWidget);
+    expect(find.byKey(const Key('steps-list')), findsOneWidget);
+    expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsNothing);
+    await _shot(tester, '3c-moved');
+
     _phase('save');
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     await _waitFor(tester, find.text('Run now'));
@@ -310,7 +338,11 @@ void main() {
       '$_name-3-posts',
       '$_name-4-alpha',
       '$_name-5-comment',
+      '$_name-7-bravo',
+      '$_name-6-contact',
     ]);
+    expect([for (final s in flow) if (s['kind'] == 'visit') s['url']],
+        ['$base/journey/', '$base/journey/posts/bravo', '$base/journey/contact']);
     expect(flow.where((s) => s['kind'] == 'scroll'), hasLength(1));
     expect(flow.firstWhere((s) => s['selector'] == _alpha)['action'], 'click');
     final variants = (test['variants'] as List?) ?? const [];

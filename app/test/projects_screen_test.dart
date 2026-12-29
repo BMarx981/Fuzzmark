@@ -244,6 +244,20 @@ void main() {
     expect(find.text('Not found: /gone/blog/project.json'), findsOneWidget);
   });
 
+  testWidgets('Forget takes a project off the list at once, and Undo puts it back in its place',
+      (tester) async {
+    final recents = await _recents(['/a/project.json', '/b/project.json', '/c/project.json']);
+    await _pumpProjects(tester, _Engine(), recents);
+    await tester.tap(find.byTooltip('Forget').at(1));
+    await _pumpFor(tester, 20);
+    expect(recents.paths, ['/a/project.json', '/c/project.json']);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.text('Undo'));
+    await _pumpFor(tester);
+    expect(recents.paths, ['/a/project.json', '/b/project.json', '/c/project.json']);
+    expect(find.byTooltip('Forget'), findsNWidgets(3));
+  });
+
   testWidgets('More options opens the full new-project dialog', (tester) async {
     final engine = _Engine();
     await _pumpProjects(tester, engine, await _recents(const []));

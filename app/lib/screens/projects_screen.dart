@@ -149,8 +149,23 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   }
 
   Future<void> _forget(String path) async {
-    await ref.read(recentsProvider).remove(path);
-    if (mounted) setState(() {});
+    final recents = ref.read(recentsProvider);
+    final before = List.of(recents.paths);
+    await recents.remove(path);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text('Took ${_summaries[path]?.name ?? path} off the list. Its folder is untouched.'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            await recents.restore(before);
+            if (mounted) setState(() {});
+          },
+        ),
+      ));
   }
 
   Future<void> _createNew() async {

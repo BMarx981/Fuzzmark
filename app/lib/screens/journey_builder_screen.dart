@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../state/drafts.dart';
 import '../state/journey.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
@@ -19,6 +21,7 @@ import 'page_picture.dart';
 import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
+import 'undo_keys.dart';
 
 /// Builds a journey by walking the site: the pages it goes through in a
 /// filmstrip across the top, and below it the page selected there, with its
@@ -38,6 +41,7 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
     this.onRunTest,
     this.returnLabel = 'Back to project',
     this.idea,
+    this.draft,
     this.pages = const {},
   });
 
@@ -49,6 +53,10 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
   /// A journey the scan suggested: the builder opens with its steps and
   /// replays them, so every page shows before anything is saved.
   final JourneyIdea? idea;
+
+  /// A journey left before it was saved: the builder opens with its steps
+  /// and replays them.
+  final Draft? draft;
   final VoidCallback onClose;
   final ValueChanged<FuzzmarkProject> onProjectUpdated;
   final ValueChanged<String>? onRunTest;
@@ -58,7 +66,8 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
   ConsumerState<JourneyBuilderScreen> createState() => _JourneyBuilderScreenState();
 }
 
-class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
+class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
+    with UndoKeys<JourneyBuilderScreen> {
   /// How far down each page picture its content goes, by screenshot path.
   final _contentFractions = <String, double?>{};
 
@@ -84,10 +93,19 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   }
 
   late final FuzzmarkApi _api = ref.read(apiProvider);
-  late final Journey _journey = switch (widget.idea) {
-    final idea? => Journey.fromIdea(idea),
-    null => Journey(name: defaultJourneyName(widget.startUrl)),
+  late final Drafts _drafts = ref.read(draftsProvider);
+  late final Journey _journey = switch ((widget.draft, widget.idea)) {
+    (final draft?, _) => Journey.fromDraft(draft.data),
+    (_, final idea?) => Journey.fromIdea(idea),
+    _ => Journey(name: defaultJourneyName(widget.startUrl)),
   };
+  late final String _draftId =
+      widget.draft?.id ?? 'journey-${DateTime.now().microsecondsSinceEpoch}';
+
+  /// The journey as the builder opened it, before the user changed anything,
+  /// and as last looked at: only a changed journey is kept as a draft.
+  late String? _untouched = widget.draft == null ? null : '';
+  String? _seen;
   late final TextEditingController _name = TextEditingController(text: _journey.name);
   final TextEditingController _filter = TextEditingController();
 
@@ -119,6 +137,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   String? _busy;
   String? _error;
   bool _saving = false;
+  bool _saved = false;
 
   /// A recording, from Record in a browser until its steps have replayed.
   _Recording? _recording;
@@ -129,6 +148,37 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   void initState() {
     super.initState();
     _start();
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _keepDraft();
+  }
+
+  /// Keeps the journey as a draft whenever it has changed, so leaving the
+  /// builder, or quitting, loses nothing and asks nothing. A journey put back
+  /// as it was opened needs none.
+  void _keepDraft() {
+    if (_busy != null || _saving || _saved || _journey.steps.isEmpty) return;
+    final now = jsonEncode(_journey.toTest());
+    if (now == _seen) return;
+    _seen = now;
+    _untouched ??= now;
+    if (now == _untouched) {
+      _drafts.drop(_draftId);
+      return;
+    }
+    final start = _journey.steps.first.step['url'] as String;
+    _drafts.keep(Draft(
+      id: _draftId,
+      kind: DraftKind.journey,
+      projectPath: widget.project.path,
+      title: _journey.name.isEmpty ? defaultJourneyName(start) : _journey.name,
+      page: start,
+      data: _journey.toDraft(),
+      at: DateTime.now(),
+    ));
   }
 
   @override
@@ -174,7 +224,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   }
 
   Future<void> _start() {
-    if (widget.idea != null) {
+    if (widget.idea != null || widget.draft != null) {
       return _run('Walking the journey', () async {
         await _rebuild();
       });
@@ -281,13 +331,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       try {
         await _rebuild();
       } on EngineApiException {
-        _journey.removeAction(action);
+        _journey.revert();
         await _rebuild();
         rethrow;
       }
       if (added.status != JourneyStepStatus.failed) return;
       final why = added.error;
-      _journey.removeAction(action);
+      _journey.revert();
       _stepsOpen = stepsOpen;
       _selected = page.arrival;
       await _rebuild();
@@ -483,7 +533,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       unawaited(_api.cancelJob(job.jobId).catchError((_) {}));
     }
     setState(() {
-      _journey.removeAfter(recording.since);
+      _journey
+        ..record()
+        ..removeAfter(recording.since);
       _recording = null;
     });
   }
@@ -514,21 +566,43 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     if (notice != null) _snack(notice);
   }
 
-  Future<void> _replayAfter(List<JourneyStep> removed) async {
-    if (removed.any((s) => s.runsInWalk) || _journey.failedAt != null) {
+  /// Replays the journey after a change, unless the steps the browser runs
+  /// are as they were [before] it.
+  Future<void> _replayFrom(List<(JourneyStep, String)> before) async {
+    if (!listEquals(before, _journey.walked) || _journey.failedAt != null) {
       await _run('Replaying the journey', _rebuild);
     } else {
       setState(() {});
     }
   }
 
-  Future<void> _undo() => _replayAfter(_journey.undo());
+  /// Whether the journey can be changed: not while the walk is busy, a
+  /// recording is open, or it saves.
+  bool get _canChange => _busy == null && !_saving && !_isRecording;
+
+  @override
+  VoidCallback? get onUndo =>
+      _canChange && _journey.undoes != null ? () => unawaited(_undo()) : null;
+
+  @override
+  VoidCallback? get onRedo =>
+      _canChange && _journey.redoes != null ? () => unawaited(_redo()) : null;
+
+  Future<void> _undo() async {
+    final before = _journey.walked;
+    if (_journey.undo()) await _replayFrom(before);
+  }
+
+  Future<void> _redo() async {
+    final before = _journey.walked;
+    if (_journey.redo()) await _replayFrom(before);
+  }
 
   /// Moves the group of pages at [from] so it becomes the group at [to], and
   /// keeps its first page selected.
   Future<void> _moveGroup(int from, int to) async {
     if (!_canMove) return;
-    final before = List.of(_journey.steps);
+    final before = _journey.walked;
     final first = _journey.groups[from].pages.first.arrival;
     if (!_journey.moveGroup(from, to)) return;
     _selected = identical(first, _journey.pages.last.arrival) ? null : first;
@@ -538,7 +612,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   /// Moves [step] to place [to] among the steps of its page that can move.
   Future<void> _moveStep(JourneyStep step, int to) async {
     if (!_canMove) return;
-    final before = List.of(_journey.steps);
+    final before = _journey.walked;
     if (!_journey.moveStep(step, to)) return;
     await _afterMove(before);
   }
@@ -546,10 +620,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
   /// Replays the journey after a move, as after an edit, unless only steps
   /// the browser doesn't run changed places. A step that no longer replays
   /// is marked, and Undo puts the order back.
-  Future<void> _afterMove(List<JourneyStep> before) async {
-    final walked = [for (final s in before) if (s.runsInWalk) s];
-    final now = [for (final s in _journey.steps) if (s.runsInWalk) s];
-    if (listEquals(walked, now) && _journey.failedAt == null) {
+  Future<void> _afterMove(List<(JourneyStep, String)> before) async {
+    if (listEquals(before, _journey.walked) && _journey.failedAt == null) {
       setState(() {});
       return;
     }
@@ -557,7 +629,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
       try {
         await _rebuild();
       } on EngineApiException {
-        _journey.undo();
+        _journey.revert();
         try {
           await _rebuild();
         } on EngineApiException {
@@ -735,7 +807,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
           _page = state.page;
         }
       } on EngineApiException {
-        _journey.removeAction(action);
+        _journey.revert();
         try {
           await _rebuild();
         } on EngineApiException {
@@ -788,24 +860,29 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     if (_busy != null || _saving || _isRecording) return;
     final edit = await showDialog<_StepEdit>(
       context: context,
-      builder: (_) => _StepEditDialog(step: s, title: describeStep(s, start: identical(s, _journey.steps.first))),
+      builder: (_) => _StepEditDialog(
+        step: s,
+        title: describeStep(s, start: identical(s, _journey.steps.first)),
+        removes: _journey.addedWith(s),
+        variants: _journey.variants[s.action]?.length ?? 0,
+      ),
     );
     if (edit == null || !mounted) return;
+    final before = _journey.walked;
+    _journey.record();
     if (edit.remove) {
-      await _replayAfter(_journey.removeAction(s.action));
-      return;
-    }
-    s.step = edit.step!;
-    if (s.runsInWalk || _journey.failedAt != null) {
-      await _run('Replaying the journey', _rebuild);
+      _journey.removeAction(s.action);
     } else {
-      setState(() {});
+      s.step = edit.step!;
     }
+    await _replayFrom(before);
   }
 
   void _removeCapture(JourneyStep capture) {
     if (_busy != null || _saving || _isRecording) return;
-    setState(() => _journey.steps.remove(capture));
+    setState(() => _journey
+      ..record()
+      ..steps.remove(capture));
   }
 
   Future<void> _save() async {
@@ -821,6 +898,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
     });
     try {
       final saved = await _api.saveTest(projectPath: widget.project.path, test: _journey.toTest());
+      _saved = true;
+      _drafts.drop(_draftId);
       if (!mounted) return;
       widget.onProjectUpdated(saved.project);
       setState(() => _saving = false);
@@ -946,12 +1025,11 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen> {
             icon: const Icon(Icons.format_list_numbered, size: 16),
             label: Text(_stepsOpen ? 'Hide steps' : 'Show steps'),
           ),
-          TextButton.icon(
-            onPressed: _busy == null && !_saving && !_isRecording && _journey.steps.length > 1
-                ? _undo
-                : null,
-            icon: const Icon(Icons.undo, size: 16),
-            label: const Text('Undo last step'),
+          UndoButtons(
+            onUndo: onUndo,
+            onRedo: onRedo,
+            undoes: _journey.undoes,
+            redoes: _journey.redoes,
           ),
         ],
       );
@@ -1970,10 +2048,38 @@ class _StepEdit {
 /// seconds, a check's text, or whether a list click follows the item or the
 /// position. Any step can be removed, with the capture it added.
 class _StepEditDialog extends StatefulWidget {
-  const _StepEditDialog({required this.step, required this.title});
+  const _StepEditDialog({
+    required this.step,
+    required this.title,
+    required this.removes,
+    required this.variants,
+  });
 
   final JourneyStep step;
   final String title;
+
+  /// The steps removing this one takes with it, itself included, and how
+  /// many variants go with them.
+  final List<JourneyStep> removes;
+  final int variants;
+
+  /// How many of them the browser runs: more than one for a form's test.
+  int get _runs => removes.where((s) => s.runsInWalk).length;
+
+  /// What else goes when the step is removed; null when it goes alone.
+  String? get _alsoRemoved {
+    if (removes.length < 2) return null;
+    final captures = removes.where((s) => s.isCapture).length;
+    if (_runs < 2) return 'Removing it also removes the capture of the page it leads to.';
+    final what = [
+      'its $_runs steps',
+      if (captures > 0) 'its capture',
+      if (variants > 0) variants == 1 ? 'its variant' : 'its $variants variants',
+    ];
+    final last = what.removeLast();
+    return 'This step is part of the form\'s test. Removing it removes the whole test: '
+        '${what.isEmpty ? last : '${what.join(', ')} and $last'}.';
+  }
 
   @override
   State<_StepEditDialog> createState() => _StepEditDialogState();
@@ -2063,13 +2169,17 @@ class _StepEditDialogState extends State<_StepEditDialog> {
                   : 'This step has nothing to change. Remove it, or keep it.'),
             const SizedBox(height: 8),
             const Text('The steps after it are kept and run again.'),
+            if (widget._alsoRemoved case final also?) ...[
+              const SizedBox(height: 8),
+              Text(also, key: const Key('also-removed')),
+            ],
           ],
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(const _StepEdit.removed()),
-          child: const Text('Remove step'),
+          child: Text(widget._runs > 1 ? 'Remove the form\'s test' : 'Remove step'),
         ),
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         if (editable) FilledButton(onPressed: _apply, child: const Text('Apply')),
