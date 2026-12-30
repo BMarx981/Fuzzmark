@@ -85,7 +85,7 @@ enum ResultFilter {
   stopped('Stopped'),
   undetermined('Undetermined'),
   asExpected('As expected'),
-  clean('Clean'),
+  clean('Nothing found'),
   skipped('Skipped'),
   notJudged('Not judged'),
   changed('Visual change'),
@@ -309,7 +309,8 @@ class ResultsData {
     final fresh = visual(ResultFilter.noBaseline);
     final failed = visual(ResultFilter.notCompared);
     return [
-      if (security.isNotEmpty) (text: securityCountLabel(security.length), bug: true),
+      if (security.isNotEmpty)
+        (text: securityCountLabel(securityCards(security).length), bug: true),
       if (accepted > 0) (text: '${_some(accepted, 'invalid value')} accepted', bug: true),
       if (rejected > 0) (text: '${_some(rejected, 'valid value')} rejected', bug: true),
       if (errors > 0) (text: '${_some(errors, 'error')} after a submit', bug: true),

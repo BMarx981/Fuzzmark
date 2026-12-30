@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/drafts.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
@@ -583,10 +584,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         _loadingPages = false;
       });
       _startOnInitialPage(pages);
-    } on EngineApiException catch (e) {
-      _setError(e.message);
     } catch (e) {
-      _setError(e.toString());
+      _setError(rawError(e));
     } finally {
       if (mounted) setState(() => _loadingPages = false);
     }
@@ -687,10 +686,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         return;
       }
       if (fromForm && fields.isNotEmpty) await _loadStarter(page);
-    } on EngineApiException catch (e) {
-      _setError(e.message);
     } catch (e) {
-      _setError(e.toString());
+      _setError(rawError(e));
     } finally {
       if (mounted) {
         super.setState(() {
@@ -904,10 +901,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       if (!mounted) return;
       widget.onClose();
       if (runNow == true) widget.onRunTest?.call(saved.testPath);
-    } on EngineApiException catch (e) {
-      _setError(e.message);
     } catch (e) {
-      _setError(e.toString());
+      _setError(rawError(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

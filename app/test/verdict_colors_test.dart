@@ -32,7 +32,8 @@ void main() {
   for (final (mode, brightness) in [('light', Brightness.light), ('dark', Brightness.dark)]) {
     final verdicts = FuzzVerdicts.forBrightness(brightness);
     final categories = FuzzCategories.forBrightness(brightness);
-    final surface = (brightness == Brightness.dark ? FuzzColors.dark : FuzzColors.light).surface2;
+    final colors = brightness == Brightness.dark ? FuzzColors.dark : FuzzColors.light;
+    final surface = colors.surface2;
 
     group('$mode verdicts', () {
       test('no two visual verdicts share a hue, and only no-baseline is gray', () {
@@ -60,6 +61,16 @@ void main() {
         }
       });
 
+      test('only a bug is red: a layout change is orange, apart from it and the amber', () {
+        final bug = verdicts.outcome('accepted-invalid').fg;
+        for (final v in visualVerdicts) {
+          if (v == 'no-baseline') continue;
+          expect(hueGap(verdicts.visual(v).fg, bug), greaterThanOrEqualTo(minHueGap), reason: v);
+        }
+        expect(hsv(verdicts.visual('layout-break').fg).hue, inInclusiveRange(15, 30));
+        expect(contrast(bug, verdicts.outcome('accepted-invalid').bg), greaterThanOrEqualTo(4.5));
+      });
+
       test('layout-break and error no longer share a color', () {
         expect(verdicts.visual('layout-break').fg, isNot(verdicts.visual('error').fg));
         expect(verdicts.visual('layout-break').bg, isNot(verdicts.visual('error').bg));
@@ -68,9 +79,8 @@ void main() {
       test('outcomes and security verdicts speak the same language', () {
         Color fg(String v) => verdicts.outcome(v).fg;
         final pass = verdicts.visual('pass').fg;
-        final red = verdicts.visual('layout-break').fg;
+        final red = colors.dangerText;
         final gray = verdicts.visual('no-baseline').fg;
-        expect(fg('accepted'), pass);
         expect(fg('pass'), pass);
         for (final bug in [
           'accepted-invalid',
@@ -85,6 +95,8 @@ void main() {
         expect(verdicts.outcome('script-executed').icon, Icons.shield_outlined);
         expect(verdicts.outcome('accepted-invalid').icon, Icons.bug_report_outlined);
         expect(fg('error'), verdicts.visual('error').fg);
+        expect(fg('accepted'), gray, reason: 'what the site did is not yet right or wrong');
+        expect(fg('clean'), gray, reason: 'nothing found is not proof of safe');
         expect(fg('rejected'), gray);
         expect(fg('undetermined'), gray);
         expect(fg('something-new'), gray);
@@ -164,6 +176,35 @@ void main() {
     });
   }
 
+  testWidgets('a visual verdict reads in words, with the engine\'s name in a tooltip',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildLightTheme(),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => Column(children: [
+            for (final v in [...visualVerdicts, 'from-later']) VerdictBadge.visual(context, v),
+            VerdictBadge.visual(context, 'content-change', text: '3 to review'),
+          ]),
+        ),
+      ),
+    ));
+    for (final (verdict, words) in [
+      ('size-shift', 'moved slightly'),
+      ('content-change', 'content changed'),
+      ('layout-break', 'layout changed'),
+      ('error', 'couldn\'t compare'),
+      ('no-baseline', 'no baseline'),
+    ]) {
+      expect(find.text(words), findsOneWidget);
+      expect(find.byTooltip(verdict), findsOneWidget);
+      expect(find.text(verdict), findsNothing);
+    }
+    expect(find.text('pass'), findsOneWidget);
+    expect(find.text('from-later'), findsOneWidget);
+    expect(find.text('3 to review'), findsOneWidget);
+  });
+
   testWidgets('a long badge in a narrow cell wraps instead of being cut off', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildLightTheme(),
@@ -174,12 +215,12 @@ void main() {
             width: 150,
             child: Builder(
                 builder: (context) =>
-                    outcomeBadge(context, 'clean', text: 'clean: no oracle fired')),
+                    outcomeBadge(context, 'clean', text: 'a badge with more words than fit')),
           ),
         ),
       ),
     ));
-    final text = tester.widget<Text>(find.text('clean: no oracle fired'));
+    final text = tester.widget<Text>(find.text('a badge with more words than fit'));
     expect(text.overflow, isNull);
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(VerdictBadge)).width, lessThanOrEqualTo(150));

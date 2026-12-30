@@ -531,7 +531,7 @@ void main() {
       await _open(tester, engine);
       await tester.tap(find.text('Approve all 3'));
       await _pumpFor(tester, 20);
-      expect(find.textContaining('disk full'), findsOneWidget);
+      expect(find.text('Disk full.'), findsOneWidget);
       expect(engine.approvals, isNotEmpty);
       await tester.tap(find.byKey(const Key('undo-approval')));
       await _pumpFor(tester, 20);
@@ -576,7 +576,7 @@ void main() {
       await tester.tap(_review);
       await _pumpFor(tester);
       await _press(tester, LogicalKeyboardKey.keyA);
-      expect(find.text('two tests share this baseline'), findsOneWidget);
+      expect(find.text('Two tests share this baseline.'), findsOneWidget);
       expect(find.text('1 of 3'), findsOneWidget);
       expect(
           tester.widget<FilledButton>(find.byKey(const Key('viewer-approve'))).onPressed, isNotNull);

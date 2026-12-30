@@ -123,17 +123,16 @@ class _StripCard extends StatelessWidget {
                 child: const Text('See the page it stopped on'),
               ),
           ] else
-            Row(
+            Wrap(
+              spacing: 6,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Flexible(
-                  child: Text(item.name ?? '',
-                      overflow: TextOverflow.ellipsis,
-                      style: FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12)),
-                ),
-                if (item.verdict case final verdict?) ...[
-                  const SizedBox(width: 6),
-                  _verdictBadge(context, verdict),
-                ],
+                Text(item.name ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: FuzzText.mono.copyWith(color: c.textPrimary, fontSize: 12)),
+                if (item.verdict case final verdict?) _verdictBadge(context, verdict),
               ],
             ),
         ],

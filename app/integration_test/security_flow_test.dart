@@ -206,16 +206,16 @@ void main() {
     expect(((variants.first['fill'] as Map)['#q'] as Map)['value'], contains('{fzm}'));
 
     // Run now: the finding arrives live; the payload row that found nothing
-    // turns clean once the run is in, and the captures are compared.
+    // says so once the run is in, and the captures are compared.
     await _tap(tester, find.text('Run now'));
     await _waitFor(tester, find.text('Security findings'), seconds: 120);
     await _shot(tester, '2-run');
     await _waitFor(tester, find.byKey(const Key('review-changes')), seconds: 120);
-    expect(find.text('2 security findings'), findsOneWidget);
+    expect(find.textContaining('security finding'), findsOneWidget);
     expect(find.byKey(ValueKey('security-$img')), findsOneWidget);
     expect(find.byKey(ValueKey('security-$sql')), findsOneWidget);
     expect(find.byKey(const ValueKey('security-default')), findsNothing);
-    expect(find.text('clean: no oracle fired'), findsOneWidget);
+    expect(find.text('nothing found'), findsOneWidget);
     expect(_gridRows(), findsNWidgets(3));
     expect(
         tester.getTopLeft(find.text('Security findings')).dy <

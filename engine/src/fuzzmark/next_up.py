@@ -295,11 +295,26 @@ def _load_tests(project: Project) -> list[_TestInfo]:
     return out
 
 
+def _security_count(run: dict) -> int:
+    """How many security findings the results show: what one payload did on one
+    page counts once, however many ways it landed there."""
+    seen = set()
+    for f in run.get("security_findings") or ():
+        if not isinstance(f, dict):
+            continue
+        parts = urlsplit(f.get("url") or "")
+        path = parts.path.rsplit("/", 1)[-1] if parts.scheme == "file" else parts.path or "/"
+        seen.add(
+            (f.get("token"), f.get("selector"), f.get("variant"), bool(f.get("stored")), path, bool(parts.query))
+        )
+    return len(seen)
+
+
 def _finding_count(run: dict) -> int:
     outcomes = [
         o for o in run.get("outcomes") or () if isinstance(o, dict) and o.get("verdict") in FINDING_VERDICTS
     ]
-    return len(outcomes) + len(run.get("security_findings") or ())
+    return len(outcomes) + _security_count(run)
 
 
 def _result(run: dict, review: int, unchecked: int) -> dict:
@@ -308,7 +323,7 @@ def _result(run: dict, review: int, unchecked: int) -> dict:
     def items(key: str) -> list[dict]:
         return [i for i in run.get(key) or () if isinstance(i, dict)]
 
-    security = len(run.get("security_findings") or ())
+    security = _security_count(run)
     return {
         "security": security,
         "findings": _finding_count(run) - security,

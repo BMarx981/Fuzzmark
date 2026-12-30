@@ -10,6 +10,21 @@ import 'findings_panel.dart';
 import 'paths.dart';
 import 'results_data.dart';
 
+/// How like its baseline a capture is, and with [threshold] from where it
+/// passes. Rounded down, so one just short never reads as reaching it.
+String likeness(double score, [double? threshold]) {
+  String percent(double v) {
+    final tenths = (v * 1000 + 1e-6).floor();
+    return tenths % 10 == 0 ? '${tenths ~/ 10}%' : '${tenths / 10}%';
+  }
+
+  final alike = '${percent(score)} alike';
+  return threshold == null ? alike : '$alike, passes from ${percent(threshold)}';
+}
+
+/// What stands in for a picture whose file is gone.
+const missingPicture = 'This picture\'s file is gone';
+
 /// One capture of a run: its picture alone until it has been compared, then
 /// its verdict beside its baseline and what differs.
 class CaptureCard extends StatelessWidget {
@@ -64,8 +79,7 @@ class CaptureCard extends StatelessWidget {
                         style: FuzzText.heading.copyWith(color: c.textPrimary)),
                     Text(
                       '${whereLabel(capture.stepIndex, capture.viewport, capture.variant)}'
-                      '${score != null ? " · ssim ${score.toStringAsFixed(4)}" : ""}'
-                      '${threshold != null ? " / ${threshold.toStringAsFixed(4)}" : ""}',
+                      '${score == null ? '' : ' · ${likeness(score, capture.verdict == 'pass' ? null : threshold)}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: FuzzText.caption.copyWith(color: c.textMuted),
@@ -163,7 +177,7 @@ class CaptureCard extends StatelessWidget {
                   height: 120,
                   alignment: Alignment.center,
                   color: c.surface1,
-                  child: Text('file missing',
+                  child: Text(missingPicture,
                       style: FuzzText.caption.copyWith(color: c.dangerText)),
                 ),
         ),

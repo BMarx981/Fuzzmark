@@ -25,7 +25,7 @@ List<Widget> resultBadges(BuildContext context, TestRunSummary r) {
     if (r.security > 0)
       VerdictBadge.outcome(context, 'script-executed', text: some(r.security, 'security finding')),
     if (r.findings > 0)
-      VerdictBadge.outcome(context, 'accepted-invalid', text: some(r.findings, 'finding')),
+      VerdictBadge.outcome(context, 'accepted-invalid', text: some(r.findings, 'value mishandled', 'values mishandled')),
     if (r.failedChecks > 0)
       VerdictBadge.outcome(context, 'assertion-failed', text: some(r.failedChecks, 'failed check')),
     if (r.stopped > 0) VerdictBadge.outcome(context, 'stopped', text: '${r.stopped} stopped early'),

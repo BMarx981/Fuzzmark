@@ -175,12 +175,12 @@ void main() {
     );
     expect(find.byKey(const Key('test-tests/a.json')), findsOneWidget);
     await openSection(tester, 'pages');
-    expect(find.text('scan file not found'), findsOneWidget);
+    expect(find.text('There is no saved scan to read. Scan the site again.'), findsOneWidget);
 
     broken = false;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(find.text('scan file not found'), findsNothing);
+    expect(find.text('There is no saved scan to read. Scan the site again.'), findsNothing);
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('tests/a.json'), findsOneWidget);
   });
@@ -213,14 +213,14 @@ void main() {
   testWidgets('settings hold the environment, the login, the scan, and the files',
       (tester) async {
     await _pump(tester, () => [_page('')]);
-    expect(find.text('Vendor sandboxes'), findsNothing);
+    expect(find.text('Form service sandboxes'), findsNothing);
     await openSection(tester, 'settings');
     expect(find.text('at most 50 pages · the rest at their defaults'), findsOneWidget);
     expect(onScreen(find.byType(FilledButton)), findsNothing);
     for (final label in [
       'Environment',
       'Success signal',
-      'Vendor sandboxes',
+      'Form service sandboxes',
       'Not logged in',
       'Scan starts at',
       'Scan settings',

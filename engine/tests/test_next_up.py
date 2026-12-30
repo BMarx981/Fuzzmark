@@ -552,7 +552,11 @@ class TestSidebar:
             "t",
             [proj.capture("t", "a"), proj.capture("t", "b")],
             outcomes=[{"verdict": "accepted-invalid"}, {"verdict": "pass"}],
-            security_findings=[{"oracle": "script-executed"}, {"oracle": "markup-injected"}],
+            security_findings=[
+                {"kind": "script-executed", "token": "fzm1", "url": f"{BASE}thanks?id=1"},
+                {"kind": "markup-injected", "token": "fzm1", "url": f"{BASE}thanks?id=1"},
+                {"kind": "markup-injected", "token": "fzm1", "stored": True, "url": f"{BASE}list"},
+            ],
             assertions=[{"verdict": "pass"}, {"verdict": "assertion-failed"}],
             stops=[{"step_index": 1}],
             skipped_runs=[{"reason": "rate-limit"}],

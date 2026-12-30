@@ -130,7 +130,7 @@ void main() {
     await _openBrowser(tester, engine);
     engine.push({'event': 'error', 'message': 'the login window was closed'});
     await _settle(tester);
-    expect(find.textContaining('the login window was closed'), findsOneWidget);
+    expect(find.text('The login window was closed.'), findsOneWidget);
     expect(find.text('Open browser'), findsOneWidget);
   });
 

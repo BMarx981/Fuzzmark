@@ -7,6 +7,7 @@ import '../help/help.dart';
 import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
+import 'capture_card.dart' show missingPicture;
 import 'file_picture.dart';
 import 'findings_panel.dart';
 import 'results_data.dart';
@@ -537,7 +538,7 @@ class _CaptureViewerState extends State<_CaptureViewer> {
             clipBehavior: Clip.antiAlias,
             child: !exists
                 ? Center(
-                    child: Text('file missing',
+                    child: Text(missingPicture,
                         style: FuzzText.caption.copyWith(color: c.dangerText)))
                 : InteractiveViewer(
                     key: ValueKey(path),

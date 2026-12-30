@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
@@ -121,13 +122,13 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
       _job = job;
       _sub = _api.streamLoginEvents(job).listen(
             _onEvent,
-            onError: (Object e) => _fail(_message(e)),
+            onError: (Object e) => _fail(rawError(e)),
             onDone: () {
               if (_job != null) _fail('The engine stopped before the login was saved.');
             },
           );
     } catch (e) {
-      _fail(_message(e));
+      _fail(rawError(e));
     }
   }
 
@@ -138,7 +139,7 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
     try {
       await _api.finishLogin(job.jobId);
     } catch (e) {
-      _fail(_message(e));
+      _fail(rawError(e));
     }
   }
 
@@ -168,8 +169,6 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
       _error = message;
     });
   }
-
-  String _message(Object e) => e is EngineApiException ? e.message : e.toString();
 
   @override
   Widget build(BuildContext context) {

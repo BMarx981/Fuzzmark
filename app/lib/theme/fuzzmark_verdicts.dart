@@ -23,8 +23,22 @@ const visualVerdicts = [
   'no-baseline',
 ];
 
-/// Outcome and security verdicts that mean a bug was found. They share the
-/// layout-break red, the strongest hue, with a bug or shield icon.
+/// The visual verdicts in words. The engine's names stay in tooltips, since
+/// the command line, the reports, and Claude use them.
+const _visualText = {
+  'pass': 'pass',
+  'size-shift': 'moved slightly',
+  'content-change': 'content changed',
+  'layout-break': 'layout changed',
+  'error': 'couldn\'t compare',
+  'no-baseline': 'no baseline',
+};
+
+/// A visual verdict in words; one the app doesn't know reads as named.
+String visualLabel(String verdict) => _visualText[verdict] ?? verdict;
+
+/// Outcome and security verdicts that mean a bug was found. Only they are
+/// red, the strongest hue, with a bug or shield icon.
 const _bugVerdicts = {
   'accepted-invalid',
   'rejected-valid',
@@ -37,9 +51,10 @@ const _bugVerdicts = {
 const _securityVerdicts = {'script-executed', 'markup-injected', 'sql-error'};
 
 class FuzzVerdicts {
-  const FuzzVerdicts._(this._visual);
+  const FuzzVerdicts._(this._visual, this._bug);
 
   final Map<String, VerdictStyle> _visual;
+  final VerdictStyle _bug;
 
   static const light = FuzzVerdicts._({
     'pass': VerdictStyle(
@@ -47,14 +62,14 @@ class FuzzVerdicts {
     'size-shift': VerdictStyle(
         bg: Color(0xFFE3E8F8), fg: Color(0xFF24479F), icon: Icons.open_in_full),
     'content-change': VerdictStyle(
-        bg: Color(0xFFFBF0D6), fg: Color(0xFF734D00), icon: Icons.contrast),
+        bg: Color(0xFFFBF0D6), fg: Color(0xFF6B5600), icon: Icons.contrast),
     'layout-break': VerdictStyle(
-        bg: Color(0xFFFBE4E2), fg: Color(0xFFA0241C), icon: Icons.grid_off),
+        bg: Color(0xFFFCE7D9), fg: Color(0xFF9A3F07), icon: Icons.grid_off),
     'error': VerdictStyle(
         bg: Color(0xFFF7E3F1), fg: Color(0xFF8A2170), icon: Icons.error_outline),
     'no-baseline': VerdictStyle(
         bg: Color(0xFFECEFF3), fg: Color(0xFF555D6C), icon: Icons.radio_button_unchecked),
-  });
+  }, VerdictStyle(bg: Color(0xFFFBE3E6), fg: Color(0xFFA01C2E), icon: Icons.bug_report_outlined));
 
   static const dark = FuzzVerdicts._({
     'pass': VerdictStyle(
@@ -62,14 +77,14 @@ class FuzzVerdicts {
     'size-shift': VerdictStyle(
         bg: Color(0xFF15295A), fg: Color(0xFFA4BCF4), icon: Icons.open_in_full),
     'content-change': VerdictStyle(
-        bg: Color(0xFF463207), fg: Color(0xFFF5CF7A), icon: Icons.contrast),
+        bg: Color(0xFF463207), fg: Color(0xFFF3DC82), icon: Icons.contrast),
     'layout-break': VerdictStyle(
-        bg: Color(0xFF561915), fg: Color(0xFFF6B4AE), icon: Icons.grid_off),
+        bg: Color(0xFF532408), fg: Color(0xFFF8B690), icon: Icons.grid_off),
     'error': VerdictStyle(
         bg: Color(0xFF491640), fg: Color(0xFFEFAEDD), icon: Icons.error_outline),
     'no-baseline': VerdictStyle(
         bg: Color(0xFF1E2739), fg: Color(0xFFA9B1C1), icon: Icons.radio_button_unchecked),
-  });
+  }, VerdictStyle(bg: Color(0xFF561521), fg: Color(0xFFF6AEB8), icon: Icons.bug_report_outlined));
 
   static FuzzVerdicts forBrightness(Brightness brightness) =>
       brightness == Brightness.dark ? dark : light;
@@ -80,24 +95,23 @@ class FuzzVerdicts {
   /// The style of an outcome (`accepted`, `rejected`, `undetermined`,
   /// `error`), an outcome or security verdict, or a run marker, in the same
   /// language as the visual verdicts: green for as expected, red for a bug,
-  /// plum for an error, amber for a stored payload, gray for the rest.
+  /// plum for an error, amber for a stored payload, gray for the rest. What
+  /// the site did is gray by itself: only the verdict says if it was right.
   VerdictStyle outcome(String value) {
     if (_securityVerdicts.contains(value)) {
-      final red = _visual['layout-break']!;
-      return VerdictStyle(bg: red.bg, fg: red.fg, icon: Icons.shield_outlined);
+      return VerdictStyle(bg: _bug.bg, fg: _bug.fg, icon: Icons.shield_outlined);
     }
-    if (_bugVerdicts.contains(value)) {
-      final red = _visual['layout-break']!;
-      return VerdictStyle(bg: red.bg, fg: red.fg, icon: Icons.bug_report_outlined);
-    }
+    if (_bugVerdicts.contains(value)) return _bug;
     final gray = _visual['no-baseline']!;
     return switch (value) {
-      'pass' || 'accepted' || 'clean' => _visual['pass']!,
+      'pass' => _visual['pass']!,
       'error' || 'stopped' => _visual['error']!,
       'stored' => VerdictStyle(
           bg: _visual['content-change']!.bg,
           fg: _visual['content-change']!.fg,
           icon: Icons.inventory_2_outlined),
+      'accepted' => VerdictStyle(bg: gray.bg, fg: gray.fg, icon: Icons.check),
+      'clean' => VerdictStyle(bg: gray.bg, fg: gray.fg, icon: Icons.search),
       'rejected' => VerdictStyle(bg: gray.bg, fg: gray.fg, icon: Icons.block),
       'undetermined' => VerdictStyle(bg: gray.bg, fg: gray.fg, icon: Icons.help_outline),
       _ => VerdictStyle(bg: gray.bg, fg: gray.fg, icon: Icons.info_outline),
@@ -159,7 +173,7 @@ class FuzzCategories {
   static const dark = FuzzCategories._({
     'valid': CategoryStyle(bg: Color(0xFF172238), fg: Color(0xFF67E8F9), border: Color(0xFF1F6B7A)),
     'invalid': CategoryStyle(bg: Color(0xFF172238), fg: Color(0xFFC4B5FD), border: Color(0xFF4C3A8C)),
-    'edges': CategoryStyle(bg: Color(0xFF172238), fg: Color(0xFFD4E38A), border: Color(0xFF4F5A1E)),
+    'edges': CategoryStyle(bg: Color(0xFF172238), fg: Color(0xFFCEE38A), border: Color(0xFF4F5A1E)),
     'neutral': CategoryStyle(bg: Color(0xFF172238), fg: Color(0xFFB3BCCD), border: Color(0xFF3A4458)),
     'security': CategoryStyle(
         bg: Color(0xFFF1F5F9),
@@ -192,13 +206,19 @@ class VerdictBadge extends StatelessWidget {
     required this.style,
     required this.text,
     this.dense = false,
+    this.tooltip,
   });
 
-  /// A visual verdict's badge, reading the theme's map.
+  /// A visual verdict's badge, reading the theme's map: in words, with the
+  /// engine's name in a tooltip, or saying [text].
   factory VerdictBadge.visual(BuildContext context, String verdict,
           {String? text, bool dense = false, Key? key}) =>
       VerdictBadge(
-          key: key, style: context.verdicts.visual(verdict), text: text ?? verdict, dense: dense);
+          key: key,
+          style: context.verdicts.visual(verdict),
+          text: text ?? visualLabel(verdict),
+          dense: dense,
+          tooltip: text == null && visualLabel(verdict) != verdict ? verdict : null);
 
   /// An outcome, security, or run marker's badge.
   factory VerdictBadge.outcome(BuildContext context, String value,
@@ -209,9 +229,15 @@ class VerdictBadge extends StatelessWidget {
   final VerdictStyle style;
   final String text;
   final bool dense;
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
+    final badge = _badge();
+    return tooltip == null ? badge : Tooltip(message: tooltip, child: badge);
+  }
+
+  Widget _badge() {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 8, vertical: dense ? 1 : 2),
       decoration: BoxDecoration(

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/drafts.dart';
 import '../state/journey.dart';
 import '../state/providers.dart';
@@ -214,10 +215,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     });
     try {
       await work();
-    } on EngineApiException catch (e) {
-      _error = walkStepError(e.message);
     } catch (e) {
-      _error = e.toString();
+      _error = walkStepError(rawError(e));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -416,7 +415,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       recording.sub = _api.streamRecordEvents(job).listen(
             _onRecord,
             onError: (Object e) => _recordingEnded(
-                failure: e is EngineApiException ? e.message : e.toString()),
+                failure: rawError(e)),
             onDone: () {
               if (_recording?.job != null) {
                 _recordingEnded(failure: 'The engine stopped before the recording finished.');
@@ -552,7 +551,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     final recorded = _journey.steps.any((s) => s.action > recording.since && s.runsInWalk);
     if (!recorded) {
       setState(() {
-        if (failure != null) _error = 'The recording stopped: $failure';
+        if (failure != null) _error = 'The recording stopped. ${plainError(failure)}';
       });
       if (notice != null) _snack(notice);
       return;
@@ -560,7 +559,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     unawaited(_run('Replaying the journey', () async {
       await _rebuild();
       if (failure != null) {
-        _error = 'The recording stopped: $failure The steps recorded before it are kept.';
+        _error = 'The recording stopped. ${plainError(failure)} The steps recorded before it are kept.';
       }
     }));
     if (notice != null) _snack(notice);
@@ -1325,7 +1324,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
             if (s.error case final error?)
               Padding(
                 padding: const EdgeInsets.only(left: 24, top: 2),
-                child: Text(error, style: FuzzText.caption.copyWith(color: c.dangerText)),
+                child: Text(plainError(error), style: FuzzText.caption.copyWith(color: c.dangerText)),
               ),
             for (final note in s.notes) _noteRow(context, note),
           ],

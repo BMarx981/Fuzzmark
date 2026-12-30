@@ -351,7 +351,7 @@ void main() {
     await _pumpFor(tester, 20);
     engine.push({'event': 'error', 'message': 'scan failed: the browser went away'});
     await _pumpFor(tester, 20);
-    expect(find.textContaining('scan failed: the browser went away The page it found is kept.'),
+    expect(find.textContaining('Scan failed: the browser went away. The page it found is kept.'),
         findsOneWidget);
   });
 

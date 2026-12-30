@@ -281,10 +281,10 @@ void main() {
     ));
     expect(find.text('accepted invalid input'), findsOneWidget);
     expect(find.text('undetermined'), findsNWidgets(2));
-    expect(find.text('assertion-failed'), findsOneWidget);
+    expect(find.text('failed'), findsOneWidget);
     expect(find.text('browser validation bypassed'), findsOneWidget);
-    expect(find.textContaining('set a success selector'), findsOneWidget);
-    expect(find.textContaining('form vendor request was blocked'), findsNothing);
+    expect(find.textContaining('the page gave no sign either way. In Settings'), findsOneWidget);
+    expect(find.textContaining('the service never answered'), findsNothing);
   });
 
   test('a final spam check replaces the wait for its step and viewport', () {
@@ -384,7 +384,7 @@ void main() {
     expect(find.textContaining('were not started'), findsOneWidget);
   });
 
-  testWidgets('blocked vendor requests get their own panel and explain the undetermined',
+  testWidgets('blocked form service requests get their own panel and explain the undetermined',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildLightTheme(),
@@ -400,15 +400,15 @@ void main() {
         ),
       ),
     ));
-    expect(find.textContaining('form vendor request was blocked'), findsOneWidget);
-    expect(find.textContaining('set a success selector'), findsNothing);
-    expect(find.text('Blocked vendor requests'), findsOneWidget);
+    expect(find.textContaining('the service never answered'), findsOneWidget);
+    expect(find.textContaining('the page gave no sign either way. In Settings'), findsNothing);
+    expect(find.text('Blocked form service requests'), findsOneWidget);
     expect(find.text('HubSpot'), findsOneWidget);
     expect(find.textContaining('POST https://forms.hsforms.com/'), findsOneWidget);
-    expect(find.textContaining('--allow-vendor-submit'), findsOneWidget);
-    expect(find.textContaining('Vendor sandboxes on the project screen'), findsOneWidget);
-    expect(blockedLabel(1), '1 vendor request blocked');
-    expect(blockedLabel(2), '2 vendor requests blocked');
+    expect(find.textContaining('--allow-vendor-submit'), findsNothing);
+    expect(find.textContaining('Form service sandboxes in Settings'), findsOneWidget);
+    expect(blockedLabel(1), '1 form service request blocked');
+    expect(blockedLabel(2), '2 form service requests blocked');
   });
 
   testWidgets('sandbox sends get their own panel naming the pattern', (tester) async {
@@ -418,7 +418,7 @@ void main() {
         body: SandboxRequestsPanel(requests: [RunSandboxRequest.fromJson(_sandbox)]),
       ),
     ));
-    expect(find.text('Sent to vendor sandboxes'), findsOneWidget);
+    expect(find.text('Sent to sandbox accounts'), findsOneWidget);
     expect(find.text('HubSpot'), findsOneWidget);
     expect(find.text('matched *.hsforms.com/submissions/*/12345678/*'), findsOneWidget);
     expect(find.textContaining('POST https://api.hsforms.com/'), findsOneWidget);

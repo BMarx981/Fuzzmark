@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/providers.dart';
 import '../state/run_controller.dart';
 import '../theme/fuzzmark_tokens.dart';
@@ -224,10 +225,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
   }
 
   void _fail(Object e) {
-    if (mounted) setState(() => _error = _messageOf(e));
+    if (mounted) setState(() => _error = rawError(e));
   }
-
-  static String _messageOf(Object e) => e is EngineApiException ? e.message : '$e';
 
   ShownResults? get _shown => _data?.shown(_filter, _pickedRows);
 
@@ -396,7 +395,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
             ? null
             : 'Not approved: ${res.skipped.firstOrNull ?? 'nothing to save'}';
       } catch (e) {
-        return _messageOf(e);
+        return plainError(e);
       } finally {
         if (mounted) setState(() => _approving = false);
       }
@@ -409,7 +408,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
         if (left == null) written.remove(key);
         return left;
       } catch (e) {
-        return _messageOf(e);
+        return plainError(e);
       } finally {
         if (mounted) setState(() => _approving = false);
       }

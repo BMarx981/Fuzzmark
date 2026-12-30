@@ -127,10 +127,10 @@ void main() {
     expect(find.text('step 1  /'), findsOneWidget);
     expect(find.text('step 3  /blog'), findsOneWidget);
     expect(find.text('pass'), findsOneWidget);
-    expect(find.text('content-change'), findsOneWidget);
+    expect(find.text('content changed'), findsOneWidget);
     final verdicts = FuzzVerdicts.light;
     for (final v in ['pass', 'content-change']) {
-      final badge = find.ancestor(of: find.text(v), matching: find.byType(VerdictBadge));
+      final badge = find.ancestor(of: find.text(visualLabel(v)), matching: find.byType(VerdictBadge));
       final icon = tester.widget<Icon>(find.descendant(of: badge, matching: find.byType(Icon)));
       expect(icon.icon, verdicts.visual(v).icon);
       expect(icon.color, verdicts.visual(v).fg);

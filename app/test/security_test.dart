@@ -282,7 +282,7 @@ void main() {
       'token': 'fzm12345678',
     });
     await tester.pumpWidget(_host(SecurityFindingsPanel(findings: [f])));
-    expect(find.text('A payload this run did not fill'), findsOneWidget);
+    expect(find.text('A value this run did not fill in'), findsOneWidget);
   });
 
   testWidgets('dialogs alone show without a findings heading', (tester) async {
@@ -302,7 +302,7 @@ void main() {
     for (final id in ['msg-script', 'msg-sql', 'msg-img']) {
       expect(find.byKey(ValueKey('security-$id')), findsOneWidget);
     }
-    expect(find.text('clean: no oracle fired'), findsOneWidget);
+    expect(find.text('nothing found'), findsOneWidget);
 
     expect(find.text('not judged'), findsOneWidget);
   });
@@ -331,7 +331,7 @@ void main() {
       await open(tester);
       expect(find.text('2 security findings'), findsOneWidget);
       expect(find.text('Security 2'), findsOneWidget);
-      expect(find.text('Clean 1'), findsOneWidget);
+      expect(find.text('Nothing found 1'), findsOneWidget);
       expect(
           tester.getTopLeft(find.text('Security findings')).dy <
               tester.getTopLeft(find.text('Variants')).dy,

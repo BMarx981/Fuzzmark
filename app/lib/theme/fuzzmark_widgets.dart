@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../api/errors.dart';
 import 'fuzzmark_tokens.dart';
 
 enum RunStatus { running, passed, diffs, failed }
@@ -154,14 +156,20 @@ class FuzzTableRow extends StatelessWidget {
   }
 }
 
+/// What went wrong, in the words of [plainError]. Copy takes [details] too,
+/// the error as it came, for a bug report.
 class FuzzErrorBanner extends StatelessWidget {
   final String message;
+
+  /// The error behind [message]; [message] itself without one.
+  final String? details;
   final VoidCallback? onDismiss;
   final double maxHeight;
 
   const FuzzErrorBanner({
     super.key,
     required this.message,
+    this.details,
     this.onDismiss,
     this.maxHeight = 200,
   });
@@ -169,6 +177,8 @@ class FuzzErrorBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
+    final plain = plainError(message);
+    final raw = details ?? message;
     return Container(
       padding: const EdgeInsets.all(FuzzSpace.md),
       decoration: BoxDecoration(
@@ -187,7 +197,7 @@ class FuzzErrorBanner extends StatelessWidget {
               child: Scrollbar(
                 child: SingleChildScrollView(
                   child: SelectableText(
-                    message,
+                    plain,
                     style: FuzzText.body.copyWith(color: c.dangerText),
                   ),
                 ),
@@ -200,7 +210,7 @@ class FuzzErrorBanner extends StatelessWidget {
             tooltip: 'Copy error',
             visualDensity: VisualDensity.compact,
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: message));
+              await Clipboard.setData(ClipboardData(text: plain == raw ? plain : '$plain\n\n$raw'));
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(

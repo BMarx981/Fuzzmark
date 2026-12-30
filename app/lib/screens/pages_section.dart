@@ -219,7 +219,7 @@ class JourneyIdeasSection extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    idea.testsForm ? 'form' : 'list',
+                    idea.testsForm ? 'tests a form' : 'opens a list',
                     style: FuzzText.caption.copyWith(color: c.textMuted),
                   ),
                   const SizedBox(width: 4),

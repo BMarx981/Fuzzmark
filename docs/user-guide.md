@@ -87,7 +87,7 @@ Each opens where the sidebar lists it, so a page opens under **Pages**. A test o
 
 A test or journey you left before saving it is listed above the others as **not saved yet**, with how long ago you left it. **Continue** opens it as it was. The cross throws it away, and **Undo** brings it back.
 
-The latest result says what went wrong, such as **2 security findings** or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
+The latest result says what went wrong, such as **2 security findings**, **3 values mishandled** (the site took a value it should have refused, or refused a good one), or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
 
 ### Scanning the site
 
@@ -153,17 +153,17 @@ Fuzzmark never asks for or saves your password: it keeps the site's cookies in a
 
 ### Project settings
 
-Open **Settings** in the sidebar to see the project's environment, its success signal, its login, its scan settings, its vendor sandboxes, and its files. **Edit**, beside the environment, opens **Project settings**.
+Open **Settings** in the sidebar to see the project's environment, its success signal, its login, its scan settings, its form service sandboxes, and its files. **Edit**, beside the environment, opens **Project settings**.
 
 ![Project settings](images/guide/project-settings.png)
 
 - **Name**: the project's name. To move a project, move its folder and open its `project.json` from the new place.
-- **Environment**: **Auto** lets the host decide; otherwise choose **local**, **staging**, or **production**. See [The environment guard](#the-environment-guard).
-- **Success selector** and **Success text**: something only a successful submit shows, such as `.contact-thanks` or "Your message has been sent". Fuzzmark knows the usual signs of WordPress and Drupal forms; on other sites, setting one tells an accepted value apart from a refused one.
+- **Environment**: **Auto** goes by the site's address; otherwise choose **local**, **staging**, or **production**. See [The environment guard](#the-environment-guard).
+- **Element shown after a successful submit** and **Text shown after a successful submit**: something only a successful submit shows, such as `.contact-thanks` (a CSS selector) or "Your message has been sent". Fuzzmark knows the usual signs of WordPress and Drupal forms; on other sites, setting one tells an accepted value apart from a refused one.
 
-### Vendor sandboxes
+### Form service sandboxes
 
-Forms that send to a vendor such as HubSpot or Marketo reach the vendor's real account from every copy of a site, so test runs block those requests. If your vendor gives you a sandbox account, **Edit sandboxes** lists it, one pattern per line without `https://`, for example `*.hsforms.com/submissions/*/12345678/*`. The pattern has to name your own sandbox, such as its portal or form id, because vendors share their hosts across accounts.
+Forms that send to a service such as HubSpot or Marketo reach your real account there from every copy of a site, so test runs block those requests. If the service gives you a sandbox account, **Edit sandboxes** lists it, one pattern per line without `https://`, for example `*.hsforms.com/submissions/*/12345678/*`. The pattern has to name your own sandbox, such as its portal or form id, because services share their hosts across accounts.
 
 ## A page
 
@@ -323,11 +323,11 @@ When the run ends, Fuzzmark compares each capture with its baseline.
 
 ### What needs attention
 
-The line at the top says what to look at: security findings, invalid values the site accepted, valid ones it rejected, failed checks, and visual changes to review. **Everything passed** means there is nothing. Smaller print under it counts what is only worth knowing, such as undetermined outcomes, blocked vendor requests, and errors the page logged.
+The line at the top says what to look at: security findings, invalid values the site accepted, valid ones it rejected, failed checks, and visual changes to review. **Everything passed** means there is nothing. Smaller print under it counts what is only worth knowing, such as undetermined outcomes, blocked requests to form services, and errors the page logged.
 
 The chips below narrow the results to one kind, such as **Accepted invalid input 3** or **Visual change 15**; **All** shows everything again. In a test with variants the numbers count rows of the grid, and otherwise captures. **Review** and **Approve** act only on what is shown.
 
-Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, spam protection it met, vendor requests it blocked, a card for each capture with the ones that changed first, and the errors the page logged.
+Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, spam protection it met, requests to form services it blocked, a card for each capture with the ones that changed first, and the errors the page logged.
 
 ### The variants grid
 
@@ -339,14 +339,18 @@ A variant can be **skipped** when the site's spam limit or flood control ran out
 
 ### Verdicts
 
-Each capture gets one visual verdict:
+Each capture gets one visual verdict. Hold the pointer over one for the name that reports, the command line, and Claude Code use for it, given here in brackets:
 
 - **pass**: it matches its baseline.
-- **size-shift**: the whole page moved or scaled a little, but lines up once aligned. Usually harmless, such as a font rendering a pixel differently; still worth a look.
-- **content-change**: the layout is the same, but something inside it changed, such as text or a colour.
-- **layout-break**: blocks moved, appeared, or disappeared. Usually the most serious.
-- **no-baseline**: nothing has been approved for this capture yet. This isn't a failure: it is new.
-- **error**: the capture couldn't be compared.
+- **moved slightly** (`size-shift`): the whole page moved or scaled a little, but lines up once aligned. Usually harmless, such as a font rendering a pixel differently; still worth a look.
+- **content changed** (`content-change`), in amber: the layout is the same, but something inside it changed, such as text or a colour.
+- **layout changed** (`layout-break`), in orange: blocks moved, appeared, or disappeared. Usually the most serious.
+- **no baseline** (`no-baseline`): nothing has been approved for this capture yet. This isn't a failure: it is new.
+- **couldn't compare** (`error`): the capture couldn't be compared.
+
+A capture's card also says how alike the two pictures are, such as "98.7% alike, passes from 99%".
+
+Red is kept for bugs: a finding, a failed check, or a security finding. A visual change is never red, because it may be one you meant to make.
 
 Each value a test tried also gets an outcome verdict:
 
@@ -354,7 +358,7 @@ Each value a test tried also gets an outcome verdict:
 - **accepted invalid input**: the site took a value it should have refused. A finding.
 - **rejected valid input**: the site refused a value a real person could enter, such as a plus-addressed email or an international phone number. A finding: real messages and sign-ups get lost.
 - **error**: the server answered with an error, or the CMS showed its error page, after the submit. A finding, whatever was expected.
-- **undetermined**: Fuzzmark couldn't tell what the site did, and doesn't guess. The reason is shown. If it says there was no signal, set a success selector or success text in [Project settings](#project-settings).
+- **undetermined**: Fuzzmark couldn't tell what the site did, and doesn't guess. The reason is shown. If the page gave no sign either way, name something only a successful submit shows in [Project settings](#project-settings).
 
 ![Expected outcomes: what each value should have done, and what the site did](images/guide/expected-outcomes.png)
 
@@ -378,7 +382,7 @@ A capture that changed on purpose, or a new one, becomes the baseline when you a
 
 Approved something by mistake? **Undo** in the viewer, or **Undo approval** at the top of the results, puts back the baselines that were there before; ⌘Z does the same. It takes back the last approval, until you run the test again or leave its results. A baseline that something else has changed since is left alone, and Fuzzmark says so.
 
-The first run of a test has nothing to compare with, so every capture is **no-baseline**. Look at them, approve the ones that look right, and later runs are compared with those.
+The first run of a test has nothing to compare with, so every capture has **no baseline**. Look at them, approve the ones that look right, and later runs are compared with those.
 
 ![The first run's results: no baselines yet](images/guide/results-first-run.png)
 
@@ -386,7 +390,7 @@ Baselines are kept in the `baselines` folder beside the project, so they can go 
 
 ### Findings
 
-Findings are counted at the top of the results and in the page tree. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". **screenshot** shows the page after the submit.
+Findings are counted at the top of the results and in the page tree. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". What the site did, **accepted** or **rejected**, is gray; the colored badge after it says whether that was right. **screenshot** shows the page after the submit.
 
 ### Security checks
 
@@ -396,11 +400,11 @@ The navy chips with a shield are security values: a script tag, an attribute tha
 - **reached the page as markup**: the value became part of the page's own code, even if nothing ran.
 - **database error shown**: a database error showed after the value was sent.
 
-**Details** on the card shows the evidence: the step, the page's full address, and the markup or error itself.
+What one value did on one page is one finding, even when it did two of these. **Details** on the card shows the evidence: the step, the page's full address, and the markup or error itself.
 
 ![A security finding: the name the form was sent appeared on the thanks page as markup](images/guide/security-findings.png)
 
-A finding marked **stored** fired on a later page, such as a list of comments. "clean: no oracle fired" means none of the checks found anything; it doesn't prove the field is safe.
+A finding marked **stored** fired on a later page, such as a list of comments. **nothing found** means none of the checks found anything; it doesn't prove the field is safe.
 
 > **Tip:** Copy security values from the chips as they are. A value you write or edit yourself isn't judged or guarded.
 
@@ -414,7 +418,7 @@ Fuzzmark sorts every site into **local**, **staging**, or **production** by its 
 
 On production, scans and journeys still visit pages and follow links, but tests and journeys don't submit forms, and security values are never sent. If a site Fuzzmark counts as production is really a test copy, set its **Environment** to **staging** or **local** in [Project settings](#project-settings). That covers the project's own host only; any other host a test reaches is judged by the list above.
 
-Requests to form vendors such as HubSpot and Marketo are blocked on every environment unless the project lists a sandbox for them (see [Vendor sandboxes](#vendor-sandboxes)). The results list what was blocked.
+Requests to form services such as HubSpot and Marketo are blocked on every environment unless the project lists a sandbox for them (see [Form service sandboxes](#form-service-sandboxes)). The results list what was blocked.
 
 ## Help
 
@@ -456,7 +460,7 @@ If `fuzzmark` isn't on your `PATH`, use its full path. Fuzzmark also comes with 
 
 - Approving baselines changes what later runs are compared with, so leave Claude Code asking you before `approve_baseline` each time, and let Claude approve only captures you have seen.
 - Logging in and recording are yours: Claude can't open the login or recording windows.
-- Only you change a project's environment or vendor sandboxes, and the production guard applies to Claude as it does to the app.
+- Only you change a project's environment or form service sandboxes, and the production guard applies to Claude as it does to the app.
 - A submit is real. Claude should tell you how many times a run submits a form, and ask before submitting to a site that isn't on your own machine.
 
 ## The command line
@@ -488,15 +492,15 @@ fuzzmark check tests/contact-form.json --project project.json --out runs/ci
 
 It exits with 0 when every capture passes, 1 when one doesn't (a capture with no baseline counts as a failure), and 2 when the environment guard refuses the test. The HTML report is in `runs/ci/report`. A project made in the app keeps its baselines in its `baselines` folder; for one made with `project init`, add `--baselines baselines` to `approve` and `check`.
 
-The guard's refusals can only be lifted on the command line, for one run: `--allow-submit` lets a test submit forms on production, `--allow-security` lets it send security values there, and `--allow-vendor-submit` lets requests through to form vendors. Use them only on a site you are sure about.
+The guard's refusals can only be lifted on the command line, for one run: `--allow-submit` lets a test submit forms on production, `--allow-security` lets it send security values there, and `--allow-vendor-submit` lets requests through to form services. Use them only on a site you are sure about.
 
 ## When something goes wrong
 
 - **"Engine failed to start"**: the app couldn't start its engine. The message says why; press **Retry**.
 - **A page says "needs a login"**: log in from **Pages** or **Settings**, then re-scan.
 - **The saved login no longer works**: Next up and **Pages** say so. Log in again from either, then re-scan.
-- **An outcome is undetermined with no signal**: set a success selector or success text in [Project settings](#project-settings).
+- **An outcome is undetermined because the page gave no sign**: name something only a successful submit shows in [Project settings](#project-settings).
 - **A test is refused on production**: the site's host counts as production. If it's a test copy, set its environment in [Project settings](#project-settings).
 - **Variants were skipped**: the site's spam limit or flood control ran out. Wait a few minutes and run again, or add a wait before the submit.
 - **A journey step turned red**: the page changed since the journey was built. Click the step to change it, or remove it.
-- **Copy an error**: every red error message has a copy button, for pasting into a bug report.
+- **Copy an error**: every red error message has a copy button, for pasting into a bug report. It copies the technical error behind the message too.

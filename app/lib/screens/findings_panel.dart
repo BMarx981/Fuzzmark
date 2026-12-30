@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import 'file_picture.dart';
@@ -66,9 +67,9 @@ class FindingsPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  'Undetermined with no signal: set a success selector or '
-                  'success text on the project screen so a sent form can be '
-                  'told apart.',
+                  'Undetermined means the page gave no sign either way. In '
+                  'Settings, name something the site shows only after a '
+                  'successful submit, and the next run can tell.',
                   style: FuzzText.caption.copyWith(color: c.textSecondary),
                 ),
               ),
@@ -76,9 +77,9 @@ class FindingsPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  'Undetermined because a form vendor request was blocked '
-                  'during the submit: the vendor never answered, so the '
-                  "page's message is not the site's verdict.",
+                  'Undetermined because the request to a form service was '
+                  'blocked during the submit: the service never answered, so '
+                  "the page's message says nothing about the value.",
                   style: FuzzText.caption.copyWith(color: c.textSecondary),
                 ),
               ),
@@ -103,7 +104,7 @@ const _securityKindText = {
   'script-executed': 'script ran',
   'markup-injected': 'reached the page as markup',
   'sql-error': 'database error shown',
-  'clean': 'clean: no oracle fired',
+  'clean': 'nothing found',
 };
 
 /// A security verdict in words; one the app doesn't know reads as named.
@@ -111,7 +112,25 @@ String securityLabel(String kind) => _securityKindText[kind] ?? kind;
 
 /// A security verdict's badge, with the engine's name for it in a tooltip.
 Widget securityBadge(BuildContext context, String kind) =>
-    Tooltip(message: kind, child: outcomeBadge(context, kind, text: securityLabel(kind)));
+    Tooltip(
+      message: kind == 'clean'
+          ? 'clean: none of the security checks found anything, '
+              'which doesn\'t prove the field is safe'
+          : kind,
+      child: outcomeBadge(context, kind, text: securityLabel(kind)),
+    );
+
+/// The findings as the panel shows them and the counts count them: what one
+/// payload did on one page is one finding, worst kind first, whatever it did
+/// there. The engine counts them the same way for the lists of tests.
+Map<Object, List<RunSecurityFinding>> securityCards(List<RunSecurityFinding> findings) {
+  final ranked = [...findings]..sort((a, b) => _kindRank(a.kind).compareTo(_kindRank(b.kind)));
+  final cards = <Object, List<RunSecurityFinding>>{};
+  for (final f in ranked) {
+    (cards[(f.token, f.selector, f.variant, f.stored, shortPageUrl(f.url))] ??= []).add(f);
+  }
+  return cards;
+}
 
 /// How many security findings a run has, in words.
 String securityCountLabel(int count) =>
@@ -132,12 +151,7 @@ class SecurityFindingsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final ranked = [...findings]..sort((a, b) =>
-        _kindRank(a.kind).compareTo(_kindRank(b.kind)));
-    final cards = <Object, List<RunSecurityFinding>>{};
-    for (final f in ranked) {
-      (cards[(f.token, f.selector, f.variant, f.stored, shortPageUrl(f.url))] ??= []).add(f);
-    }
+    final cards = securityCards(findings);
     return Column(
       key: const ValueKey('security-panel'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -149,7 +163,7 @@ class SecurityFindingsPanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
-              'A finding means a payload Fuzzmark filled did something in '
+              'A finding means a value Fuzzmark filled in did something in '
               'its own browser. A field without one is not proven safe.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
@@ -194,7 +208,7 @@ class SecurityFindingsPanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-              'The page opened these itself; no payload asked for them. '
+              'The page opened these itself; none of Fuzzmark\'s values asked for them. '
               'Fuzzmark dismissed each one.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
@@ -270,7 +284,7 @@ class _SecurityCardState extends State<_SecurityCard> {
                 ),
                 const SizedBox(height: 6),
                 if (f.selector == null)
-                  Text('A payload this run did not fill', style: body)
+                  Text('A value this run did not fill in', style: body)
                 else
                   Wrap(
                     spacing: 6,
@@ -354,7 +368,7 @@ class BlockedRequestsPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Blocked vendor requests',
+            'Blocked form service requests',
             style: FuzzText.heading.copyWith(color: c.textPrimary),
           ),
           const SizedBox(height: FuzzSpace.sm),
@@ -384,10 +398,9 @@ class BlockedRequestsPanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-              'Blocked so fuzz values never reach the vendor. If one is a '
-              'sandbox portal, add it under Vendor sandboxes on the project '
-              'screen; to let every vendor through, run the test from the '
-              'CLI with --allow-vendor-submit.',
+              'Blocked so test values never reach the real account of a form '
+              'service such as HubSpot. If one is a sandbox account, add it '
+              'under Form service sandboxes in Settings.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
           ),
@@ -419,7 +432,7 @@ class SandboxRequestsPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Sent to vendor sandboxes',
+            'Sent to sandbox accounts',
             style: FuzzText.heading.copyWith(color: c.textPrimary),
           ),
           const SizedBox(height: FuzzSpace.sm),
@@ -453,7 +466,7 @@ class SandboxRequestsPanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-              'Sent because the project names these portals as sandboxes. '
+              'Sent because the project names these accounts as sandboxes. '
               'Outcomes after them are judged as usual.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
@@ -468,14 +481,14 @@ const _spamOutcomeText = {
   'retrying': 'waiting, then retrying',
   'passed_on_retry': 'passed on retry',
   'rejected_again': 'rejected again after waiting',
-  'over_cap': "not retried: delay over the runner's cap",
+  'over_cap': 'not retried: it asked for too long a wait',
   'waiting_ahead': 'waiting out the limit first',
   'waited_ahead': 'waited out ahead of the click',
   'rate_limited': 'refused: too many messages sent',
 };
 
 const _skipReasonText = {
-  'spam-limit': "Honeypot asked for longer than the runner's cap",
+  'spam-limit': "the site's spam protection asked for too long a wait",
   'rate-limited': "the site's flood control refused more messages",
   'control-stopped': 'the control could not finish its flow',
 };
@@ -489,8 +502,14 @@ const _stopReasonText = {
   'radio-not-in-group': "the radio is not in the same group as the flow's",
 };
 
-/// Why a variant stopped, in words; other reasons read as the runner gave them.
-String stopReasonLabel(String reason) => _stopReasonText[reason] ?? reason;
+/// Why a variant stopped, in words and short enough for a row of the grid;
+/// one the app has no words for reads as the runner gave it.
+String stopReasonLabel(String reason) {
+  if (_stopReasonText[reason] case final text?) return text;
+  final why = knownError(reason)?.split('. ').first;
+  if (why == null || why.startsWith('Fuzzmark')) return why ?? reason;
+  return '${why[0].toLowerCase()}${why.substring(1)}';
+}
 
 /// Where a result item came from: its step, viewport, and variant.
 String whereLabel(int stepIndex, String? viewport, String? variant) =>
@@ -603,9 +622,9 @@ class SpamChecksPanel extends StatelessWidget {
 String spamLabel(int count) =>
     count == 1 ? '1 spam check' : '$count spam checks';
 
-/// How many vendor requests the guard blocked, in words.
+/// How many requests to form services the guard blocked, in words.
 String blockedLabel(int count) =>
-    count == 1 ? '1 vendor request blocked' : '$count vendor requests blocked';
+    count == 1 ? '1 form service request blocked' : '$count form service requests blocked';
 
 /// How many requests went to vendor sandboxes, in words.
 String sandboxLabel(int count) =>
@@ -667,10 +686,32 @@ String checkLabel(String check) => checkLabels[check] ?? check;
 /// named it.
 String ruleLabel(String rule) => _ruleText[rule] ?? rule;
 
-/// The line under an outcome: the engine's own reason when it gave one,
-/// else the signal in words and what it saw.
+/// Why an outcome couldn't be told, in words.
+const _reasonText = {
+  'no-signal': 'the page gave no sign either way',
+  'captcha': 'a CAPTCHA stopped the submit',
+  'spam-protection': "the site's spam protection stopped the submit",
+  'send-failed': "the site said it couldn't send the message",
+  'no-submit': 'the form was never submitted',
+  'several-expectations': 'one submit sent several values to judge',
+  'value-truncated': 'the browser cut the value short before the submit',
+  'value-changed': 'the browser changed the value before the submit',
+  'other-field-rejected': 'the site refused another field',
+  'page-unreadable': "the page couldn't be read",
+  'vendor-blocked': 'the request to the form service was blocked',
+  'rate-limited': 'the site refused more messages for now',
+  'spam-limit': "the site's spam protection asked for too long a wait",
+  'duplicate': 'the site said it already had this message',
+  'control-rejected': 'the control was refused too',
+};
+
+/// The line under an outcome: why it couldn't be told when the engine says,
+/// else the signal, in words, and what it saw.
 String outcomeDetail({String? rule, String? reason, String? evidence}) {
-  if (reason != null) return evidence == null ? reason : '$reason: $evidence';
+  if (reason != null) {
+    final text = _reasonText[reason] ?? reason;
+    return evidence == null ? text : '$text: $evidence';
+  }
   return [
     if (rule != null) ruleLabel(rule),
     ?evidence,
@@ -776,7 +817,7 @@ class _OutcomeRow extends StatelessWidget {
           if (detail.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: ReasonLine(detail, rule: o.rule),
+              child: ReasonLine(detail, rule: o.reason ?? o.rule),
             ),
         ],
       ),
@@ -834,7 +875,10 @@ class _AssertionRow extends StatelessWidget {
               style: FuzzText.label.copyWith(color: c.textPrimary, fontWeight: FontWeight.w500),
             ),
           ),
-          outcomeBadge(context, a.verdict),
+          Tooltip(
+            message: a.verdict,
+            child: outcomeBadge(context, a.verdict, text: a.passed ? 'passed' : 'failed'),
+          ),
           Text(
             a.message.startsWith('${a.check}: ')
                 ? a.message.substring(a.check.length + 2)

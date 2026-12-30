@@ -645,7 +645,7 @@ void main() {
       expect(row(_new), findsNothing, reason: 'it has never run');
       expect(find.text('Run…'), findsNothing);
       await _goTo(tester, FrameSection.settings);
-      expect(find.text('Vendor sandboxes'), findsOneWidget);
+      expect(find.text('Form service sandboxes'), findsOneWidget);
     });
 
     testWidgets('shrinks on the builders and results, with names in tooltips', (tester) async {
@@ -703,7 +703,7 @@ void main() {
         (tester) async {
       await _pump(tester, _Engine());
       for (final (test, texts) in [
-        (_form, ['contact-form', 'Form · 15 variants', '2 security findings', '1 finding', '3 to review', '14 minutes ago']),
+        (_form, ['contact-form', 'Form · 15 variants', '2 security findings', '1 value mishandled', '3 to review', '14 minutes ago']),
         (_journey, ['order-journey', 'Journey · 7 captures', 'All pass', '1 day ago']),
         (_new, ['search', 'Page', 'Never run']),
       ]) {

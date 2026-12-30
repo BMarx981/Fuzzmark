@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/appearance.dart';
 import '../state/providers.dart';
 import '../help/help.dart';
@@ -116,10 +117,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
         } else {
           widget.onOpen(project);
         }
-      } on EngineApiException catch (e) {
-        _showError(_sentence(e.message));
       } catch (e) {
-        _showError(e.toString());
+        _showError(plainError(e));
       }
     });
   }
@@ -141,10 +140,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
       await ref.read(recentsProvider).add(project.path);
       if (!mounted) return;
       widget.onOpen(project);
-    } on EngineApiException catch (e) {
-      _showError(e.message);
     } catch (e) {
-      _showError(e.toString());
+      _showError(plainError(e));
     }
   }
 
@@ -185,7 +182,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
         if (!mounted) return;
         widget.onOpen(project);
       } on EngineApiException catch (e) {
-        _showError(e.message);
+        _showError(plainError(e));
       }
     });
   }
@@ -408,9 +405,6 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     );
   }
 }
-
-String _sentence(String message) =>
-    message.isEmpty ? message : message[0].toUpperCase() + message.substring(1);
 
 /// The project's folder name, for a row whose file could not be read.
 String _folderOf(String path) {

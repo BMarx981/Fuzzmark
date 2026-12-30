@@ -131,8 +131,23 @@ class JourneyGroup {
 String? whyPageStays(JourneyPage page, int number) {
   if (page.isStart) return 'The journey starts here, so this page stays first.';
   if (page.arrival.kind == 'visit') return null;
-  return 'Reached from page ${number - 1} by ${describeStep(page.arrival)}, '
+  return 'Reached from page ${number - 1} by ${_doing(page.arrival)}, '
       'so it stays right after that page.';
+}
+
+/// [step] as the middle of a sentence: `clicking "Menu"`.
+String _doing(JourneyStep step) {
+  const verbs = {
+    'Click': 'clicking',
+    'Submit': 'submitting',
+    'Choose': 'choosing',
+    'Check': 'checking',
+    'Uncheck': 'unchecking',
+    'Fill': 'filling',
+  };
+  final text = describeStep(step);
+  final verb = text.split(' ').first;
+  return verbs.containsKey(verb) ? '${verbs[verb]}${text.substring(verb.length)}' : text;
 }
 
 /// A journey as it stood before a change, so the change can be taken back.

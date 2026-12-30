@@ -169,13 +169,13 @@ void main() {
     await _waitFor(tester, find.byKey(const Key('nav-settings')));
     await openSection(tester, 'settings');
     await _waitFor(tester, find.text('Success signal'));
-    expect(find.textContaining('local · ${Uri.parse(_site).host} (from the host table)'), findsOneWidget);
-    expect(find.text('(none: CMS rules only)'), findsOneWidget);
+    expect(find.textContaining('local · ${Uri.parse(_site).host} (worked out from its address)'), findsOneWidget);
+    expect(find.text('None set: only the usual WordPress and Drupal signs count'), findsOneWidget);
 
     // Project settings: set the success text.
     await _tap(tester, find.text('Edit'));
     await _settle(tester);
-    await tester.enterText(find.widgetWithText(TextField, 'Success text (optional)'), _successText);
+    await tester.enterText(find.widgetWithText(TextField, 'Text shown after a successful submit (optional)'), _successText);
     await _settle(tester);
     await _shot(tester, '1-settings');
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
@@ -186,7 +186,7 @@ void main() {
 
     // Vendor sandboxes: the engine refuses a pattern that frees every
     // HubSpot account and the dialog shows why, then saves a pinned one.
-    expect(find.text('(none: every vendor submit is blocked)'), findsOneWidget);
+    expect(find.text('None: requests to form services are blocked'), findsOneWidget);
     await _tap(tester, find.text('Edit sandboxes'));
     await _settle(tester);
     final patterns = find.widgetWithText(TextField, 'Sandbox patterns');

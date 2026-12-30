@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api/client.dart';
+import 'api/errors.dart';
 import 'help/help_panel.dart';
 import 'screens/agent_jobs_banner.dart';
 import 'screens/project_screen.dart';
@@ -10,6 +11,7 @@ import 'state/appearance.dart';
 import 'state/providers.dart';
 import 'state/recents.dart';
 import 'theme.dart';
+import 'theme/fuzzmark_tokens.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,7 +56,7 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
       project = await ref.read(apiProvider).loadProject(projectPath);
     } catch (e) {
       _messengerKey.currentState?.showSnackBar(
-        SnackBar(content: Text('Could not open the project: $e')),
+        SnackBar(content: Text('The project didn\'t open. ${plainError(e)}')),
       );
       return;
     }
@@ -123,10 +125,10 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
       themeMode: themeModeOverride() ?? ref.watch(appearanceProvider),
       home: boot.when(
         loading: () =>
-            const _BootScreen(message: 'Starting fuzzmark engine…'),
+            const _BootScreen(message: 'Starting Fuzzmark…'),
         error: (err, _) => _BootScreen(
-          message: 'Engine failed to start',
-          error: err.toString(),
+          message: 'Fuzzmark didn\'t start',
+          error: err,
           onRetry: () => ref.invalidate(engineBootProvider),
         ),
         data: (_) => _open == null
@@ -155,7 +157,7 @@ class _BootScreen extends StatelessWidget {
   });
 
   final String message;
-  final String? error;
+  final Object? error;
   final VoidCallback? onRetry;
 
   @override
@@ -178,8 +180,14 @@ class _BootScreen extends StatelessWidget {
               if (error != null) ...[
                 const SizedBox(height: 12),
                 SelectableText(
-                  error!,
-                  style: theme.textTheme.bodySmall,
+                  plainError(error!),
+                  style: theme.textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                SelectableText(
+                  rawError(error!),
+                  style: FuzzText.mono.copyWith(color: context.fuzz.textMuted, fontSize: 11),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),

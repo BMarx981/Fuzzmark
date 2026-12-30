@@ -554,7 +554,7 @@ void main() {
     expect(find.byKey(const ValueKey('lock-2')), findsOneWidget);
     expect(find.byKey(const ValueKey('lock-1')), findsNothing);
     expect(find.byKey(const ValueKey('lock-3')), findsNothing);
-    const why = 'Reached from page 1 by Click "Read the posts", so it stays right after that page.';
+    const why = 'Reached from page 1 by clicking "Read the posts", so it stays right after that page.';
     expect(
         tester
             .widget<Tooltip>(
@@ -982,7 +982,7 @@ void main() {
     await _tapAndSettle(tester, _card(1));
     engine.refuseRebuild = (403, 'production: a security value');
     await _tapAndSettle(tester, _add('Scroll'));
-    expect(find.text('production: a security value'), findsOneWidget);
+    expect(find.text('Production: a security value.'), findsOneWidget);
     expect(_step('Scroll to the bottom'), findsNothing);
     expect(engine.paths('/rebuild'), hasLength(2), reason: 'the walk is put back as the journey has it');
   });
@@ -1094,7 +1094,7 @@ void main() {
     await _tapAndSettle(tester, find.text('Test this form'));
     engine.refuseNext = (403, 'production: this step submits a form');
     await _tapAndSettle(tester, find.byKey(const Key('test-form-go')));
-    expect(find.text('production: this step submits a form'), findsOneWidget);
+    expect(find.text('Production: this step submits a form.'), findsOneWidget);
     expect(_step('Click "Post comment"'), findsNothing);
     expect(find.byKey(const Key('journey-variants')), findsNothing);
     expect(engine.paths('/rebuild'), isNotEmpty, reason: 'the walk is put back as the journey has it');
@@ -1140,7 +1140,7 @@ void main() {
     final engine = _Engine()..broken.add('.post-1 a');
     await _open(tester, idea: _idea(), engine: engine);
     expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
-    expect(_step('This step could not run: no .post-1 a'), findsOneWidget);
+    expect(_step('This step could not run: no .post-1 a.'), findsOneWidget);
     await _tapAndSettle(tester, find.text('Undo'));
     expect(_step('Click "Alpha"'), findsNothing);
     expect(find.text('3  > you are here (/posts)'), findsOneWidget);
@@ -1159,7 +1159,7 @@ void main() {
     ));
     expect(find.text('Journey ideas'), findsOneWidget);
     expect(find.text('Home › Read the posts › Alpha'), findsOneWidget);
-    expect(find.text('form'), findsOneWidget);
+    expect(find.text('tests a form'), findsOneWidget);
     await tester.tap(find.text('Home › Read the posts › Alpha › test the form'));
     expect(opened, ['alpha-form-journey']);
   });
@@ -1308,7 +1308,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Seconds'), '2');
     await _tapAndSettle(tester, find.text('Apply'));
     expect(engine.paths('/rebuild'), hasLength(1));
-    expect(_step('This step could not run: no .post-1 a'), findsOneWidget);
+    expect(_step('This step could not run: no .post-1 a.'), findsOneWidget);
     expect(find.text('not run'), findsOneWidget);
     expect(find.text('A step no longer works. Edit or remove it, or undo, to go on.'), findsOneWidget);
     expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Scroll')).onPressed, isNull);
@@ -1372,7 +1372,7 @@ void main() {
     final engine = await _open(tester)
       ..saveRefusal = 'capture home-journey-1-home is used by tests/other.json';
     await _tapAndSettle(tester, find.text('Save'));
-    expect(find.text('capture home-journey-1-home is used by tests/other.json'), findsOneWidget);
+    expect(find.text('Capture home-journey-1-home is used by tests/other.json.'), findsOneWidget);
     expect(_step('Start at /  (logged in)'), findsOneWidget);
     expect(engine.closed, isEmpty);
   });
@@ -1381,7 +1381,7 @@ void main() {
     final engine = await _open(tester, start: '$_site/posts/alpha')
       ..refuseNext = (403, 'production: this step submits a form');
     await _tapAndSettle(tester, _outline('#comment-submit'));
-    expect(find.text('production: this step submits a form'), findsOneWidget);
+    expect(find.text('Production: this step submits a form.'), findsOneWidget);
     expect(_step('Click "Post comment"'), findsNothing);
     expect(engine.stepsSent(), hasLength(1));
   });

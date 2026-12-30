@@ -326,7 +326,7 @@ void main() {
     final pages = j.pages;
     expect(whyPageStays(pages[0], 1), 'The journey starts here, so this page stays first.');
     expect(whyPageStays(pages[1], 2),
-        'Reached from page 1 by Click "#blog", so it stays right after that page.');
+        'Reached from page 1 by clicking "#blog", so it stays right after that page.');
     expect(whyPageStays(pages[2], 3), isNull);
     expect(whyPageStays(pages[3], 4), startsWith('Reached from page 3 by'));
   });

@@ -99,9 +99,11 @@ void main() {
       expect(ruleLabel('rule-from-later'), 'rule-from-later');
       expect(outcomeDetail(rule: 'cf7-sent', evidence: 'Thank you'),
           'Contact Form 7 said the message was sent: Thank you');
-      expect(outcomeDetail(rule: 'cf7-sent', reason: 'no-signal'), 'no-signal');
+      expect(outcomeDetail(rule: 'cf7-sent', reason: 'no-signal'),
+          'the page gave no sign either way');
+      expect(outcomeDetail(reason: 'reason-from-later'), 'reason-from-later');
       expect(outcomeDetail(reason: 'vendor-blocked', evidence: 'HubSpot'),
-          'vendor-blocked: HubSpot');
+          'the request to the form service was blocked: HubSpot');
     });
   });
 

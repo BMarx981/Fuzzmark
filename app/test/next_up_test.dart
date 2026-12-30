@@ -303,7 +303,7 @@ void main() {
     await _pump(tester, engine);
     await tester.tap(find.byKey(const Key('next-action-1')));
     await _pumpFor(tester);
-    expect(find.text('no saved run for tests/blog-to-post.json; run the test first'), findsOneWidget);
+    expect(find.text('This test has no results yet. Run it first.'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Run test'), findsOneWidget);
   });
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/drafts.dart';
 import '../state/providers.dart';
 import '../state/scan_controller.dart';
@@ -190,7 +191,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         ref.invalidate(savedScanProvider(_project.path));
       }
     } on EngineApiException catch (e) {
-      _showSnack(e.message);
+      _showSnack(plainError(e));
     }
   }
 
@@ -229,7 +230,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         action: SnackBarAction(label: 'Undo', onPressed: () => _restore([page.url])),
       ));
     } on EngineApiException catch (e) {
-      _showSnack(e.message);
+      _showSnack(plainError(e));
     }
   }
 
@@ -247,7 +248,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
             result = await api.addPage(_project.path, url);
             return null;
           } on EngineApiException catch (e) {
-            return e.message;
+            return plainError(e);
           }
         },
       ),
@@ -303,7 +304,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       final fresh = await ref.read(apiProvider).loadProject(_project.path);
       if (mounted) _contentUpdated(fresh);
     } on EngineApiException catch (e) {
-      _showSnack(e.message);
+      _showSnack(plainError(e));
     }
   }
 
@@ -320,7 +321,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       final updated = await ref.read(apiProvider).restorePages(_project.path, urls);
       if (mounted) _contentUpdated(updated);
     } on EngineApiException catch (e) {
-      _showSnack(e.message);
+      _showSnack(plainError(e));
     }
   }
 
@@ -358,7 +359,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       final updated = await ref.read(apiProvider).clearLogin(_project.path);
       if (mounted) setState(() => _project = updated);
     } on EngineApiException catch (e) {
-      _showSnack(e.message);
+      _showSnack(plainError(e));
     }
   }
 
@@ -462,7 +463,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     } on EngineApiException catch (e) {
       if (!mounted) return;
       _frame.messenger
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(plainError(e))));
     }
   }
 
@@ -486,23 +487,23 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   String _sandboxesText() {
     final sandboxes = _project.vendorSandboxes;
     return sandboxes.isEmpty
-        ? '(none: every vendor submit is blocked)'
+        ? 'None: requests to form services are blocked'
         : sandboxes.join('\n');
   }
 
   String _environmentText() {
     final env = _project.resolvedEnvironment;
-    if (env == null) return '(unknown)';
-    final how = env.source == 'project' ? 'set on this project' : 'from the host table';
+    if (env == null) return 'Not known yet';
+    final how = env.source == 'project' ? 'set on this project' : 'worked out from its address';
     return '${env.environment} · ${env.host} ($how)';
   }
 
   String _successText() {
     final parts = [
-      if (_project.successSelector != null) 'selector ${_project.successSelector}',
+      if (_project.successSelector != null) 'element ${_project.successSelector}',
       if (_project.successText != null) 'text "${_project.successText}"',
     ];
-    return parts.isEmpty ? '(none: CMS rules only)' : parts.join(' · ');
+    return parts.isEmpty ? 'None set: only the usual WordPress and Drupal signs count' : parts.join(' · ');
   }
 
   /// Opens the results of [testPath], as [start] says, or with [attach]
@@ -852,7 +853,10 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     };
     return [
       const SizedBox(height: FuzzSpace.md),
-      FuzzErrorBanner(message: '${state.errorMessage ?? 'The scan failed.'}$kept'),
+      FuzzErrorBanner(
+        message: '${plainError(state.errorMessage ?? 'The scan failed.')}$kept',
+        details: state.errorMessage,
+      ),
     ];
   }
 
@@ -948,7 +952,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
               ),
             ],
             error: (e, _) => [
-              FuzzErrorBanner(message: e is EngineApiException ? e.message : e.toString()),
+              FuzzErrorBanner(message: rawError(e)),
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
@@ -1023,7 +1027,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       ),
       gap,
       _settingsCard(
-        [_row(context, 'Vendor sandboxes', _sandboxesText())],
+        [_row(context, 'Form service sandboxes', _sandboxesText())],
         _settingsButton('settings-sandboxes', 'Edit sandboxes', Icons.dns_outlined, _editSandboxes),
       ),
       gap,
@@ -1041,7 +1045,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
             ),
           ],
         ),
-        _row(context, 'Scan file', _project.scan ?? '(not saved yet)'),
+        _row(context, 'Scan file', _project.scan ?? 'Not saved yet'),
       ]),
     ];
   }
@@ -1162,8 +1166,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     final c = context.fuzz;
     final resolved = widget.project.resolvedEnvironment;
     final autoLabel = resolved != null && resolved.source != 'project'
-        ? 'Auto (host table: ${resolved.environment})'
-        : 'Auto (host table decides)';
+        ? 'Auto: ${resolved.environment}, going by the address'
+        : 'Auto: go by the address';
     return AlertDialog(
       title: const Text('Project settings'),
       content: SizedBox(
@@ -1187,6 +1191,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
               initialValue: _environment,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Environment'),
               items: [
                 DropdownMenuItem(value: _auto, child: Text(autoLabel)),
@@ -1197,16 +1202,16 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             ),
             const SizedBox(height: 6),
             Text(
-              'On production, tests that submit forms or send security '
-              'payloads are refused. Mark a host staging or local only if '
-              'it really is one.',
+              'On production, the live site, Fuzzmark refuses to submit forms '
+              'or send security values. Choose staging or local only for a '
+              'test copy.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
             const SizedBox(height: 16),
             TextField(
               controller: _selector,
               decoration: const InputDecoration(
-                labelText: 'Success selector (optional)',
+                labelText: 'Element shown after a successful submit (optional)',
                 hintText: '.contact-thanks',
               ),
             ),
@@ -1214,14 +1219,15 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             TextField(
               controller: _text,
               decoration: const InputDecoration(
-                labelText: 'Success text (optional)',
+                labelText: 'Text shown after a successful submit (optional)',
                 hintText: 'Your message has been sent',
               ),
             ),
             const SizedBox(height: 6),
             Text(
-              'Shown only after a successful submit. Tells an accepted value '
-              'apart when the CMS rules can\'t.',
+              'Either one tells Fuzzmark that the site took a value. It knows '
+              'the usual signs of WordPress and Drupal forms without them. '
+              'The element is a CSS selector.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
           ],
@@ -1285,7 +1291,7 @@ class _SandboxesDialogState extends State<SandboxesDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = e.message;
+        _error = plainError(e);
       });
     }
   }
@@ -1294,7 +1300,7 @@ class _SandboxesDialogState extends State<SandboxesDialog> {
   Widget build(BuildContext context) {
     final c = context.fuzz;
     return AlertDialog(
-      title: const Text('Vendor sandboxes'),
+      title: const Text('Form service sandboxes'),
       content: SizedBox(
         width: 520,
         child: Column(
@@ -1302,10 +1308,11 @@ class _SandboxesDialogState extends State<SandboxesDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Form vendors such as HubSpot or Marketo receive submissions on '
-              'their production portal from every copy of a site, so test '
-              'runs block them. List sandbox portals that are safe to send '
-              'test data to, one pattern per line, without https://.',
+              'A form that sends to a service such as HubSpot or Marketo '
+              'reaches your real account there from every copy of the site, '
+              'so test runs block it. List the sandbox accounts that are safe '
+              'to send test data to, one address pattern per line, without '
+              'https://.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
             const SizedBox(height: 12),
@@ -1324,7 +1331,7 @@ class _SandboxesDialogState extends State<SandboxesDialog> {
             const SizedBox(height: 6),
             Text(
               'The path or query must name your sandbox, such as a HubSpot '
-              'portal id or a form id: most vendors share their hosts across '
+              'portal id or a form id: most services share their hosts across '
               'accounts. * matches anything; a leading *. matches subdomains.',
               style: FuzzText.caption.copyWith(color: c.textSecondary),
             ),
