@@ -95,7 +95,7 @@ playwright install chromium
 ## Scope guardrails — items 25 and 26 are under way (spec §11)
 
 - Under way: smooth and safe, the spec's §11, item 26, from the findings in
-  `docs/ux-review.md`. Steps 1 to 3 are done; step 4 (a first run that tells the truth) is next. Ask
+  `docs/ux-review.md`. Steps 1 to 4 are done; step 5 (edit saved tests) is next. Ask
   the user as little as possible: a change happens at once and can be undone,
   and a dialog asks only before what can't be. Both builders keep a draft
   (`state/drafts.dart`) at every change, so neither needs a prompt to leave;
@@ -107,7 +107,9 @@ playwright install chromium
   never touches a baseline changed since. The app shows no engine names:
   verdicts and reasons have words, with the engine's name in a tooltip, and
   every error goes through `plainError` (`app/lib/api/errors.dart`). Red
-  means a bug, never a visual change.
+  means a bug, never a visual change. A scan whose start page doesn't show
+  the site fails (`StartPageError`) and leaves the saved scan as it was; an
+  empty scan file counts as no scan.
 - Under way: journeys as a filmstrip, the spec's §11, item 25, which saves
   only ordinary steps. Steps 1 to 3 are done; step 4 is acceptance, which
   waits for its app integration tests and the guide's screenshots. A

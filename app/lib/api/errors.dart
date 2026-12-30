@@ -34,7 +34,9 @@ String rawError(Object error) {
 
 String _sentence(String text) {
   if (text.isEmpty) return 'Something went wrong. Try again.';
-  final capital = '${text[0].toUpperCase()}${text.substring(1)}';
+  final capital = text.startsWith(RegExp(r'https?://'))
+      ? text
+      : '${text[0].toUpperCase()}${text.substring(1)}';
   return RegExp(r'[.!?:…)]$').hasMatch(capital) || capital.contains('\n') ? capital : '$capital.';
 }
 
@@ -68,6 +70,42 @@ final List<(RegExp, String Function(RegExpMatch))> _known = [
         r'^Refused: .*?\b(submits|clicks|fills) .* on (\S+), which is a production environment',
         dotAll: true),
     _refused,
+  ),
+
+  // Why a scan had nowhere to start.
+  (
+    RegExp(r'^the start page (\S+) did not open: .*Timeout (\d+)ms exceeded'),
+    (m) => '${m.group(1)} didn\'t open within ${(int.parse(m.group(2)!) / 1000).round()} seconds. '
+        'Check that the site is running, then scan again.',
+  ),
+  (
+    RegExp(r'^the start page (\S+) answered (\d+) and has no link'),
+    (m) {
+      final (url, status) = (m.group(1)!, int.parse(m.group(2)!));
+      if (status == 403) {
+        return 'The site refused to show $url (403). Check the address, and that this computer '
+            'is allowed to open it.';
+      }
+      return status >= 500
+          ? 'The site answered $url with an error ($status). Check that it is running, then '
+              'scan again.'
+          : 'There is no page at $url ($status). Check the address, then scan again.';
+    },
+  ),
+  (
+    RegExp(r'^the start page (\S+) leads to (\S+), which is another site'),
+    (m) => '${m.group(1)} leads to ${m.group(2)}, which counts as another site. To test that '
+        'one, scan again with it as the start address.',
+  ),
+  (
+    RegExp(r"^the site's robots\.txt asks scanners not to visit the start page (\S+)"),
+    (m) => 'The site\'s robots.txt asks scanners not to visit ${m.group(1)}. If the site is '
+        'yours, scan again with Ignore robots.txt ticked under More settings.',
+  ),
+  (
+    RegExp(r'^scans never visit a page like the start page (\S+)'),
+    (m) => 'A scan never opens a page like ${m.group(1)}, since opening it can log out or '
+        'delete something. Scan again from another page.',
   ),
 
   // The browser and the site under test.
@@ -120,6 +158,10 @@ final List<(RegExp, String Function(RegExpMatch))> _known = [
   ),
 
   // The project's files.
+  (
+    RegExp(r'refusing to overwrite existing file: (.+)[\\/]project\.json$'),
+    (m) => 'There is already a project in ${m.group(1)}. Choose another name or folder.',
+  ),
   (
     RegExp(r'refusing to overwrite existing file: (.+)'),
     (m) => 'There is already a test in ${m.group(1)!.split(RegExp(r'[\\/]')).last}. '

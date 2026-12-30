@@ -164,8 +164,8 @@ void main() {
     await tester.pump();
 
     // Projects screen: open the project from recents.
-    await _waitFor(tester, find.text(projectPath));
-    await _tap(tester, find.text(projectPath));
+    await _waitFor(tester, find.byKey(ValueKey('recent-$projectPath')));
+    await _tap(tester, find.byKey(ValueKey('recent-$projectPath')));
     await _waitFor(tester, find.byKey(const Key('nav-settings')));
     await openSection(tester, 'settings');
     await _waitFor(tester, find.text('Success signal'));

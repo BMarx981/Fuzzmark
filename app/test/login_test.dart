@@ -159,7 +159,8 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('Remove login'));
     await _settle(tester);
-    expect(engine.paths.where((p) => p != '/api/projects/next'), ['/api/projects/login/clear']);
+    expect(engine.paths.where((p) => p != '/api/projects/next' && p != '/api/jobs'),
+        ['/api/projects/login/clear']);
     expect(find.text('Not logged in'), findsOneWidget);
   });
 
@@ -186,6 +187,11 @@ void main() {
     await _settle(tester);
     expect(find.textContaining('Re-scan with the saved login to see what is behind it'), findsOneWidget);
     expect(find.byKey(const Key('note-log-in')), findsNothing);
+
+    expect(find.text('Login saved. Re-scan to reach the pages behind it.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(SnackBarAction, 'Re-scan'));
+    await _settle(tester);
+    expect(engine.paths.where((p) => p == '/api/jobs/scan'), hasLength(1));
   });
 
   testWidgets('a scanned site with no login offers one under Settings, not on Overview', (tester) async {

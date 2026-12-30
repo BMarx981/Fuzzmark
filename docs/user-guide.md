@@ -26,19 +26,19 @@ The projects screen is the first thing Fuzzmark shows. While it starts, it says 
 
 ### Test a site
 
-Type the address of a site you can test under **Test a site**, such as `http://localhost:8000`, and press **Start** (or Enter). Fuzzmark makes a project for it in a folder under `~/Fuzzmark` named after the site, and starts scanning it straight away. If you already have a project for that site, Start opens it instead.
+Type the address of a site you can test under **Test a site**, such as `http://localhost:8000`, and press **Start** (or Enter). Fuzzmark makes a project for it in a folder under `~/Fuzzmark` named after the site, and starts scanning it straight away. If you already have a project for that site, Start opens it instead, and scans it if no scan has found its pages yet. When Fuzzmark can't use what you typed, the reason shows under the field.
 
 > **Tip:** Start with a copy of the site on your own machine or a staging server. On a site Fuzzmark counts as production, tests that submit forms are refused: see [The environment guard](#the-environment-guard).
 
 ### Recent projects
 
-Projects you have opened are listed under **Recent projects**, with a picture of their home page, their environment, and how many tests they have. Click one to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone; **Undo** puts it back. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
+Projects you have opened are listed under **Recent projects**, with a picture of their home page, the site's address, when it was last scanned, their environment, and how many tests they have. Rest the pointer on a name to see where the project's file is. Click a project to open it. The cross on the right, **Forget**, takes it off the list and leaves its folder alone; **Undo** puts it back. **Open project file** opens a project from its `project.json`, for example one a colleague shared.
 
 ![Recent projects, with the bakery site's project](images/guide/projects.png)
 
 ### A project by hand
 
-**More options** opens **New project**, for when you want to choose the name and folder yourself. Give it a **Name** and a **Base URL**, choose a parent folder with **Choose folder**, and press **Create**. Fuzzmark makes a folder named after the project inside the one you chose. A project made this way doesn't scan until you press **Scan**.
+**More options** opens **New project**, for when you want to choose the name and folder yourself. Give it a **Name** and the **Address of the site**, and press **Create**. Fuzzmark makes a folder named after the project in `~/Fuzzmark`, or in the one you pick with **Change folder**, and scans the site.
 
 ### Appearance
 
@@ -62,14 +62,14 @@ The sidebar on the left goes to each part of the project:
 - **Pages**: the pages of the site, as a tree or a grid, with **Add a page**.
 - **Tests**: the tests of one page or form.
 - **Journeys**: the tests that move through several pages, and journey ideas.
-- **Runs**: each test's latest run, newest first. Click one to open its results. The red number beside **Runs** is how many of them went wrong or have captures to review.
+- **Runs**: each test's latest run, newest first. Click one to open its results. The red label beside **Runs**, such as **2 to check**, is how many of them went wrong or have captures to review.
 - **Settings**: the environment, the login, the scan settings, and the project's files.
 
 The numbers count what each part holds. At the foot of the sidebar is the scan: when the site was last scanned, how many pages it has, and **Re-scan** (**Scan** the first time).
 
 On the test builder, the journey builder, and results, the sidebar shrinks to icons to leave more room; rest the pointer on one to see its name. The arrow at the top of the sidebar shrinks or widens it on any screen. Fuzzmark remembers one choice for those three screens and one for the rest.
 
-> **Tip:** Leaving the test builder or the journey builder drops what you haven't saved, so save first. A run that is going keeps you on its screen until it finishes or you cancel it.
+> **Tip:** Leaving the test builder or the journey builder keeps what you haven't saved as a draft. A run that is going keeps you on its screen until it finishes or you cancel it.
 
 ### Jump to
 
@@ -91,7 +91,9 @@ The latest result says what went wrong, such as **2 security findings**, **3 val
 
 ### Scanning the site
 
-A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear under **Pages** as they are found. The foot of the sidebar counts them, on whichever screen you are, and **Stop** there ends the scan early, keeping what it found. Scan again whenever the site has changed.
+A scan follows the links from the site's address to find its pages, and notes the form fields on each. Pages appear under **Pages** as they are found. The foot of the sidebar counts them, on whichever screen you are, and **Stop** there ends the scan early, keeping what it found. Scan again whenever the site has changed. You can close the project while it scans: the scan goes on, and it is there when you open the project again.
+
+When the start address doesn't open, answers with an error, or leads to another site, the scan fails and says why, and the pages of the last scan stay. Check that the site is running and that the address is right, then scan again.
 
 A scan only visits pages on the site's own host, follows the site's `robots.txt`, and stops after a number of pages. It doesn't submit forms.
 
@@ -113,7 +115,7 @@ The settings are saved with the project when the scan starts, so the next one st
 
 ![The page tree, with a page from the sitemap and one added by hand](images/guide/pages.png)
 
-**Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
+**Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". A page that didn't load says "didn't open", or the error the site answered with, such as "error 404"; rest the pointer on it to see why. Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
 
 Each page has a small picture from the last scan. Rest the pointer on it to see it larger.
 
@@ -135,7 +137,7 @@ Fuzzmark visits it at once and adds it to the tree with the tag **added**, and e
 
 ### Next up
 
-**Next up**, at the top of the overview, has a card for each thing that is waiting, up to five, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card shows the page it is about, and for a test the first page it visits. Its button takes you there: **Review**, **Open results**, **Test it**, **Log in**, or **Run…**.
+**Next up**, at the top of the overview, has a card for each thing that is waiting, most urgent first: findings, captures to review, forms no test submits yet, pages behind a login, and tests that have never run. The latest run comes first among findings and among captures to review. Each card shows the page it is about, and for a test the first page it visits. Its button takes you there: **Review**, **Open results**, **Test it**, **Log in**, or **Run…**. The first five show, and a button below them opens the rest.
 
 > **Tip:** After the first scan, Next up usually offers **Test it** on a form. That's the quickest way to a first test: it opens the test builder with a test already drafted.
 
@@ -145,7 +147,7 @@ Fuzzmark visits it at once and adds it to the tree with the tag **added**, and e
 
 ### Logging in
 
-Some pages only show to someone logged in. Press **Log in…** under **Settings**, or on the note above the page tree when a scan met a login, and give the address of the site's login page, then **Open browser**. A browser window opens: log in as you normally would, two-factor step included, and once you can see your account, press **I'm logged in** in Fuzzmark. Fuzzmark checks that the login works and saves it with the project. Scans, tests, and journeys then open the site logged in. Re-scan to reach the pages behind the login.
+Some pages only show to someone logged in. Press **Log in…** under **Settings**, or on the note above the page tree when a scan met a login, and give the address of the site's login page, then **Open browser**. A browser window opens: log in as you normally would, two-factor step included, and once you can see your account, press **I'm logged in** in Fuzzmark. Fuzzmark checks that the login works and saves it with the project. Scans, tests, and journeys then open the site logged in. Press **Re-scan** on the message that follows to reach the pages behind the login.
 
 ![Log in to the site](images/guide/login.png)
 
@@ -153,7 +155,7 @@ Fuzzmark never asks for or saves your password: it keeps the site's cookies in a
 
 ### Project settings
 
-Open **Settings** in the sidebar to see the project's environment, its success signal, its login, its scan settings, its form service sandboxes, and its files. **Edit**, beside the environment, opens **Project settings**.
+Open **Settings** in the sidebar to see the project's name, its environment, its success signal, its login, its scan settings, its form service sandboxes, and its files. **Edit**, beside the name, opens **Project settings**.
 
 ![Project settings](images/guide/project-settings.png)
 
@@ -496,7 +498,8 @@ The guard's refusals can only be lifted on the command line, for one run: `--all
 
 ## When something goes wrong
 
-- **"Engine failed to start"**: the app couldn't start its engine. The message says why; press **Retry**.
+- **"Fuzzmark didn't start"**: the app couldn't start its engine. The message says why; press **Retry**.
+- **A scan fails at once**: the message says what happened at the start address. Open that address in your own browser to check it, and change **Start address** under **Scan** if it is wrong.
 - **A page says "needs a login"**: log in from **Pages** or **Settings**, then re-scan.
 - **The saved login no longer works**: Next up and **Pages** say so. Log in again from either, then re-scan.
 - **An outcome is undetermined because the page gave no sign**: name something only a successful submit shows in [Project settings](#project-settings).

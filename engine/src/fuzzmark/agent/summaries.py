@@ -475,6 +475,7 @@ def scan_summary(site_map: dict) -> dict:
                 "depth": p.get("depth"),
                 "ctas": len(p.get("ctas") or []),
                 "error": p.get("error"),
+                "status": p.get("status"),
                 "access": p.get("access"),
                 "source": p.get("source"),
             }

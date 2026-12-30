@@ -1,7 +1,7 @@
 """Crawl a target within bounds and produce a selectable site map."""
 
 from .access import ACCESS_DENIED, LOGIN_FORM_JS, LOGIN_REQUIRED, classify_access, is_login_url
-from .crawler import FetchResult, bfs_crawl, crawl
+from .crawler import FetchResult, StartPageError, bfs_crawl, crawl
 from .exclude import DEFAULT_EXCLUDE_RULES, ExcludeRule, is_excluded
 from .models import SOURCE_ADDED, SOURCE_SITEMAP, CrawlBounds, Page, SiteMap, SkippedUrl
 from .normalize import is_http_like, normalize_url, same_origin
@@ -18,6 +18,7 @@ __all__ = [
     "SOURCE_ADDED",
     "SOURCE_SITEMAP",
     "FetchResult",
+    "StartPageError",
     "PICTURES_DIR",
     "delete_pictures",
     "ExcludeRule",

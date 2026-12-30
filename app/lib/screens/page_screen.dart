@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
@@ -67,6 +68,12 @@ class PageScreen extends ConsumerWidget {
     }
     if (page.access == 'access-denied') {
       return 'The site refused to show this page to the scan.';
+    }
+    if (page.error case final error?) {
+      return 'The page didn\'t open in the last scan. ${plainError(error)}';
+    }
+    if (page.status case final status?) {
+      return 'The site answered this page with an error ($status) in the last scan.';
     }
     return switch (page.fieldCount) {
       null => 'This scan did not count form fields. Re-scan to see them here.',

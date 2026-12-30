@@ -41,7 +41,9 @@ class Page:
     says how a page that no link led to was found (`added` or `sitemap`);
     it is None, and left out of the JSON, for a page reached by links.
     `thumbnail` is the path of the page's picture relative to the project
-    file, left out of the JSON when it has none.
+    file, left out of the JSON when it has none. `status` is the HTTP status
+    of a page the server answered with an error (404, 500), and is left out
+    for any other.
     """
 
     url: str
@@ -55,10 +57,11 @@ class Page:
     field_count: Optional[int] = None
     source: Optional[str] = None
     thumbnail: Optional[str] = None
+    status: Optional[int] = None
 
     def to_dict(self) -> dict:
         out = asdict(self)
-        for key in ("source", "thumbnail"):
+        for key in ("source", "thumbnail", "status"):
             if out[key] is None:
                 del out[key]
         return out

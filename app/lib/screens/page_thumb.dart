@@ -15,7 +15,7 @@ typedef PagesByUrl = Map<String, ScannedPage>;
 IconData placeholderIcon(ScannedPage? page) => switch (page) {
       ScannedPage(access: 'login-required') => Icons.lock_outline,
       ScannedPage(access: _?) => Icons.block,
-      ScannedPage(error: _?) => Icons.error_outline,
+      ScannedPage(failed: true) => Icons.error_outline,
       _ => Icons.web_asset,
     };
 

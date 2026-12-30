@@ -9,8 +9,8 @@ import 'project_sidebar.dart';
 /// The project's next things to do as cards, the most urgent first, each
 /// with the button that does it. The engine orders them: findings, captures
 /// to review, forms no test submits, pages that need a login, and tests never
-/// run.
-class NextUpSection extends StatelessWidget {
+/// run. The rest open below the first ones with a click.
+class NextUpSection extends StatefulWidget {
   const NextUpSection({
     super.key,
     required this.next,
@@ -18,7 +18,19 @@ class NextUpSection extends StatelessWidget {
     this.loading = false,
     this.scanning = false,
     this.pages = const {},
+    this.leadWithForm = false,
+    this.onRetry,
   });
+
+  /// How many cards show before the user asks for the rest.
+  static const shown = 5;
+
+  /// Whether the first form to test is what the screen is for, which fills
+  /// its button.
+  final bool leadWithForm;
+
+  /// Reads the list again when it could not be read.
+  final VoidCallback? onRetry;
 
   /// The scan's pages, for the picture of the page each card is about.
   final PagesByUrl pages;
@@ -31,12 +43,21 @@ class NextUpSection extends StatelessWidget {
   final ValueChanged<NextUpItem> onAction;
   final bool loading;
 
+  @override
+  State<NextUpSection> createState() => _NextUpSectionState();
+}
+
+class _NextUpSectionState extends State<NextUpSection> {
+  bool _all = false;
+
   /// The narrowest a card gets before the cards take one column fewer.
   static const _cardWidth = 260.0;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
+    final next = widget.next;
+    final hidden = (next?.items.length ?? 0) - NextUpSection.shown;
     return Column(
       key: const Key('next-up'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -44,7 +65,7 @@ class NextUpSection extends StatelessWidget {
         Text('Next up', style: FuzzText.title.copyWith(color: c.textPrimary)),
         const SizedBox(height: FuzzSpace.sm),
         switch (next) {
-          null when loading => const FuzzListCard(
+          null when widget.loading => const FuzzListCard(
               children: [
                 Padding(
                   padding: EdgeInsets.all(FuzzSpace.lg),
@@ -58,8 +79,18 @@ class NextUpSection extends StatelessWidget {
                 ),
               ],
             ),
-          null => _note(context, 'Could not read what to do next.'),
-          NextUp(items: []) when scanning => _note(
+          null => _note(
+              context,
+              'Could not read what to do next.',
+              action: widget.onRetry == null
+                  ? null
+                  : TextButton(
+                      key: const Key('next-retry'),
+                      onPressed: widget.onRetry,
+                      child: const Text('Try again'),
+                    ),
+            ),
+          NextUp(items: []) when widget.scanning => _note(
               context,
               'Forms to test show up here once the scan is done.',
               key: const Key('next-scanning'),
@@ -72,28 +103,33 @@ class NextUpSection extends StatelessWidget {
             ),
           final next => _cards(next),
         },
-        if (next case NextUp(:final more) when more > 0)
-          Padding(
-            padding: const EdgeInsets.only(top: FuzzSpace.sm),
-            child: Text(
-              more == 1 ? '1 more after these' : '$more more after these',
+        if (hidden > 0)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
               key: const Key('next-more'),
-              style: FuzzText.caption.copyWith(color: c.textMuted),
+              onPressed: () => setState(() => _all = !_all),
+              child: Text(_all ? 'Show fewer' : 'Show $hidden more'),
             ),
           ),
       ],
     );
   }
 
-  Widget _note(BuildContext context, String text, {Key? key}) => FuzzListCard(
+  Widget _note(BuildContext context, String text, {Key? key, Widget? action}) => FuzzListCard(
         key: key,
         children: [
           Padding(
             padding: const EdgeInsets.all(FuzzSpace.lg),
-            child: Text(
-              text,
-              style: FuzzText.body.copyWith(color: context.fuzz.textSecondary),
-            ),
+            child: Row(children: [
+              Expanded(
+                child: Text(
+                  text,
+                  style: FuzzText.body.copyWith(color: context.fuzz.textSecondary),
+                ),
+              ),
+              ?action,
+            ]),
           ),
         ],
       );
@@ -104,7 +140,9 @@ class NextUpSection extends StatelessWidget {
         const gap = FuzzSpace.lg;
         final columns = ((box.maxWidth + gap) / (_cardWidth + gap)).floor().clamp(1, 3);
         final tests = {for (final t in next.tests) t.path: t};
-        final items = next.items;
+        final items = _all ? next.items : next.items.take(NextUpSection.shown).toList();
+        final lead =
+            widget.leadWithForm ? items.indexWhere((i) => i.action == 'test-form') : -1;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -122,8 +160,9 @@ class NextUpSection extends StatelessWidget {
                                 index: i,
                                 item: items[i],
                                 ranAt: tests[items[i].test]?.ranAt,
-                                page: pages[_pageOf(items[i], tests[items[i].test])],
-                                onAction: () => onAction(items[i]),
+                                page: widget.pages[_pageOf(items[i], tests[items[i].test])],
+                                filled: i == lead,
+                                onAction: () => widget.onAction(items[i]),
                               )
                             : const SizedBox.shrink(),
                       ),
@@ -174,10 +213,14 @@ class _ItemCard extends StatelessWidget {
     required this.item,
     required this.ranAt,
     required this.page,
+    required this.filled,
     required this.onAction,
   });
 
   final ScannedPage? page;
+
+  /// Whether its button is the screen's filled one.
+  final bool filled;
 
   final int index;
   final NextUpItem item;
@@ -198,6 +241,8 @@ class _ItemCard extends StatelessWidget {
       _kindLabel(item.kind),
       if (ranAt case final at?) agoLabel(at, DateTime.now()),
     ].join(' · ');
+    final buttonKey = Key('next-action-$index');
+    final label = Text(nextActionLabel(item));
     return Container(
       key: Key('next-item-$index'),
       padding: const EdgeInsets.fromLTRB(FuzzSpace.lg, FuzzSpace.lg, FuzzSpace.lg, FuzzSpace.md),
@@ -245,12 +290,19 @@ class _ItemCard extends StatelessWidget {
           ),
           const SizedBox(height: FuzzSpace.md),
           const Spacer(),
-          OutlinedButton(
-            key: Key('next-action-$index'),
-            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-            onPressed: onAction,
-            child: Text(nextActionLabel(item)),
-          ),
+          filled
+              ? FilledButton(
+                  key: buttonKey,
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: onAction,
+                  child: label,
+                )
+              : OutlinedButton(
+                  key: buttonKey,
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: onAction,
+                  child: label,
+                ),
         ],
       ),
     );

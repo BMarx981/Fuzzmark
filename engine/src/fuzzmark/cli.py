@@ -59,7 +59,7 @@ from .project import (
     set_login,
 )
 from .report import render_report
-from .scanner import CrawlBounds, crawl
+from .scanner import CrawlBounds, StartPageError, crawl
 from .server import serve_forever
 from .sessions import (
     SessionError,
@@ -594,14 +594,17 @@ def _cmd_scan(args: argparse.Namespace) -> None:
     )
     session = _resolve_session_arg(args, project)
     uses_project_login = project is not None and not args.session
-    site = crawl(
-        url,
-        bounds,
-        headless=not args.headed,
-        session=session,
-        landing_url=project.login_landing if uses_project_login else None,
-        start_pages=project.start_pages if project is not None and not args.url else (),
-    )
+    try:
+        site = crawl(
+            url,
+            bounds,
+            headless=not args.headed,
+            session=session,
+            landing_url=project.login_landing if uses_project_login else None,
+            start_pages=project.start_pages if project is not None and not args.url else (),
+        )
+    except StartPageError as exc:
+        raise SystemExit(f"scan: {exc}") from exc
     json.dump(site.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     if site.login_expired:

@@ -127,7 +127,7 @@ class _SectionRow extends StatelessWidget {
 
   String get _tooltip => [
         count == null ? section.label : '${section.label} ($count)',
-        if (attention > 0) '$attention to look at',
+        if (attention > 0) '$attention to check',
       ].join(', ');
 
   @override
@@ -168,8 +168,8 @@ class _SectionRow extends StatelessWidget {
                     ),
                   ),
                   if (attention > 0)
-                    Tooltip(
-                      message: '$attention to look at',
+                    Flexible(
+                      flex: 3,
                       child: Container(
                         key: const Key('runs-badge'),
                         margin: const EdgeInsets.only(right: FuzzSpace.sm),
@@ -179,7 +179,9 @@ class _SectionRow extends StatelessWidget {
                           borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
                         ),
                         child: Text(
-                          '$attention',
+                          '$attention to check',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: FuzzText.caption
                               .copyWith(color: c.dangerText, fontWeight: FontWeight.w600),
                         ),
@@ -264,11 +266,12 @@ class _ScanBoxState extends State<ScanBox> {
   String? get _status {
     final state = widget.state;
     final found = state.pagesFound.length;
+    final most = state.maxPages > 0 ? ', ${state.maxPages} at most' : '';
     return switch (state.phase) {
       ScanPhase.starting || ScanPhase.running when state.addingUrl != null =>
         'Adding ${pathOf(state.addingUrl!)}…',
       ScanPhase.starting => 'Starting the scan…',
-      ScanPhase.running => 'Scanning… ${pagesLabel(found)} found',
+      ScanPhase.running => 'Scanning… ${pagesLabel(found)} found$most',
       ScanPhase.cancelled when found == 0 => 'Scan stopped before it found a page.',
       ScanPhase.cancelled => 'Scan stopped: '
           '${found == 1 ? 'the page it found is kept' : 'the $found pages it found are kept'}. '

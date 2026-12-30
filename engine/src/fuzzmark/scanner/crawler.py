@@ -50,12 +50,17 @@ def _check_cancel(cancel: Optional[threading.Event]) -> None:
         raise JobCancelled()
 
 
+class StartPageError(RuntimeError):
+    """The page a scan starts from didn't show the site, so there is nothing to scan."""
+
+
 @dataclass
 class FetchResult:
     """What a fetcher returns for one URL.
 
     `final_url` is where redirects ended, which relative links resolve against.
     `thumbnail` is the path of the picture the fetcher saved, when it took one.
+    `status` is the HTTP status when it is an error, 400 or more.
     """
 
     title: str | None = None
@@ -66,6 +71,7 @@ class FetchResult:
     access: str | None = None
     field_count: int | None = None
     thumbnail: str | None = None
+    status: int | None = None
 
 
 FetchPage = Callable[[str], FetchResult]
@@ -119,6 +125,12 @@ def bfs_crawl(
     `source: "sitemap"`, their links followed as usual, keeping only pages
     robots and the exclude rules allow and at most `SITEMAP_PER_PATTERN`
     per URL pattern; the rest are skipped with reason `sitemap-limit`.
+
+    A start page that doesn't open raises `StartPageError` with the reason,
+    before anything is reported or saved. So does one that leaves the scan
+    with nowhere to go: it answers with an error, leads to another site, or
+    is one robots.txt or an exclude rule keeps scans from, and no link,
+    login landing, added page, or sitemap gives another page to visit.
     """
     start_norm = normalize_url(start_url)
     removed = {_normalized_or_none(u) for u in skip_urls} - {None}
@@ -162,6 +174,9 @@ def bfs_crawl(
         },
     )
 
+    def only_the_start(url: str) -> bool:
+        return follow and url == start_norm and not frontier and not sitemap_urls
+
     sitemap_queued = only is not None or not sitemap_urls
     while frontier or not sitemap_queued:
         _check_cancel(cancel)
@@ -180,6 +195,10 @@ def bfs_crawl(
             continue
 
         if bounds.respect_robots and not is_allowed(robots, url, bounds.user_agent):
+            if only_the_start(url):
+                raise StartPageError(
+                    f"the site's robots.txt asks scanners not to visit the start page {url}"
+                )
             site.skipped.append(SkippedUrl(url=url, reason="robots", parent_url=parent))
             _emit(on_event, {"event": "page_skipped", "url": url, "reason": "robots"})
             continue
@@ -191,6 +210,8 @@ def bfs_crawl(
 
         excluded_by = is_excluded(url, exclude_rules)
         if excluded_by is not None:
+            if only_the_start(url):
+                raise StartPageError(f"scans never visit a page like the start page {url} ({excluded_by})")
             site.skipped.append(
                 SkippedUrl(url=url, reason=f"exclude:{excluded_by}", parent_url=parent)
             )
@@ -205,6 +226,9 @@ def bfs_crawl(
         visit_idx += 1
 
         result = fetch_page(url)
+        if follow and url == start_norm and result.error is not None:
+            reason = (result.error.strip().splitlines() or ["no reason given"])[0]
+            raise StartPageError(f"the start page {url} did not open: {reason}")
         page = Page(
             url=url,
             depth=depth,
@@ -216,6 +240,7 @@ def bfs_crawl(
             field_count=result.field_count if result.access is None else None,
             source=source,
             thumbnail=result.thumbnail,
+            status=result.status,
         )
         if url == landing and result.access == LOGIN_REQUIRED:
             site.login_expired = True
@@ -234,6 +259,9 @@ def bfs_crawl(
                 seen.add(child)
                 frontier.append((child, depth + 1, url, None))
             page.links = child_links
+
+        if only_the_start(url) and result.access != LOGIN_REQUIRED:
+            _check_start(url, result, bounds)
 
         site.pages.append(page)
         _emit(
@@ -256,6 +284,19 @@ def bfs_crawl(
             on_progress(site)
 
     return site
+
+
+def _check_start(url: str, result: FetchResult, bounds: CrawlBounds) -> None:
+    """Raise when the start page, all a scan can visit, isn't a page of the site."""
+    if result.status is not None:
+        raise StartPageError(
+            f"the start page {url} answered {result.status} and has no link to go on with"
+        )
+    final = _normalized_or_none(result.final_url or url)
+    if bounds.same_origin and final is not None and not same_origin(final, url):
+        raise StartPageError(
+            f"the start page {url} leads to {final.split('?', 1)[0]}, which is another site"
+        )
 
 
 def _queue_sitemap(
@@ -394,10 +435,11 @@ def _browser_fetcher(
             data = page.evaluate(_LINK_JS)
             raw_ctas = page.evaluate(_EXTRACT_CTAS_JS)
             login_form = bool(page.evaluate(LOGIN_FORM_JS))
+            status = response.status if response is not None else None
             access = classify_access(
                 url,
                 page.url,
-                status=response.status if response is not None else None,
+                status=status,
                 login_form=login_form,
             )
             return FetchResult(
@@ -408,6 +450,7 @@ def _browser_fetcher(
                 access=access,
                 field_count=field_count(page),
                 thumbnail=picture(page, url, access, login_form),
+                status=status if status is not None and status >= 400 else None,
             )
         except Exception as exc:
             return FetchResult(error=str(exc))

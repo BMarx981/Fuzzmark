@@ -46,6 +46,7 @@ from .driver import INTERACT, SUBMIT, VISIT, Test, load_test
 from .driver.models import ASSERTION_FAILED, CAPTURE, CLICK, DEFAULT_VARIANT, FILL, SCROLL
 from .naming import safe_name
 from .project import DEFAULT_BASELINES_DIR, Project
+from .project.start import saved_scan_at
 from .report.models import FINDING_VERDICTS
 from .scanner import LOGIN_REQUIRED, is_login_url, normalize_url
 from .scanner.normalize import absolutize
@@ -430,7 +431,7 @@ def next_up(
 
     Returns `items`, `more` (how many things did not fit), `marks`, a map
     from a scanned page's URL to the sorted marks on it, `tests`, every test
-    that loads, and `scanned_at`, null without a saved scan.
+    that loads, and `scanned_at`, null without a saved scan that found a page.
     """
     cache = cache or VerdictCache(project_file, clock=clock)
     deadline = clock() + compare_budget_s
@@ -568,5 +569,5 @@ def next_up(
             }
             for info in tests
         ],
-        "scanned_at": _modified_at(project.scan_resolved),
+        "scanned_at": saved_scan_at(project),
     }

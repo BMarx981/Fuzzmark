@@ -73,9 +73,10 @@ from ..project import (
     set_start_pages,
 )
 from ..project.journeys import journey_ideas
-from ..project.start import start_project, summarize_project
+from ..project.start import normalize_start_url, saved_scan_at, start_project, summarize_project
 from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
+from ..next_up import LIMIT as NEXT_UP_LIMIT
 from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, last_run_path, next_up
 from ..report import Report, render_report
 from ..verdicts import private_dir, remember_report
@@ -84,6 +85,7 @@ from ..scanner import (
     SOURCE_ADDED,
     CrawlBounds,
     SiteMap,
+    StartPageError,
     crawl as _real_crawl,
     delete_pictures,
     normalize_url,
@@ -166,14 +168,17 @@ def _projects_init(payload: dict) -> dict:
     """Write a new project from the app's dialog, with its baselines in `baselines/`.
 
     The CLI's `fuzzmark init` writes no baselines path; the app's projects get
-    one so their captures can be approved.
+    one so their captures can be approved. `path` may start with `~`, and an
+    address without a scheme gets one as Start gives it.
     """
-    path = _require_str(payload, "path")
+    path = str(Path(_require_str(payload, "path")).expanduser())
     name = _require_str(payload, "name")
     base_url = _require_str(payload, "base_url")
     overwrite = bool(payload.get("force", False))
     viewports = tuple(_parse_viewport(v) for v in payload.get("viewports") or ())
     try:
+        if "://" not in base_url:
+            base_url = normalize_start_url(base_url)
         project = init_project(
             path,
             name=name,
@@ -193,7 +198,8 @@ def _projects_start(payload: dict) -> dict:
     `recent` lists the project files the app opened lately, searched first
     for one testing the same site; `root` is where a new project's folder
     goes, `~/Fuzzmark` when left out. The reply is the project, with
-    `created` saying whether it is new.
+    `created` saying whether it is new, and `scanned` whether a scan has
+    found a page of it.
     """
     url = payload.get("url")
     if not isinstance(url, str):
@@ -216,6 +222,7 @@ def _projects_start(payload: dict) -> dict:
         raise RouteError(400, f"could not make the project folder: {exc}") from exc
     out = _project_payload(str(result.path), result.project)
     out["created"] = result.created
+    out["scanned"] = saved_scan_at(result.project) is not None
     return out
 
 
@@ -605,6 +612,9 @@ def _scan_worker(
     scan of the whole site then deletes the pictures its map doesn't name,
     of the pages it met and of `known_urls`: the pages of the scan it
     replaces, and those the user removed or added.
+
+    A start page that doesn't open fails the job with the reason, and the
+    saved scan stays as it was.
     """
     old_pages: list[dict] = old_site.get("pages") or []
 
@@ -636,7 +646,7 @@ def _scan_worker(
             only=only,
             pictures=pictures_dir if take_pictures else None,
         )
-    except JobCancelled:
+    except (JobCancelled, StartPageError):
         raise
     except Exception as exc:  # noqa: BLE001 — surfaces as job error event
         raise RuntimeError(f"scan failed: {exc}") from exc
@@ -755,6 +765,7 @@ def _projects_pages(payload: dict) -> dict:
                 "access": raw.get("access"),
                 "ctas": ctas,
                 "error": raw.get("error"),
+                "status": raw.get("status"),
                 "source": raw.get("source"),
                 "picture": saved_picture(project.source_dir, raw),
                 "tests": [],
@@ -1396,15 +1407,21 @@ def _projects_tests_last_run(payload: dict) -> dict:
 
 
 def _projects_next(payload: dict) -> dict:
-    """What to do next in the project, up to 5 things; see `next_up.py`.
+    """What to do next in the project, up to 5 things, or `limit`; see `next_up.py`.
 
     Read from the project's files with no browser: the latest run of each
     test, the baselines, and the saved scan. `path` is the project file,
     from the query string.
     """
     path = _require_str(payload, "path")
+    try:
+        limit = int(payload.get("limit", NEXT_UP_LIMIT))
+    except (TypeError, ValueError):
+        limit = 0
+    if limit < 1:
+        raise RouteError(400, "'limit' must be a whole number, 1 or more")
     project = _load_project(path)
-    return next_up(project, path)
+    return next_up(project, path, limit=limit)
 
 
 def _last_run_result(project: Project, test_rel: str) -> dict:

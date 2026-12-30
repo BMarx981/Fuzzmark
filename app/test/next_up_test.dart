@@ -75,7 +75,11 @@ const _items = [
 ];
 
 class _Engine {
-  _Engine({this.items = _items, this.more = 1});
+  _Engine({this.items = _items, this.more = 0, this.tests = _tests});
+
+  static const _tests = ['tests/contact-email.json', 'tests/blog-to-post.json', 'tests/search.json'];
+
+  final List<String> tests;
 
   List<Map<String, Object>> items;
   int more;
@@ -93,7 +97,7 @@ class _Engine {
         'base_url': _base,
         'scan': 'scan.json',
         'baselines': 'baselines',
-        'tests': ['tests/contact-email.json', 'tests/blog-to-post.json', 'tests/search.json'],
+        'tests': tests,
       };
 
   FuzzmarkApi api() => FuzzmarkApi(
@@ -193,7 +197,8 @@ void main() {
   testWidgets('cards show up to 5 things, in order, with their actions', (tester) async {
     final engine = _Engine();
     await _pump(tester, engine);
-    expect(engine.calls.firstWhere((c) => c.$1 == '/api/projects/next').$2, {'path': _path});
+    expect(engine.calls.firstWhere((c) => c.$1 == '/api/projects/next').$2,
+        {'path': _path, 'limit': '200'});
     expect(find.text('Next up'), findsOneWidget);
     for (final (i, item) in _items.indexed) {
       final card = find.byKey(Key('next-item-$i'));
@@ -204,7 +209,39 @@ void main() {
         .data!;
     expect([for (var i = 0; i < 5; i++) label(i)],
         ['Open results', 'Review', 'Test it', 'Log in', 'Run…']);
-    expect(find.text('1 more after these'), findsOneWidget);
+    expect(find.byKey(const Key('next-more')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('next-up')), matching: find.byType(FilledButton)),
+        findsNothing, reason: 'the project has tests, so New test is the filled button');
+  });
+
+  testWidgets('things past the first five open with a click', (tester) async {
+    final engine = _Engine(items: [
+      ..._items,
+      for (final n in ['a', 'b'])
+        {'kind': 'never-run', 'title': '$n has never run', 'test': 'tests/$n.json', 'action': 'run'},
+    ]);
+    await _pump(tester, engine);
+    expect(find.text('a has never run'), findsNothing);
+    await tester.tap(find.text('Show 2 more'));
+    await _pumpFor(tester);
+    expect(find.text('a has never run'), findsOneWidget);
+    expect(find.text('b has never run'), findsOneWidget);
+    await tester.tap(find.text('Show fewer'));
+    await _pumpFor(tester);
+    expect(find.text('a has never run'), findsNothing);
+  });
+
+  testWidgets('with no tests, Test it is the one filled button', (tester) async {
+    Finder filled(String label) => find.widgetWithText(FilledButton, label);
+    final form = _items[2];
+    await _pump(tester, _Engine(items: [form, {...form, 'title': 'Another form'}], tests: const []));
+    expect(filled('Test it'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Test it'), findsOneWidget);
+    expect(filled('New test'), findsNothing);
+    expect(find.textContaining('"Test it" above drafts one'), findsOneWidget);
+
+    await _pump(tester, _Engine(items: const [], tests: const []));
+    expect(filled('New test'), findsOneWidget, reason: 'no form is offered');
   });
 
   testWidgets('the tree marks the same pages', (tester) async {
@@ -263,10 +300,14 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final broken = _Engine();
+    var reads = 0;
     await tester.pumpWidget(ProviderScope(
       overrides: [
         apiProvider.overrideWithValue(broken.api()),
-        nextUpProvider.overrideWith((ref, path) => Future.error(EngineApiException(500, 'no'))),
+        nextUpProvider.overrideWith((ref, path) {
+          reads++;
+          return Future.error(EngineApiException(500, 'no'));
+        }),
       ],
       child: MaterialApp(
         theme: buildLightTheme(),
@@ -275,6 +316,10 @@ void main() {
     ));
     await _pumpFor(tester);
     expect(find.text('Could not read what to do next.'), findsOneWidget);
+    final asked = reads;
+    await tester.tap(find.byKey(const Key('next-retry')));
+    await _pumpFor(tester);
+    expect(reads, greaterThan(asked));
     expect(find.byKey(const Key('test-tests/search.json')), findsOneWidget);
     await openSection(tester, 'pages');
     expect(find.text('Home'), findsOneWidget);

@@ -164,8 +164,8 @@ void main() {
     ));
     await tester.pump();
 
-    await _waitFor(tester, find.text(projectPath));
-    await _tap(tester, find.text(projectPath));
+    await _waitFor(tester, find.byKey(ValueKey('recent-$projectPath')));
+    await _tap(tester, find.byKey(ValueKey('recent-$projectPath')));
 
     // Builder: the security chips show their payload and the token.
     await _waitFor(tester, find.text('New test'));

@@ -151,6 +151,7 @@ class ProjectSummary {
     this.missing = false,
     this.error,
     this.picture,
+    this.scannedAt,
   });
 
   factory ProjectSummary.fromJson(Map<String, dynamic> json) => ProjectSummary(
@@ -162,6 +163,7 @@ class ProjectSummary {
         missing: json['missing'] == true,
         error: json['error'] as String?,
         picture: PagePicture.fromJson(json['picture']),
+        scannedAt: _timeOf(json['scanned_at']),
       );
 
   final String path;
@@ -171,6 +173,9 @@ class ProjectSummary {
   final int tests;
   final bool missing;
   final String? error;
+
+  /// When the saved scan was written; null while no scan has found a page.
+  final DateTime? scannedAt;
 
   /// The home page, when a scan took its picture.
   final PagePicture? picture;
@@ -258,6 +263,7 @@ class ScannedPage {
     this.tests = const [],
     this.source,
     this.picture,
+    this.status,
   });
 
   final String url;
@@ -292,6 +298,14 @@ class ScannedPage {
   /// The top of the page as the scan saw it; null when it took no picture.
   final PagePicture? picture;
 
+  /// The HTTP status of a page the site answered with an error, such as
+  /// 404; null for any other.
+  final int? status;
+
+  /// Whether the page didn't load as it should: it didn't open, or the site
+  /// answered it with an error.
+  bool get failed => error != null || (status != null && access == null);
+
   /// Whether the scan saw the page itself.
   bool get isReachable => error == null && access == null;
 
@@ -316,6 +330,7 @@ class ScannedPage {
         fieldCount: (json['field_count'] as num?)?.toInt(),
         linkCount: (json['link_count'] as num?)?.toInt(),
         source: json['source'] as String?,
+        status: (json['status'] as num?)?.toInt(),
         picture: PagePicture.fromJson(json['picture']),
         tests: (json['tests'] as List? ?? const [])
             .whereType<String>()
@@ -3107,7 +3122,7 @@ class FuzzmarkApi {
 
   /// Up to 5 things to do next in the project, read from its files.
   Future<NextUp> nextUp(String projectPath) async =>
-      NextUp.fromJson(await _get('/api/projects/next', {'path': projectPath}));
+      NextUp.fromJson(await _get('/api/projects/next', {'path': projectPath, 'limit': '200'}));
 
   /// The saved result of [test]'s latest run, to open its report.
   Future<RunResult> lastRun({required String projectPath, required String test}) async {
@@ -3165,9 +3180,9 @@ class FuzzmarkApi {
 
   /// Opens the project that already tests the site at [url], searching
   /// [recent] project files first, or makes one named after the host in
-  /// `~/Fuzzmark/<host>` ([root] when given). The bool says whether the
-  /// project is new.
-  Future<(FuzzmarkProject, bool)> startProject({
+  /// `~/Fuzzmark/<host>` ([root] when given). `created` says whether the
+  /// project is new, and `scanned` whether a scan has found a page of it.
+  Future<({FuzzmarkProject project, bool created, bool scanned})> startProject({
     required String url,
     List<String> recent = const [],
     String? root,
@@ -3177,7 +3192,12 @@ class FuzzmarkApi {
       'recent': recent,
       if (root != null && root.isNotEmpty) 'root': root,
     });
-    return (FuzzmarkProject.fromJson(res), res['created'] == true);
+    final created = res['created'] == true;
+    return (
+      project: FuzzmarkProject.fromJson(res),
+      created: created,
+      scanned: res['scanned'] as bool? ?? !created,
+    );
   }
 
   /// A row for each project file in [paths]: name, base URL, environment,

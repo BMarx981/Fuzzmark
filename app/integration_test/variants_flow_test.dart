@@ -166,8 +166,8 @@ void main() {
     ));
     await tester.pump();
 
-    await _waitFor(tester, find.text(projectPath));
-    await _tap(tester, find.text(projectPath));
+    await _waitFor(tester, find.byKey(ValueKey('recent-$projectPath')));
+    await _tap(tester, find.byKey(ValueKey('recent-$projectPath')));
 
     // Test builder: known-good values are the control; a chip adds a variant.
     await _waitFor(tester, find.text('New test'));

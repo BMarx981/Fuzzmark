@@ -12,6 +12,7 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'page_thumb.dart';
 import 'paths.dart';
+import 'project_sidebar.dart' show agoLabel;
 
 /// Where "Start" makes projects; empty means the engine's `~/Fuzzmark`.
 const projectsRootOverride = String.fromEnvironment('FUZZMARK_PROJECTS_ROOT');
@@ -47,9 +48,10 @@ class ProjectsScreen extends ConsumerStatefulWidget {
 
   final void Function(FuzzmarkProject) onOpen;
 
-  /// A project reached through "Start"; `created` is true when it is new
-  /// and needs its first scan. Falls back to [onOpen].
-  final void Function(FuzzmarkProject project, bool created)? onStart;
+  /// A project reached through "Start" or made with "More options"; `scan`
+  /// is true when no scan has found its pages yet, so it needs its first.
+  /// Falls back to [onOpen].
+  final void Function(FuzzmarkProject project, bool scan)? onStart;
 
   @override
   ConsumerState<ProjectsScreen> createState() => _ProjectsScreenState();
@@ -57,19 +59,32 @@ class ProjectsScreen extends ConsumerStatefulWidget {
 
 class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   final _url = TextEditingController();
+  final _urlFocus = FocusNode();
   bool _busy = false;
+
+  /// Why Start refused what is typed; gone at the next change to it.
+  String? _refusal;
+
+  /// Whether the engine has answered for the recent projects, or failed to.
+  bool _answered = false;
   Map<String, ProjectSummary> _summaries = const {};
 
   @override
   void initState() {
     super.initState();
-    _url.addListener(() => setState(() {}));
+    var typed = _url.text;
+    _url.addListener(() {
+      if (_url.text == typed) return;
+      typed = _url.text;
+      setState(() => _refusal = null);
+    });
     _loadSummaries();
   }
 
   @override
   void dispose() {
     _url.dispose();
+    _urlFocus.dispose();
     super.dispose();
   }
 
@@ -79,9 +94,12 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     try {
       final rows = await ref.read(apiProvider).projectSummaries(paths);
       if (!mounted) return;
-      setState(() => _summaries = {for (final r in rows) r.path: r});
+      setState(() {
+        _answered = true;
+        _summaries = {for (final r in rows) r.path: r};
+      });
     } catch (_) {
-      // The list still shows each project's path.
+      if (mounted) setState(() => _answered = true);
     }
   }
 
@@ -97,9 +115,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   Future<void> _start() async {
     final typed = _url.text.trim();
     if (typed.isEmpty || _busy) return;
+    setState(() => _refusal = null);
     await _withBusy(() async {
       try {
-        final (project, created) = await ref.read(apiProvider).startProject(
+        final (:project, :created, :scanned) = await ref.read(apiProvider).startProject(
               url: typed,
               recent: ref.read(recentsProvider).paths,
               root: ref.read(projectsRootProvider),
@@ -111,16 +130,25 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
               content: Text(
                   'Opened "${project.name}", which already tests this site.')));
         }
-        final onStart = widget.onStart;
-        if (onStart != null) {
-          onStart(project, created);
-        } else {
-          widget.onOpen(project);
-        }
+        _begin(project, scan: !scanned);
       } catch (e) {
-        _showError(plainError(e));
+        if (mounted) setState(() => _refusal = plainError(e));
       }
     });
+    if (!mounted || _refusal == null) return;
+    // The field was off while the engine looked, which took its focus.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _urlFocus.requestFocus();
+    });
+  }
+
+  void _begin(FuzzmarkProject project, {required bool scan}) {
+    final onStart = widget.onStart;
+    if (onStart != null) {
+      onStart(project, scan);
+    } else {
+      widget.onOpen(project);
+    }
   }
 
   Future<void> _openExisting() => _withBusy(() async {
@@ -166,25 +194,18 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   }
 
   Future<void> _createNew() async {
-    final draft = await showDialog<_NewProjectDraft>(
+    final root = ref.read(projectsRootProvider);
+    final project = await showDialog<FuzzmarkProject>(
       context: context,
-      builder: (_) => const _NewProjectDialog(),
+      builder: (_) => _NewProjectDialog(
+        folder: root.isEmpty ? '~/Fuzzmark' : root,
+        address: _url.text.trim(),
+        create: ref.read(apiProvider).initProject,
+      ),
     );
-    if (draft == null) return;
-    await _withBusy(() async {
-      try {
-        final project = await ref.read(apiProvider).initProject(
-              path: draft.path,
-              name: draft.name,
-              baseUrl: draft.baseUrl,
-            );
-        await ref.read(recentsProvider).add(project.path);
-        if (!mounted) return;
-        widget.onOpen(project);
-      } on EngineApiException catch (e) {
-        _showError(plainError(e));
-      }
-    });
+    if (project == null) return;
+    await ref.read(recentsProvider).add(project.path);
+    if (mounted) _begin(project, scan: true);
   }
 
   void _showError(String msg) {
@@ -257,17 +278,21 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                         .copyWith(color: c.textPrimary, fontSize: 20)),
                 const SizedBox(height: 12),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
                       child: TextField(
                         key: const Key('start-url'),
                         controller: _url,
+                        focusNode: _urlFocus,
                         autofocus: true,
                         enabled: !_busy,
                         keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           hintText: 'http://localhost:8000',
                           isDense: true,
+                          errorText: _refusal,
+                          errorMaxLines: 3,
                         ),
                         onSubmitted: (_) => _start(),
                       ),
@@ -359,15 +384,22 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   Widget _recentRow(String path) {
     final c = context.fuzz;
     final s = _summaries[path];
+    final site = s?.baseUrl;
     final facts = <String>[
       if (s?.environment != null) s!.environment!,
       if (s != null && s.name != null) '${s.tests} ${s.tests == 1 ? 'test' : 'tests'}',
     ];
-    final subtitle = s == null || s.name != null
-        ? path
-        : s.missing
-            ? 'Not found: $path'
-            : 'Could not read: $path';
+    final subtitle = switch (s) {
+      null => _answered ? path : '',
+      ProjectSummary(missing: true) => 'Not found: $path',
+      ProjectSummary(name: null) => 'Could not read: $path',
+      _ => site ?? path,
+    };
+    final scanned = switch (s) {
+      ProjectSummary(name: _?, scannedAt: final at?) => 'scanned ${agoLabel(at, DateTime.now())}',
+      ProjectSummary(name: _?) => 'not scanned yet',
+      _ => null,
+    };
     return Material(
       type: MaterialType.transparency,
       child: ListTile(
@@ -377,16 +409,31 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
           icon: Icons.description_outlined,
           width: 64,
         ),
-        title: Text(
-          s?.name ?? _folderOf(path),
-          style: FuzzText.body.copyWith(color: c.textPrimary),
+        title: Align(
+          alignment: Alignment.centerLeft,
+          child: Tooltip(
+            message: homeShort(path),
+            waitDuration: const Duration(milliseconds: 600),
+            child: Text(
+              s?.name ?? _folderOf(path),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: FuzzText.body.copyWith(color: c.textPrimary),
+            ),
+          ),
         ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: FuzzText.mono.copyWith(color: c.textMuted),
-        ),
+        subtitle: Row(children: [
+          Flexible(
+            child: Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: FuzzText.mono.copyWith(color: c.textMuted),
+            ),
+          ),
+          if (scanned != null)
+            Text(' · $scanned', style: FuzzText.caption.copyWith(color: c.textMuted)),
+        ]),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -413,16 +460,21 @@ String _folderOf(String path) {
   return parts.isEmpty ? path : parts.last;
 }
 
-
-class _NewProjectDraft {
-  _NewProjectDraft({required this.path, required this.name, required this.baseUrl});
-  final String path;
-  final String name;
-  final String baseUrl;
-}
-
+/// Makes a project with a name and folder of the user's own. It stays open
+/// to show why the engine refused one, and pops with the project.
 class _NewProjectDialog extends StatefulWidget {
-  const _NewProjectDialog();
+  const _NewProjectDialog({required this.folder, required this.address, required this.create});
+
+  /// The folder to make the project's own in, until the user picks another.
+  final String folder;
+
+  /// What was typed beside Start, to begin with.
+  final String address;
+  final Future<FuzzmarkProject> Function({
+    required String path,
+    required String name,
+    required String baseUrl,
+  }) create;
 
   @override
   State<_NewProjectDialog> createState() => _NewProjectDialogState();
@@ -430,9 +482,11 @@ class _NewProjectDialog extends StatefulWidget {
 
 class _NewProjectDialogState extends State<_NewProjectDialog> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _baseUrl = TextEditingController();
-  String? _parentDir;
+  late final _name = TextEditingController(text: startFolderFor(widget.address) ?? '');
+  late final _baseUrl = TextEditingController(text: widget.address);
+  late String _parentDir = widget.folder;
+  String? _error;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -449,30 +503,51 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
 
   Future<void> _chooseParent() async {
     final dir = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: 'Choose a parent folder (use "New Folder" to create one)',
+      dialogTitle: 'Choose a folder for the project\'s own folder',
     );
-    if (dir == null) return;
-    setState(() => _parentDir = dir);
+    if (dir == null || !mounted) return;
+    setState(() {
+      _parentDir = dir;
+      _error = null;
+    });
   }
 
   String _slug(String name) {
     final lower = name.trim().toLowerCase();
-    final replaced = lower.replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-    final trimmed = replaced.replaceAll(RegExp(r'^-+|-+$'), '');
+    final replaced = lower.replaceAll(RegExp(r'[^a-z0-9.]+'), '-');
+    final trimmed = replaced.replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
     return trimmed.isEmpty ? 'project' : trimmed;
   }
 
-  String? _projectPath() {
-    final parent = _parentDir;
-    final name = _name.text.trim();
-    if (parent == null || name.isEmpty) return null;
-    return '$parent/${_slug(name)}/project.json';
+  String get _folder => '$_parentDir/${_slug(_name.text)}';
+
+  Future<void> _create() async {
+    if (_busy || !_form.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final project = await widget.create(
+        path: '$_folder/project.json',
+        name: _name.text.trim(),
+        baseUrl: _baseUrl.text.trim(),
+      );
+      if (mounted) Navigator.of(context).pop(project);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = plainError(e);
+      });
+    }
   }
+
+  String? _required(String? v) => (v == null || v.trim().isEmpty) ? 'Required' : null;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final preview = _projectPath();
     return AlertDialog(
       title: const Text('New project'),
       content: SizedBox(
@@ -484,59 +559,63 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextFormField(
+                key: const Key('new-name'),
                 controller: _name,
                 decoration: const InputDecoration(labelText: 'Name'),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Required' : null,
+                validator: _required,
+                onFieldSubmitted: (_) => _create(),
                 autofocus: true,
               ),
               const SizedBox(height: 12),
               TextFormField(
+                key: const Key('new-address'),
                 controller: _baseUrl,
                 decoration: const InputDecoration(
-                  labelText: 'Base URL',
-                  hintText: 'http://localhost:8000/',
+                  labelText: 'Address of the site',
+                  hintText: 'http://localhost:8000',
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Required' : null,
+                validator: _required,
+                onFieldSubmitted: (_) => _create(),
               ),
               const SizedBox(height: 16),
-              Text('Location',
+              Text('Folder',
                   style: FuzzText.label.copyWith(color: c.textMuted)),
               const SizedBox(height: 6),
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      _parentDir ?? 'No folder chosen',
-                      style: FuzzText.mono.copyWith(
-                        color: _parentDir == null ? c.textMuted : c.textPrimary,
+                    child: Tooltip(
+                      message: homeShort(_parentDir),
+                      child: Text(
+                        middleShort(homeShort(_parentDir)),
+                        style: FuzzText.mono.copyWith(color: c.textPrimary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
-                    onPressed: _chooseParent,
+                    onPressed: _busy ? null : _chooseParent,
                     icon: const Icon(Icons.folder_open, size: 16),
-                    label: Text(_parentDir == null
-                        ? 'Choose folder'
-                        : 'Change folder'),
+                    label: const Text('Change folder'),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
-              if (preview != null)
+              Text(
+                'Creates ${middleShort(homeShort(_folder))} and scans the site.',
+                key: const Key('new-caption'),
+                style: FuzzText.caption.copyWith(color: c.textMuted),
+              ),
+              if (_error case final error?) ...[
+                const SizedBox(height: 12),
                 Text(
-                  'Will create: $preview',
-                  style: FuzzText.caption.copyWith(color: c.textMuted),
-                )
-              else
-                Text(
-                  'Pick a parent folder — a subfolder named after the project will be created inside it. Use the folder picker\'s "New Folder" button to create a fresh parent.',
-                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                  error,
+                  key: const Key('new-error'),
+                  style: FuzzText.caption.copyWith(color: c.dangerText),
                 ),
+              ],
             ],
           ),
         ),
@@ -547,21 +626,8 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            final path = _projectPath();
-            if (path == null) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Choose a parent folder first.')),
-              );
-              return;
-            }
-            Navigator.of(context).pop(_NewProjectDraft(
-              path: path,
-              name: _name.text.trim(),
-              baseUrl: _baseUrl.text.trim(),
-            ));
-          },
+          key: const Key('new-create'),
+          onPressed: _busy ? null : _create,
           child: const Text('Create'),
         ),
       ],

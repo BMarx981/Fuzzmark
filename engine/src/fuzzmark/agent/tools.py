@@ -738,6 +738,7 @@ class Toolset:
                     "depth": p.get("depth"),
                     "ctas": len(p.get("ctas") or []),
                     "error": p.get("error"),
+                    "status": p.get("status"),
                     "source": p.get("source"),
                 }
             )

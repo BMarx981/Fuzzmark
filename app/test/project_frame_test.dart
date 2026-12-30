@@ -617,7 +617,7 @@ void main() {
       expect(_count(tester, FrameSection.runs), '2');
       expect(find.byKey(const Key('count-overview')), findsNothing);
       expect(
-          find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.text('1')),
+          find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.text('1 to check')),
           findsOneWidget);
 
       await _pump(tester, _Engine()..attention = false);
@@ -657,7 +657,7 @@ void main() {
       expect(_width(tester), ProjectSidebar.shrunkWidth);
       expect(find.byTooltip('Pages (2)'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
-      expect(find.byTooltip('Runs (2), 1 to look at'), findsOneWidget);
+      expect(find.byTooltip('Runs (2), 1 to check'), findsOneWidget);
       expect(find.byTooltip('Re-scan. Scanned 2 hours ago · 2 pages'), findsOneWidget);
       expect(find.byKey(const Key('runs-badge')), findsOneWidget);
 
@@ -823,10 +823,13 @@ void main() {
       engine.push({'event': 'page_found', 'url': _base, 'depth': 0});
       await _pumpFor(tester);
       expect(line(tester, 'scan-status'), 'Scanning… 1 page found');
+      engine.push({'event': 'started', 'base_url': _base, 'max_depth': 3, 'max_pages': 50});
+      await _pumpFor(tester);
+      expect(line(tester, 'scan-status'), 'Scanning… 1 page found, 50 at most');
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
 
       await _tapKey(tester, 'sidebar-toggle');
-      expect(find.byTooltip('Scanning… 1 page found. Stop'), findsOneWidget);
+      expect(find.byTooltip('Scanning… 1 page found, 50 at most. Stop'), findsOneWidget);
       await _tapKey(tester, 'scan-stop');
       expect(engine.calls, contains('/api/jobs/scan1/cancel'));
     });

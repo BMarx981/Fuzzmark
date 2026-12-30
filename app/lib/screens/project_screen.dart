@@ -56,7 +56,8 @@ class ProjectScreen extends ConsumerStatefulWidget {
   final WatchedRun? watch;
 
   /// Starts the first scan with the default limits as the screen opens, for
-  /// a project just made from a URL.
+  /// a project just made from a URL or never scanned. One still running is
+  /// followed instead.
   final bool startScan;
 
   @override
@@ -94,11 +95,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.startScan) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _startScan(ScanRequest(baseUrl: _project.baseUrl, bounds: _bounds));
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openScan());
     if (widget.watch case final run?) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) watchRun(run);
@@ -123,6 +120,43 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     ref.invalidate(scannedPagesProvider(project.path));
     ref.invalidate(journeyIdeasProvider(project.path));
     _refreshNext();
+  }
+
+  /// Finds the project's scan when the engine still runs one, left behind
+  /// when the project was closed or started by Claude, and follows it from
+  /// its first page. Else it starts the first scan, when there is to be one.
+  Future<void> _openScan() async {
+    JobSnapshot? running;
+    try {
+      final jobs = await ref
+          .read(apiProvider)
+          .listJobs(project: _project.path, activeOnly: true);
+      running = jobs.where((j) => j.kind == 'scan' && !j.isTerminal).firstOrNull;
+    } catch (_) {
+      // Without an answer the project opens as it is.
+    }
+    if (!mounted || ref.read(scanControllerProvider(_project.path)).isBusy) return;
+    if (running != null) {
+      final label = running.label;
+      await _scanner.follow(
+        JobHandle(jobId: running.jobId, kind: running.kind),
+        addingUrl: label == null || label == _project.baseUrl ? null : label,
+      );
+    } else if (widget.startScan) {
+      await _startScan(_nextScan);
+    }
+  }
+
+  /// A scan of the site with the limits it has now.
+  ScanRequest get _nextScan => ScanRequest(baseUrl: _project.baseUrl, bounds: _bounds);
+
+  /// Whether a scan has found the site: false for the empty scan a first one
+  /// leaves when it fails or is stopped before its first page.
+  bool _scanned(WidgetRef ref) {
+    if (_project.scan == null) return false;
+    if (ref.watch(scanControllerProvider(_project.path)).isBusy) return true;
+    final saved = ref.watch(savedScanProvider(_project.path)).valueOrNull;
+    return saved == null || saved.pages.isNotEmpty || saved.removedPages.isNotEmpty;
   }
 
   /// Reads what to do next again, after anything that may change it.
@@ -163,7 +197,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     final request = await showDialog<ScanRequest>(
       context: context,
       builder: (_) => ScanSettingsDialog(
-        initial: ScanRequest(baseUrl: _project.baseUrl, bounds: _bounds),
+        initial: _nextScan,
         removedCount: _project.removedPages.length,
       ),
     );
@@ -277,8 +311,13 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     final result = state.result;
     if (url == null || state.phase != ScanPhase.finished || result == null) return;
     final path = pathOf(url);
-    if (result.pages.any((p) => p.url == url)) {
-      _showSnack('Added $path. Every scan visits it from now on.');
+    if (result.pages.where((p) => p.url == url).firstOrNull case final page?) {
+      _showSnack(switch (page) {
+        ScannedPage(:final error?) => 'Added $path, but it didn\'t open. ${plainError(error)}',
+        ScannedPage(failed: true, :final status?) =>
+          'Added $path, but the site answered it with an error ($status).',
+        _ => 'Added $path. Every scan visits it from now on.',
+      });
       return;
     }
     final refused = (result.raw['refused_pages'] as List? ?? const [])
@@ -334,7 +373,21 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     if (updated == null || !mounted) return;
     setState(() => _project = updated);
     _refreshNext();
-    _showSnack('Login saved. Re-scan to reach the pages behind it.');
+    final pages = _project.scan == null
+        ? null
+        : ref.read(savedScanProvider(_project.path)).valueOrNull?.pages;
+    final scan = pages == null || pages.isEmpty ? 'Scan' : 'Re-scan';
+    _frame.messenger.showSnackBar(SnackBar(
+      content: Text('Login saved. $scan to reach the pages behind it.'),
+      action: SnackBarAction(
+        label: scan,
+        onPressed: () {
+          if (mounted && !ref.read(scanControllerProvider(_project.path)).isBusy) {
+            _startScan(_nextScan);
+          }
+        },
+      ),
+    ));
   }
 
   /// Asks first: a removed login can't be put back, only made again.
@@ -602,7 +655,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     final next = ref.watch(nextUpProvider(path)).valueOrNull;
     final facts = next?.tests ?? const <ProjectTestFacts>[];
     final journeys = facts.where((t) => t.journey).length;
-    final pageCount = _project.scan == null
+    final scanned = _scanned(ref);
+    final pageCount = !scanned
         ? null
         : ref.watch(savedScanProvider(path)).valueOrNull?.pages.length;
     return ProjectFrame(
@@ -623,7 +677,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       scanBox: (shrunk) => ScanBox(
         shrunk: shrunk,
         state: scanState,
-        hasScan: _project.scan != null,
+        hasScan: scanned,
         scannedAt: next?.scannedAt,
         pageCount: pageCount,
         onScan: _scanSettings,
@@ -663,9 +717,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   Widget _newJourneyButton({required bool filled}) =>
       _button('New journey', Icons.route, _openJourneyBuilder, filled: filled);
 
-  Widget _newTestButton({bool filled = true}) =>
-      _button('New test', Icons.add, _project.scan == null ? null : _openTestBuilder,
-          filled: filled);
+  Widget _newTestButton(WidgetRef ref, {bool filled = true}) =>
+      _button('New test', Icons.add, _scanned(ref) ? _openTestBuilder : null, filled: filled);
 
   /// What was left unsaved, of one [kind] or of both.
   Widget _drafts(WidgetRef ref, [DraftKind? kind]) => DraftsSection(
@@ -715,10 +768,12 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         onRun: run ? _openResults : null,
       );
 
-  Widget _noTests() => const FuzzStateCard(
+  Widget _noTests({bool offered = false}) => FuzzStateCard(
         kind: FuzzStateKind.empty,
         title: 'No tests yet',
-        message: 'Open a page under Pages, or use "New test", to build one.',
+        message: offered
+            ? '"Test it" above drafts one for a form. "New test" builds one from any page.'
+            : 'Open a page under Pages, or use "New test", to build one.',
       );
 
   /// What needs the user, then every test, then the journey ideas.
@@ -726,19 +781,24 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     final c = context.fuzz;
     final scanState = ref.watch(scanControllerProvider(_project.path));
     final next = ref.watch(nextUpProvider(_project.path));
-    final scanned = _project.scan != null;
+    final scanned = _scanned(ref);
+    // The quickest way to a first test is the starter test for a form.
+    final first = _project.tests.isEmpty;
+    final offered =
+        first && (next.valueOrNull?.items.any((i) => i.action == 'test-form') ?? false);
+    final waiting = first && ((next.isLoading && !next.hasValue) || scanState.isBusy);
     const gap = SizedBox(height: 28);
     return [
       ScreenHeader(title: 'Overview', actions: [
         _newJourneyButton(filled: false),
         const SizedBox(width: FuzzSpace.md),
-        _newTestButton(filled: scanned),
+        _newTestButton(ref, filled: scanned && !offered && !waiting),
       ]),
       SelectableText(
         _project.baseUrl,
         style: FuzzText.mono.copyWith(color: c.textSecondary),
       ),
-      ..._scanError(scanState),
+      ..._scanError(ref, scanState),
       const SizedBox(height: FuzzSpace.xl),
       _drafts(ref),
       if (!scanned) ...[
@@ -753,6 +813,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           loading: next.isLoading,
           scanning: scanState.isBusy,
           pages: _pagesByUrl(ref),
+          leadWithForm: offered,
+          onRetry: _refreshNext,
           onAction: _doNext,
         ),
       ],
@@ -760,7 +822,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         gap,
         Text('Tests', style: FuzzText.title.copyWith(color: c.textPrimary)),
         const SizedBox(height: FuzzSpace.sm),
-        if (_project.tests.isEmpty) _noTests() else _table(ref, _project.tests),
+        if (first) _noTests(offered: offered) else _table(ref, _project.tests),
       ],
       if (scanned) ..._ideas(ref, gap),
     ];
@@ -795,7 +857,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     };
     final tests = _project.tests.where((t) => !journeys.contains(t)).toList();
     return [
-      _head('Tests', [_newTestButton()]),
+      _head('Tests', [_newTestButton(ref)]),
       _drafts(ref, DraftKind.test),
       if (tests.isEmpty) _noTests() else _table(ref, tests),
     ];
@@ -842,11 +904,12 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     ];
   }
 
-  /// Why the last scan failed, and what it kept. The sidebar says the rest.
-  List<Widget> _scanError(ScanState state) {
+  /// Why the last scan failed, and what is kept. The sidebar says the rest.
+  List<Widget> _scanError(WidgetRef ref, ScanState state) {
     if (state.phase != ScanPhase.error) return const [];
     final found = state.pagesFound.length;
     final kept = switch (found) {
+      0 when _scanned(ref) => ' The pages from the last scan are kept.',
       0 => '',
       1 => ' The page it found is kept.',
       _ => ' The $found pages it found are kept.',
@@ -936,12 +999,17 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   /// The scan's notes and the page tree, with the tests on each page.
   List<Widget> _pages(BuildContext context, WidgetRef ref) {
     final scanState = ref.watch(scanControllerProvider(_project.path));
-    if (_project.scan == null) {
-      return [_head('Pages'), ..._scanError(scanState), _noScan(scanState)];
+    if (!_scanned(ref)) {
+      return [
+        _head('Pages'),
+        ..._scanError(ref, scanState),
+        if (scanState.phase == ScanPhase.error) const SizedBox(height: FuzzSpace.md),
+        _noScan(scanState),
+      ];
     }
     final provider = savedScanProvider(_project.path);
     return [
-      ..._scanError(scanState),
+      ..._scanError(ref, scanState),
       if (scanState.phase == ScanPhase.error) const SizedBox(height: FuzzSpace.md),
       ...ref.watch(provider).when(
             loading: () => const [
@@ -1009,6 +1077,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       _head('Settings'),
       _settingsCard(
         [
+          _row(context, 'Name', _project.name),
           _row(context, 'Environment', _environmentText()),
           _row(context, 'Success signal', _successText()),
         ],

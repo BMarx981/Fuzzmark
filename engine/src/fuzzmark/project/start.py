@@ -12,6 +12,7 @@ Browser-free: files and URL strings only.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -197,8 +198,9 @@ def start_project(
 
 
 def summarize_project(path: str | Path) -> dict:
-    """A recent-projects row: name, base URL, environment, test count, and
-    the `picture` a scan took of its home page, when there is one.
+    """A recent-projects row: name, base URL, environment, test count, when
+    its saved scan was written (`scanned_at`, left out without one), and the
+    `picture` a scan took of its home page, when there is one.
 
     A file that is gone gives `missing: true`; one that does not load gives
     its `error`.
@@ -219,10 +221,32 @@ def summarize_project(path: str | Path) -> dict:
         environment=project.environment_resolved.environment,
         tests=len(project.tests),
     )
+    scanned_at = saved_scan_at(project)
+    if scanned_at is not None:
+        out["scanned_at"] = scanned_at
     picture = _home_picture(p.parent, project.base_url)
     if picture is not None:
         out["picture"] = picture
     return out
+
+
+def saved_scan_at(project: Project) -> Optional[float]:
+    """When the saved scan was written, in seconds since the epoch.
+
+    None without one, and for the empty file a first scan leaves when it
+    fails or is stopped before it finds a page.
+    """
+    path = project.scan_resolved
+    if path is None:
+        return None
+    try:
+        site_map = json.loads(path.read_text(encoding="utf-8"))
+        written = path.stat().st_mtime
+    except (OSError, ValueError):
+        return None
+    if isinstance(site_map, dict) and site_map.get("incomplete") and not site_map.get("pages"):
+        return None
+    return written
 
 
 def _home_picture(folder: Path, base_url: str) -> Optional[dict]:

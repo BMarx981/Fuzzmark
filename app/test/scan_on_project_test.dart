@@ -355,6 +355,86 @@ void main() {
         findsOneWidget);
   });
 
+  const refused = 'the start page http://site.test/ did not open: Page.goto: '
+      'net::ERR_CONNECTION_REFUSED at http://site.test/';
+  const why = 'Nothing answered at http://site.test/. Check that the site is running, then try again.';
+
+  testWidgets('a first scan that cannot open the site says why and offers another', (tester) async {
+    final engine = _Engine();
+    await _pump(tester, engine, startScan: true);
+    engine.push({'event': 'started', 'base_url': _base, 'max_depth': 3, 'max_pages': 50});
+    engine.push({'event': 'error', 'message': refused});
+    await _pumpFor(tester, 20);
+    expect(find.text(why), findsOneWidget);
+    expect(find.text('No pages yet'), findsOneWidget);
+    expect(find.textContaining('Nothing waiting'), findsNothing);
+    expect(find.text('Re-scan'), findsNothing);
+    await openSection(tester, 'pages');
+    expect(find.text(why), findsOneWidget);
+    expect(find.text('No pages yet'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a re-scan that cannot open the site keeps the last scan', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
+    await _pump(tester, engine);
+    await _openSettings(tester);
+    await tester.tap(find.byKey(const Key('scan-go')));
+    await _pumpFor(tester);
+    engine.push({'event': 'error', 'message': refused});
+    await _pumpFor(tester, 20);
+    expect(find.text('$why The pages from the last scan are kept.'), findsOneWidget);
+    expect(find.text('Re-scan'), findsOneWidget);
+  });
+
+  testWidgets('pages that did not load say so in the tree, the grid, and on their own',
+      (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [
+      _page('', fields: 2),
+      {..._page('slow', parent: ''), 'error': 'Page.goto: Timeout 15000ms exceeded.'},
+      {..._page('gone', parent: '', fields: 1, links: 3), 'status': 404},
+    ]);
+    await _pump(tester, engine, section: 'pages');
+    expect(find.text('3 pages · 2 with form fields · 2 with an error'), findsOneWidget);
+    Text error(String path) =>
+        tester.widget<Text>(find.byKey(Key('page-error-$_base$path')));
+    expect(error('slow').data, 'didn\'t open');
+    expect(error('gone').data, 'error 404');
+    expect(find.byTooltip('The page didn\'t get there within 15 seconds. It may be slow, or have '
+        'changed. Try again.'), findsOneWidget);
+    await tester.tap(find.text('Grid'));
+    await _pumpFor(tester);
+    expect(error('slow').data, 'didn\'t open');
+    await tester.tap(find.text('/slow').first);
+    await _pumpFor(tester);
+    expect(find.textContaining('The page didn\'t open in the last scan.'), findsOneWidget);
+    await goBack(tester);
+    await _pumpFor(tester);
+    await tester.tap(find.text('/gone').first);
+    await _pumpFor(tester);
+    expect(find.text('The site answered this page with an error (404) in the last scan.'), findsOneWidget);
+  });
+
+  testWidgets('an added page that does not open says so', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')]);
+    await _pump(tester, engine, section: 'pages');
+    await tester.tap(find.byKey(const Key('add-page')));
+    await _pumpFor(tester);
+    await tester.enterText(find.byKey(const Key('add-page-url')), 'gone');
+    await tester.tap(find.byKey(const Key('add-page-go')));
+    await _pumpFor(tester);
+    final gone = {..._page('gone', source: 'added'), 'status': 404};
+    engine.find(gone);
+    engine.push({
+      'event': 'finished',
+      'result': {
+        'site_map': {'base_url': _base, 'pages': [gone], 'skipped': <Object>[]},
+      },
+    });
+    await _pumpFor(tester, 20);
+    expect(find.text('Added /gone, but the site answered it with an error (404).'), findsOneWidget);
+  });
+
   testWidgets('a saved scan that did not finish says so', (tester) async {
     final engine = _Engine(scan: 'scan.json', pages: [_page('')])..incomplete = true;
     await _pump(tester, engine, section: 'pages');

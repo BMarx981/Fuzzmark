@@ -43,6 +43,12 @@ class _Engine {
   Map<String, dynamic> startReply = {..._project(_made), 'created': true};
   int startStatus = 200;
 
+  int initStatus = 200;
+  Map<String, dynamic>? initReply;
+
+  /// The engine's unfinished jobs.
+  List<Map<String, dynamic>> running = const [];
+
   List<Map<String, dynamic>> summaries = const [];
 
   Iterable<String> get paths => calls.map((c) => c.$1);
@@ -60,6 +66,8 @@ class _Engine {
           }
           final (int status, Object reply) = switch (path) {
             '/api/projects/start' => (startStatus, startReply),
+            '/api/projects/init' => (initStatus, initReply ?? _project(_made)),
+            '/api/jobs' => (200, {'jobs': running}),
             '/api/projects/summaries' => (200, {'projects': summaries}),
             '/api/jobs/scan' => (200, {'job_id': 'scan1', 'kind': 'scan'}),
             '/api/projects/settings' => (
@@ -225,20 +233,48 @@ void main() {
     await _pumpFor(tester);
     expect(started, isFalse);
     expect(recents.paths, isEmpty);
-    expect(find.textContaining('use More options for any other'), findsOneWidget);
+    final field = find.byKey(const Key('start-url'));
+    expect(find.descendant(of: field, matching: find.textContaining('use More options for any other')),
+        findsOneWidget, reason: 'the reason is under the field');
+    expect(find.byType(SnackBar), findsNothing);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    await tester.enterText(field, 'http://shop.test');
+    await tester.pump();
+    expect(find.textContaining('use More options for any other'), findsNothing);
   });
 
-  testWidgets('recent projects show their name, environment, and tests', (tester) async {
+  testWidgets('Start scans a project of the site whose first scan found nothing', (tester) async {
+    final engine = _Engine()
+      ..startReply = {..._project(_old, name: 'Old shop'), 'created': false, 'scanned': false};
+    bool? scan;
+    await _pumpProjects(tester, engine, await _recents(const [_old]), onStart: (_, s) => scan = s);
+    await tester.enterText(find.byKey(const Key('start-url')), 'http://shop.test');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pumpFor(tester);
+    expect(scan, isTrue);
+  });
+
+  testWidgets('recent projects show their site, when it was scanned, environment, and tests',
+      (tester) async {
+    final twoHoursAgo =
+        DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch / 1000;
     final engine = _Engine()
       ..summaries = [
-        {'path': _old, 'name': 'Old shop', 'base_url': 'http://old.test/', 'environment': 'local', 'tests': 3},
+        {'path': _old, 'name': 'Old shop', 'base_url': 'http://old.test/', 'environment': 'local', 'tests': 3, 'scanned_at': twoHoursAgo},
+        {'path': _made, 'name': 'New shop', 'base_url': 'http://new.test/', 'environment': 'local'},
         {'path': '/gone/blog/project.json', 'missing': true},
       ];
-    await _pumpProjects(tester, engine, await _recents(const [_old, '/gone/blog/project.json']));
+    await _pumpProjects(tester, engine, await _recents(const [_old, _made, '/gone/blog/project.json']));
     expect(engine.body('/api/projects/summaries'), {
-      'paths': [_old, '/gone/blog/project.json'],
+      'paths': [_old, _made, '/gone/blog/project.json'],
     });
     expect(find.text('Old shop'), findsOneWidget);
+    expect(find.text('http://old.test/'), findsOneWidget);
+    expect(find.text(' · scanned 2 hours ago'), findsOneWidget);
+    expect(find.text('http://new.test/'), findsOneWidget);
+    expect(find.text(' · not scanned yet'), findsOneWidget);
+    expect(find.text(_old), findsNothing, reason: 'the path is in the tooltip');
+    expect(find.byTooltip(_old), findsOneWidget);
     expect(find.text('local   3 tests'), findsOneWidget);
     expect(find.text('blog'), findsOneWidget);
     expect(find.text('Not found: /gone/blog/project.json'), findsOneWidget);
@@ -258,13 +294,107 @@ void main() {
     expect(find.byTooltip('Forget'), findsNWidgets(3));
   });
 
-  testWidgets('More options opens the full new-project dialog', (tester) async {
+  testWidgets('More options makes a project in the usual folder and scans it', (tester) async {
     final engine = _Engine();
-    await _pumpProjects(tester, engine, await _recents(const []));
+    final recents = await _recents(const []);
+    (FuzzmarkProject, bool)? started;
+    await _pumpProjects(tester, engine, recents, onStart: (p, scan) => started = (p, scan));
+    await tester.enterText(find.byKey(const Key('start-url')), 'shop.test');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('more-options')));
     await _pumpFor(tester);
     expect(find.text('New project'), findsOneWidget);
-    expect(find.text('Choose folder'), findsOneWidget);
+    expect(find.text('~/Fuzzmark'), findsOneWidget);
+    expect(find.text('Creates ~/Fuzzmark/shop.test and scans the site.'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('new-name')), 'My Shop');
+    await tester.pump();
+    expect(find.text('Creates ~/Fuzzmark/my-shop and scans the site.'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('new-create')));
+    await _pumpFor(tester);
+    expect(engine.body('/api/projects/init'),
+        {'path': '~/Fuzzmark/my-shop/project.json', 'name': 'My Shop', 'base_url': 'shop.test'});
+    expect(started?.$1.path, _made);
+    expect(started?.$2, isTrue);
+    expect(recents.paths, [_made]);
+  });
+
+  testWidgets('a folder that is taken says so in the dialog, which stays', (tester) async {
+    final engine = _Engine()
+      ..initStatus = 400
+      ..initReply = {'error': 'refusing to overwrite existing file: /home/me/Fuzzmark/shop/project.json'};
+    await _pumpProjects(tester, engine, await _recents(const []));
+    await tester.tap(find.byKey(const Key('more-options')));
+    await _pumpFor(tester);
+    await tester.tap(find.byKey(const Key('new-create')));
+    await tester.pump();
+    expect(find.text('Required'), findsNWidgets(2));
+    await tester.enterText(find.byKey(const Key('new-name')), 'shop');
+    await tester.enterText(find.byKey(const Key('new-address')), 'http://shop.test');
+    await tester.tap(find.byKey(const Key('new-create')));
+    await _pumpFor(tester);
+    expect(find.text('There is already a project in /home/me/Fuzzmark/shop. Choose another name or folder.'),
+        findsOneWidget);
+    expect(find.text('New project'), findsOneWidget);
+  });
+
+  testWidgets('the smallest window fits a refusal, long recent projects, and the new-project dialog',
+      (tester) async {
+    const long = '/work/a-rather-long-folder-name-for-a-client/and-its-shop/project.json';
+    final engine = _Engine()
+      ..startStatus = 400
+      ..startReply = {'error': 'not a web address: http://a very long thing that is not an address at all'}
+      ..initStatus = 400
+      ..initReply = {'error': 'refusing to overwrite existing file: $long'}
+      ..summaries = [
+        {
+          'path': long,
+          'name': 'staging.a-rather-long-client-name.example.com:8443',
+          'base_url': 'https://staging.a-rather-long-client-name.example.com:8443/shop/',
+          'environment': 'production',
+          'tests': 12,
+        },
+      ];
+    await _pumpProjects(tester, engine, await _recents(const [long]));
+    tester.view.physicalSize = const Size(960, 640);
+    await tester.enterText(find.byKey(const Key('start-url')), 'x y');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pumpFor(tester);
+    expect(find.textContaining('Not a web address'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('more-options')));
+    await _pumpFor(tester);
+    await tester.tap(find.byKey(const Key('new-create')));
+    await _pumpFor(tester);
+    expect(find.byKey(const Key('new-error')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a scan still running is followed from its first page, not started again',
+      (tester) async {
+    final engine = _Engine()
+      ..running = [
+        {'job_id': 'run9', 'kind': 'run', 'state': 'running'},
+        {'job_id': 'scan1', 'kind': 'scan', 'state': 'running', 'label': 'http://shop.test/'},
+      ];
+    engine.push({'event': 'page_found', 'url': 'http://shop.test/', 'depth': 0});
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiProvider.overrideWithValue(engine.api())],
+      child: MaterialApp(
+        theme: buildLightTheme(),
+        home: ProjectScreen(
+          project: FuzzmarkProject.fromJson(_project(_made)),
+          onClose: () {},
+          startScan: true,
+        ),
+      ),
+    ));
+    await _pumpFor(tester, 20);
+    expect(find.text('Scanning… 1 page found'), findsOneWidget);
+    expect(find.byKey(const Key('scan-stop')), findsOneWidget);
+    expect(engine.paths, isNot(contains('/api/jobs/scan')));
   });
 
   testWidgets('a project made from a URL starts its scan on the project screen',

@@ -311,12 +311,15 @@ class TestBfsCrawl:
         assert any(s.reason == "robots" for s in site.skipped)
 
     def test_records_fetch_error(self):
-        pages = {"http://x/": FetchResult(error="boom")}
+        pages = {
+            "http://x/": FetchResult(links=["/gone"]),
+            "http://x/gone": FetchResult(error="boom"),
+        }
         site = bfs_crawl(
             "http://x/", CrawlBounds(max_depth=5, max_pages=50), _StubFetcher(pages)
         )
-        assert site.pages[0].error == "boom"
-        assert site.pages[0].links == []
+        assert site.pages[1].error == "boom"
+        assert site.pages[1].links == []
 
     def test_field_count_is_of_the_page_itself(self):
         pages = {

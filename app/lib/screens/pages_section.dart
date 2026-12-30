@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../state/page_tree.dart';
 import '../state/pages_view.dart';
 import '../theme/fuzzmark_tokens.dart';
@@ -51,11 +52,13 @@ class PagesSection extends ConsumerWidget {
 
   String _summary() {
     final total = pages.length == 1 ? '1 page' : '${pages.length} pages';
-    if (pages.every((p) => p.fieldCount == null)) {
+    final failed = pages.where((p) => p.failed).length;
+    final errors = failed == 0 ? '' : ' · $failed with an error';
+    if (pages.every((p) => p.fieldCount == null && !p.failed)) {
       return '$total · re-scan to see which have form fields';
     }
     final withFields = pages.where((p) => (p.fieldCount ?? 0) > 0).length;
-    return '$total · $withFields with form fields';
+    return '$total · $withFields with form fields$errors';
   }
 
   @override
@@ -381,14 +384,28 @@ Widget? _markIcon(BuildContext context, ScannedPage page, String mark) {
   );
 }
 
-/// The field count, or why there is none; null for a page from a scan that
-/// did not count fields.
+/// The field count, or why there is none: a login, a refusal, or that the
+/// page didn't load; null for a page from a scan that did not count fields.
 Widget? _statusOf(BuildContext context, ScannedPage page) {
   final c = context.fuzz;
   Widget note(String text) =>
       Text(text, style: FuzzText.caption.copyWith(color: c.textMuted));
   if (page.access == 'login-required') return note('needs a login');
   if (page.access == 'access-denied') return note('access denied');
+  Widget error(String text, String why) => Tooltip(
+        message: why,
+        child: Text(
+          text,
+          key: Key('page-error-${page.url}'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: FuzzText.caption.copyWith(color: c.warningText),
+        ),
+      );
+  if (page.error case final why?) return error('didn\'t open', plainError(why));
+  if (page.status case final status?) {
+    return error('error $status', 'The site answered this page with an error ($status)');
+  }
   return switch (page.fieldCount) {
     null => null,
     0 => note('no fields'),

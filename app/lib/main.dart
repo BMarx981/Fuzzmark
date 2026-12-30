@@ -134,8 +134,8 @@ class _FuzzmarkAppState extends ConsumerState<FuzzmarkApp> {
         data: (_) => _open == null
             ? ProjectsScreen(
                 onOpen: _openProject,
-                onStart: (project, created) =>
-                    _openProject(project, startScan: created),
+                onStart: (project, scan) =>
+                    _openProject(project, startScan: scan),
               )
             : ProjectScreen(
                 key: _projectKey,

@@ -94,9 +94,10 @@ class ScanController extends StateNotifier<ScanState> {
     }
   }
 
-  /// Follows the scan [handle] the engine started when [addingUrl] was
-  /// added, as [start] follows a scan of the site.
-  Future<void> follow(JobHandle handle, {required String addingUrl}) async {
+  /// Follows a scan the engine already runs, as [start] follows its own:
+  /// the one it started when [addingUrl] was added, or, without that, a scan
+  /// of the site found still running.
+  Future<void> follow(JobHandle handle, {String? addingUrl}) async {
     if (state.isBusy) return;
     await _sub?.cancel();
     _sub = null;
