@@ -541,10 +541,20 @@ class TestSidebar:
         tests = {t["name"]: t for t in proj.next()["tests"]}
         assert [n for n, t in tests.items() if t["attention"]] == ["found", "changed"]
         assert tests["new"] == {"path": "tests/new.json", "name": "new", "kind": "page", "journey": False,
-                                "variants": 0, "captures": 1, "ran_at": None, "attention": False,
+                                "variants": 0, "captures": 1, "ran_at": None, "edited": False, "attention": False,
                                 "result": None, "pages": [BASE]}
         ran = (proj.root / "runs" / "clean" / "result.json").stat().st_mtime
         assert tests["clean"]["ran_at"] == ran
+
+    def test_a_test_changed_after_its_run_says_so(self, proj: _Project) -> None:
+        for name in ("same", "changed", "new"):
+            proj.test(name)
+        for name in ("same", "changed"):
+            proj.run(name)
+            ran = (proj.root / "runs" / name / "result.json").stat().st_mtime
+            saved = ran + (5 if name == "changed" else -5)
+            os.utime(proj.root / "tests" / f"{name}.json", (saved, saved))
+        assert [t["name"] for t in proj.next()["tests"] if t["edited"]] == ["changed"]
 
     def test_a_result_counts_what_went_wrong_and_what_waits(self, proj: _Project) -> None:
         proj.test("t")

@@ -168,6 +168,10 @@ final List<(RegExp, String Function(RegExpMatch))> _known = [
         'Save this one under another name.',
   ),
   (
+    RegExp(r"the test's file changed since it was opened"),
+    (_) => 'The test\'s file changed since you opened it, so nothing was saved.',
+  ),
+  (
     RegExp(r'project file not found: (.+)'),
     (m) => 'The project isn\'t at ${m.group(1)} any more. If you moved its folder, open its '
         'project.json from the new place.',

@@ -74,7 +74,7 @@ wrong; **slows** extra steps or waiting; **polish**.
 
 | # | Finding | Sev | Where |
 |---|---|---|---|
-| 5.1 | A saved test can't be opened again to change it; after a finding the only way is to rebuild it, and the old name is refused | blocks | no route; `screens/project_screen.dart:412` builds only new tests |
+| 5.1 (done, step 5) | A saved test can't be opened again to change it; after a finding the only way is to rebuild it, and the old name is refused | blocks | no route; `screens/project_screen.dart:412` builds only new tests |
 | 5.2 | Clicking a chip shows nothing (the variant lands below the fold); chips never show which are already variants; only security chips show their value on hover, though the guide says all do | confuses | `screens/test_builder_screen.dart:1239-1251`, `:144-183`, `docs/user-guide.md:203` |
 | 5.3 | Problems wait until Save and come one at a time in a passing snackbar | confuses | `screens/test_builder_screen.dart:546-573` |
 | 5.4 | The expected outcome vanishes without a word when a variant is added or the value edited | confuses | `screens/test_builder_screen.dart:182`, `:348-353` |

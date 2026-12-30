@@ -17,6 +17,7 @@ class JourneyStep {
     this.list,
     this.itemSelector,
     this.pageSlug,
+    this.savedName,
   });
 
   /// The step as saved, except that a capture's name is filled in on save.
@@ -28,12 +29,16 @@ class JourneyStep {
   final int action;
 
   /// What the element is called on the page, such as a link's text.
-  final String? target;
+  String? target;
 
   /// For a click on a list item: the list, so the step can name this item
   /// ([itemSelector]) or this position ([ListPosition.selector]).
-  final ListPosition? list;
-  final String? itemSelector;
+  ListPosition? list;
+  String? itemSelector;
+
+  /// For a capture: the name it was saved with, which it keeps, so its
+  /// baseline still matches.
+  final String? savedName;
 
   /// For a capture: the page it shows, as it appears in the capture's name.
   final String? pageSlug;
@@ -170,16 +175,21 @@ class _Moment {
 
 /// A journey being built: a test whose flow crosses pages, walked one step at
 /// a time. Captures are named `<journey>-<n>-<page>`, so renaming the journey
-/// renames them.
+/// renames them, all but those of a saved journey.
 class Journey {
   Journey({required this.name});
 
   String name;
+
+  /// What else a saved test holds, such as its viewports: the builder doesn't
+  /// show it, and saving keeps it.
+  Map<String, dynamic> rest = const {};
   final List<JourneyStep> steps = [];
   int _actions = 0;
 
   /// Variants a form's test added, by the action that added its steps, so
-  /// removing those steps removes them too.
+  /// removing those steps removes them too. Those a saved journey came with
+  /// are under 0, and go with the steps they change.
   final Map<int, List<Map<String, dynamic>>> variants = {};
 
   static const maxVariants = 100;
@@ -479,6 +489,7 @@ class Journey {
 
   /// The capture's name: the journey's name, its number, and its page.
   String captureName(JourneyStep capture) =>
+      capture.savedName ??
       fileSafeName('$name-${captureNumber(capture)}-${capture.pageSlug ?? 'page'}');
 
   /// A capture's number: its place among the captures, or the number it
@@ -518,15 +529,95 @@ class Journey {
       ];
 
   /// Removes every step added with [action] and answers them. The start is
-  /// never removed.
+  /// never removed. The variants that change one of them, or need one to
+  /// submit what they change, go too.
   List<JourneyStep> removeAction(int action) {
     final removed = [
       for (final s in steps.skip(1))
         if (s.action == action) s,
     ];
+    if (removed.isEmpty) return removed;
+    final going = _variantsWith(removed);
     steps.removeWhere(removed.contains);
-    if (removed.isNotEmpty) variants.remove(action);
+    variants
+      ..remove(action)
+      ..updateAll((_, kept) => [for (final v in kept) if (!going.contains(v)) v])
+      ..removeWhere((_, kept) => kept.isEmpty);
     return removed;
+  }
+
+  /// How many variants removing [step], with the steps it was added with,
+  /// takes along.
+  int variantsWith(JourneyStep step) => {
+        ...?variants[step.action],
+        ..._variantsWith(addedWith(step)),
+      }.length;
+
+  /// The variants that hold now and wouldn't without [removed].
+  Set<Map<String, dynamic>> _variantsWith(List<JourneyStep> removed) {
+    final left = [for (final s in steps) if (!removed.contains(s)) s];
+    return Set.identity()
+      ..addAll([
+        for (final v in variants.values.expand((v) => v))
+          if (_holds(v, steps) && !_holds(v, left)) v,
+      ]);
+  }
+
+  /// Whether [steps] set everything [variant] changes, and submit it where
+  /// an outcome is expected.
+  static bool _holds(Map<String, dynamic> variant, List<JourneyStep> steps) {
+    for (final kind in ['fill', 'interact']) {
+      for (final e in (variant[kind] as Map? ?? const {}).entries) {
+        final at = steps.indexWhere((s) => s.kind == kind && s.step['selector'] == e.key);
+        if (at < 0) return false;
+        if ((e.value as Map)['expect'] == null) continue;
+        final submitted = steps
+            .skip(at + 1)
+            .takeWhile((s) => s.kind != 'visit')
+            .any((s) => s.kind == 'submit' || s.step['action'] == 'click');
+        if (!submitted) return false;
+      }
+    }
+    return true;
+  }
+
+  /// Puts the steps and variants of [other] in place of these, which can be
+  /// taken back with [undo].
+  void resetTo(Journey other) {
+    record();
+    steps
+      ..clear()
+      ..addAll(other.steps);
+    variants
+      ..clear()
+      ..addAll(other.variants);
+    if (other._actions > _actions) _actions = other._actions;
+  }
+
+  /// Gives the steps of a saved journey the names their pages have for what
+  /// they click and fill, once the walk has shown the pages.
+  void nameSteps() {
+    for (final p in pages) {
+      final shown = p.shown;
+      if (shown == null) continue;
+      for (final s in p.steps) {
+        final selector = s.step['selector'];
+        if (s.target != null || selector == null) continue;
+        for (final cta in shown.ctas) {
+          if (cta.selector != selector && cta.list?.selector != selector) continue;
+          s
+            ..target = cta.label
+            ..list = cta.list
+            ..itemSelector = cta.list == null ? null : cta.selector;
+          break;
+        }
+        for (final f in shown.fields) {
+          if (f.selector != selector) continue;
+          s.target = f.label?.isNotEmpty == true ? f.label : f.name;
+          break;
+        }
+      }
+    }
   }
 
   /// Takes each step's status, and the pages the journey went through, from
@@ -565,6 +656,7 @@ class Journey {
   }
 
   Map<String, dynamic> toTest() => {
+        ...rest,
         'name': name.trim(),
         'flow': flow(),
         if (variantCount > 0) 'variants': [for (final v in variants.values) ...v],
@@ -574,6 +666,7 @@ class Journey {
   /// it.
   Map<String, dynamic> toDraft() => {
         'name': name,
+        if (rest.isNotEmpty) 'rest': rest,
         'actions': _actions,
         'steps': [
           for (final s in steps)
@@ -585,6 +678,7 @@ class Journey {
                 'list': {'selector': l.selector, 'index': l.index, 'count': l.count},
               'item_selector': ?s.itemSelector,
               'page_slug': ?s.pageSlug,
+              'saved_name': ?s.savedName,
               'number': ?s.number,
               'opened': ?s.opened,
             },
@@ -595,7 +689,9 @@ class Journey {
   /// The journey a draft kept. The walk has not run it yet: rebuild it to
   /// see its pages.
   factory Journey.fromDraft(Map<String, dynamic> draft) {
-    final journey = Journey(name: draft['name'] as String).._actions = draft['actions'] as int;
+    final journey = Journey(name: draft['name'] as String)
+      ..rest = draft['rest'] as Map<String, dynamic>? ?? const {}
+      .._actions = draft['actions'] as int;
     for (final raw in (draft['steps'] as List).cast<Map<String, dynamic>>()) {
       final list = raw['list'] as Map<String, dynamic>?;
       journey.steps.add(JourneyStep(
@@ -605,12 +701,42 @@ class Journey {
         list: list == null ? null : ListPosition.fromJson(list),
         itemSelector: raw['item_selector'] as String?,
         pageSlug: raw['page_slug'] as String?,
+        savedName: raw['saved_name'] as String?,
       )
         ..number = raw['number'] as int?
         ..opened = raw['opened'] as String?);
     }
     (draft['variants'] as Map<String, dynamic>).forEach((action, added) =>
         journey.variants[int.parse(action)] = (added as List).cast<Map<String, dynamic>>().toList());
+    return journey;
+  }
+
+  /// The journey saved as [test], with everything in it. Its captures keep
+  /// their names, and one right after a click or a visit goes with it. The
+  /// walk has not run it yet: rebuild it to see its pages.
+  factory Journey.fromTest(Map<String, dynamic> test) {
+    final journey = Journey(name: test['name'] as String)
+      ..rest = {
+        for (final e in test.entries)
+          if (!const {'name', 'flow', 'variants'}.contains(e.key)) e.key: e.value,
+      };
+    final numbered = RegExp('^${RegExp.escape(fileSafeName(journey.name))}-(\\d+)-(.+)\$');
+    for (final raw in (test['flow'] as List).cast<Map<String, dynamic>>()) {
+      final last = journey.steps.lastOrNull;
+      final arrives = last != null &&
+          (last.kind == 'visit' || last.kind == 'submit' || last.step['action'] == 'click');
+      final capture = raw['kind'] == 'capture';
+      final name = capture ? raw['name'] as String : null;
+      final parts = name == null ? null : numbered.firstMatch(name);
+      journey.steps.add(JourneyStep(
+        step: Map.of(raw),
+        action: capture && arrives ? last.action : ++journey._actions,
+        pageSlug: parts?.group(2) ?? name,
+        savedName: name,
+      )..number = parts == null ? null : int.parse(parts.group(1)!));
+    }
+    final variants = (test['variants'] as List? ?? const []).cast<Map<String, dynamic>>();
+    if (variants.isNotEmpty) journey.variants[0] = List.of(variants);
     return journey;
   }
 

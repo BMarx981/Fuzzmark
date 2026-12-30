@@ -261,6 +261,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       _contentUpdated(updated);
       _frame.messenger.showSnackBar(SnackBar(
         content: Text('Removed ${page.path}. Later scans skip it.'),
+        persist: false,
+        duration: noticeTime,
         action: SnackBarAction(label: 'Undo', onPressed: () => _restore([page.url])),
       ));
     } on EngineApiException catch (e) {
@@ -379,6 +381,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
     final scan = pages == null || pages.isEmpty ? 'Scan' : 'Re-scan';
     _frame.messenger.showSnackBar(SnackBar(
       content: Text('Login saved. $scan to reach the pages behind it.'),
+      persist: false,
+      duration: noticeTime,
       action: SnackBarAction(
         label: scan,
         onPressed: () {
@@ -433,6 +437,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           onNewTest: () => _openTestBuilder(page: page),
           onRunTest: _openResults,
           onOpenTest: _openLatest,
+          onEditTest: _editAndRun,
           onStartJourney: () => _openJourneyBuilder(page: page),
           onTestForm: () => _openTestBuilder(page: page, fromForm: true),
         ),
@@ -498,6 +503,100 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
       ),
     );
     _refreshNext();
+  }
+
+  /// Whether a saved test is being read to be changed: a second click on
+  /// Edit then does nothing.
+  bool _openingEdit = false;
+
+  /// Opens the saved test at [testPath] in the builder that made it. Answers
+  /// whether to run it now; a change saved without a run can be taken back.
+  Future<bool> _edit(String testPath) async {
+    if (_openingEdit) return false;
+    _openingEdit = true;
+    final SavedTestFile test;
+    try {
+      test = await ref.read(apiProvider).loadTest(projectPath: _project.path, test: testPath);
+    } catch (e) {
+      _showSnack(plainError(e));
+      return false;
+    } finally {
+      _openingEdit = false;
+    }
+    if (!mounted) return false;
+    final journey = test.journey ||
+        (test.test['flow'] as List).where((s) => (s as Map)['kind'] == 'visit').length > 1;
+    final scan = _project.scan == null
+        ? null
+        : ref.read(savedScanProvider(_project.path)).valueOrNull;
+    var changed = false;
+    var runNow = false;
+    void done({required bool saved, required bool run}) {
+      changed = saved;
+      runNow = run;
+    }
+
+    _frame.messenger.clearSnackBars();
+    await _frame.push(
+      FrameRoute.item(
+        section: () => journey ? FrameSection.journeys : FrameSection.tests,
+        label: 'Edit ${test.name}',
+        help: journey ? HelpTopic.journeyBuilder : HelpTopic.testBuilder,
+        working: true,
+        builder: (_) => journey
+            ? JourneyBuilderScreen(
+                project: _project,
+                startUrl: test.start,
+                edit: test,
+                onEdited: done,
+                pages: {for (final p in scan?.pages ?? const <ScannedPage>[]) p.url: p},
+                onClose: _frame.close,
+                onProjectUpdated: _contentUpdated,
+              )
+            : TestBuilderScreen(
+                project: _project,
+                edit: test,
+                onEdited: done,
+                onClose: _frame.close,
+                onProjectUpdated: _contentUpdated,
+              ),
+      ),
+    );
+    if (!mounted) return false;
+    _refreshNext();
+    if (changed && !runNow) {
+      _frame.messenger
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text('Saved the changes to ${test.name}.'),
+          persist: false,
+          duration: noticeTime,
+          action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_undoEdit(test))),
+        ));
+    }
+    return runNow;
+  }
+
+  /// Puts back the test as it was before its last edit.
+  Future<void> _undoEdit(SavedTestFile test) async {
+    try {
+      final saved = await ref.read(apiProvider).saveTest(
+            projectPath: _project.path,
+            test: test.test,
+            filename: test.path,
+            force: true,
+          );
+      if (!mounted) return;
+      _contentUpdated(saved.project);
+      _showSnack('${test.name} is as it was before.');
+    } catch (e) {
+      _showSnack(plainError(e));
+    }
+  }
+
+  /// Edits a test from a list, and opens its results when it is to run.
+  Future<void> _editAndRun(String testPath) async {
+    if (await _edit(testPath) && mounted) await _openResults(testPath, start: ResultsStart.run);
   }
 
   Future<void> _editSettings() async {
@@ -574,6 +673,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           testPath: testPath,
           start: start,
           attachJobId: attach,
+          onEdit: () => _edit(testPath),
         ),
       ),
     );
@@ -723,15 +823,21 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   /// What was left unsaved, of one [kind] or of both.
   Widget _drafts(WidgetRef ref, [DraftKind? kind]) => DraftsSection(
         drafts: ref.watch(draftsProvider).of(_project.path, kind),
-        onOpen: (d) => d.kind == DraftKind.journey
-            ? _openJourneyBuilder(draft: d)
-            : _openTestBuilder(draft: d),
+        onOpen: (d) => switch (d) {
+          Draft(:final test?) => _editAndRun(test),
+          Draft(kind: DraftKind.journey) => _openJourneyBuilder(draft: d),
+          _ => _openTestBuilder(draft: d),
+        },
         onRemove: (d) {
           final drafts = ref.read(draftsProvider)..drop(d.id);
           _frame.messenger
             ..clearSnackBars()
             ..showSnackBar(SnackBar(
-              content: Text('Threw away the draft of ${d.title}.'),
+              content: Text(d.test == null
+                  ? 'Threw away the draft of ${d.title}.'
+                  : 'Threw away the changes to ${d.title}.'),
+              persist: false,
+              duration: noticeTime,
               action: SnackBarAction(label: 'Undo', onPressed: () => drafts.keep(d)),
             ));
         },
@@ -766,6 +872,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         pages: _pagesByUrl(ref),
         onOpen: _openLatest,
         onRun: run ? _openResults : null,
+        onEdit: run ? _editAndRun : null,
       );
 
   Widget _noTests({bool offered = false}) => FuzzStateCard(

@@ -193,11 +193,20 @@ def _scan(project: Project) -> Optional[dict]:
 
 
 class _TestInfo:
-    def __init__(self, rel: str, test: Test, run: Optional[dict], ran_at: Optional[float]) -> None:
+    def __init__(
+        self,
+        rel: str,
+        test: Test,
+        run: Optional[dict],
+        ran_at: Optional[float],
+        saved_at: Optional[float] = None,
+    ) -> None:
         self.rel = rel
         self.test = test
         self.run = run
         self.ran_at = ran_at
+        self.edited = ran_at is not None and saved_at is not None and saved_at > ran_at
+        """Whether the test's file was written after its latest run."""
 
     @property
     def name(self) -> str:
@@ -292,7 +301,8 @@ def _load_tests(project: Project) -> list[_TestInfo]:
             continue
         run_path = last_run_path(project, resolved)
         run = _read_json(run_path)
-        out.append(_TestInfo(rel, test, run, _modified_at(run_path) if run is not None else None))
+        ran_at = _modified_at(run_path) if run is not None else None
+        out.append(_TestInfo(rel, test, run, ran_at, _modified_at(resolved)))
     return out
 
 
@@ -564,6 +574,7 @@ def next_up(
                 "captures": sum(step.kind == CAPTURE for step in info.test.flow),
                 "pages": _pages_visited(info, index),
                 "ran_at": info.ran_at,
+                "edited": info.edited,
                 "attention": _needs_a_look(results.get(info.rel)),
                 "result": results.get(info.rel),
             }

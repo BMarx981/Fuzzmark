@@ -40,6 +40,7 @@ class ResultsScreen extends ConsumerStatefulWidget {
     required this.testPath,
     this.start = ResultsStart.ready,
     this.attachJobId,
+    this.onEdit,
   });
 
   final FuzzmarkProject project;
@@ -50,6 +51,10 @@ class ResultsScreen extends ConsumerStatefulWidget {
 
   /// A run job already going (one Claude started) to follow instead.
   final String? attachJobId;
+
+  /// Opens the test in its builder, and answers whether to run it on coming
+  /// back.
+  final Future<bool> Function()? onEdit;
 
   @override
   ConsumerState<ResultsScreen> createState() => _ResultsScreenState();
@@ -128,6 +133,10 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
   }
 
   Future<void> _run() => _runs.start(headed: _headed);
+
+  Future<void> _edit() async {
+    if (await widget.onEdit!() && mounted) await _run();
+  }
 
   Future<void> _cancel() => _runs.cancel();
 
@@ -530,6 +539,15 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
         ),
         gap,
       ],
+      if (widget.onEdit != null) ...[
+        TextButton.icon(
+          key: const Key('edit-test'),
+          onPressed: idle ? _edit : null,
+          icon: const Icon(Icons.edit_outlined, size: 16),
+          label: const Text('Edit'),
+        ),
+        gap,
+      ],
       if (latest) ...[
         OutlinedButton(onPressed: _openLatest, child: const Text('Latest results')),
         gap,
@@ -579,21 +597,24 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
     final c = context.fuzz;
     final result = _result;
     final style = FuzzText.caption.copyWith(color: c.textSecondary);
-    final ranAt = result == null || _comparing
+    final latest = result == null || _comparing
         ? null
         : ref
             .watch(nextUpProvider(widget.project.path))
             .valueOrNull
             ?.tests
             .where((t) => t.path == widget.testPath)
-            .firstOrNull
-            ?.ranAt;
+            .firstOrNull;
+    final ranAt = latest?.ranAt;
     return Wrap(
       spacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (data != null) Text(data.size, style: style),
         if (ranAt != null) Text('ran ${agoLabel(ranAt, DateTime.now())}', style: style),
+        if (latest?.edited ?? false)
+          Text('the test has changed since: run it again to see how it does now',
+              key: const Key('edited-since'), style: style.copyWith(color: c.textPrimary)),
         if (_report?.environment case final env?)
           Text('${env.environment} · ${env.host}', style: style),
         RevealPath(

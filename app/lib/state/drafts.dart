@@ -18,6 +18,7 @@ class Draft {
     required this.data,
     required this.at,
     this.form,
+    this.test,
     this.secrets = const [],
   });
 
@@ -31,6 +32,9 @@ class Draft {
 
   /// The selector of the form a test was started from, if it was.
   final String? form;
+
+  /// The project path of the saved test it changes; null for a new one.
+  final String? test;
 
   /// What the builder held, in its own terms.
   final Map<String, dynamic> data;
@@ -47,6 +51,7 @@ class Draft {
         'title': title,
         'page': page,
         'form': ?form,
+        'test': ?test,
         'at': at.toIso8601String(),
         'data': _withoutSecrets(data),
       };
@@ -84,6 +89,7 @@ class Draft {
         title: title,
         page: page,
         form: json['form'] as String?,
+        test: json['test'] as String?,
         data: data,
         at: at,
       );
@@ -117,11 +123,19 @@ class Drafts extends ChangeNotifier {
           if (d.projectPath == projectPath && (kind == null || d.kind == kind)) d,
       ];
 
-  /// The latest test draft on [page]: the one started from [form], or with
-  /// [anyForm] one started from any form.
+  /// The id of the draft of changes to the saved test at [testPath].
+  static String editId(String projectPath, String testPath) => 'edit-$projectPath-$testPath';
+
+  /// The changes to the saved test at [testPath] left before they were saved.
+  Draft? editOf(String projectPath, String testPath) =>
+      of(projectPath).where((d) => d.id == editId(projectPath, testPath)).firstOrNull;
+
+  /// The latest draft of a new test on [page]: the one started from [form],
+  /// or with [anyForm] one started from any form.
   Draft? testOn(String projectPath, String page, {String? form, bool anyForm = false}) =>
       of(projectPath, DraftKind.test)
           .where((d) =>
+              d.test == null &&
               d.page == page &&
               (form != null ? d.form == form : !anyForm || d.form != null))
           .firstOrNull;

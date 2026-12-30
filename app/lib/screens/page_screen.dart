@@ -20,6 +20,7 @@ class PageScreen extends ConsumerWidget {
     required this.onNewTest,
     required this.onRunTest,
     required this.onOpenTest,
+    this.onEditTest,
     this.onStartJourney,
     this.onTestForm,
   });
@@ -35,6 +36,9 @@ class PageScreen extends ConsumerWidget {
 
   /// Opens a test's latest result.
   final ValueChanged<String> onOpenTest;
+
+  /// Opens a test in its builder.
+  final ValueChanged<String>? onEditTest;
 
   /// Opens the journey builder with a walk that starts on this page.
   final VoidCallback? onStartJourney;
@@ -170,6 +174,7 @@ class PageScreen extends ConsumerWidget {
             facts: ref.watch(nextUpProvider(projectPath)).valueOrNull?.tests,
             onOpen: onOpenTest,
             onRun: onRunTest,
+            onEdit: onEditTest,
             pages: pages,
           ),
         ],

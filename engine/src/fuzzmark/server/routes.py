@@ -8,6 +8,7 @@ serializes the response.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -77,7 +78,7 @@ from ..project.start import normalize_start_url, saved_scan_at, start_project, s
 from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
 from ..next_up import LIMIT as NEXT_UP_LIMIT
-from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, last_run_path, next_up
+from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, is_journey, last_run_path, next_up
 from ..report import Report, render_report
 from ..verdicts import private_dir, remember_report
 from ..scanner import (
@@ -1161,6 +1162,36 @@ def _suggest_worker(
     }
 
 
+def _file_version(path: Path) -> str:
+    """What a file holds, as a short text that changes when it does."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _projects_tests_load(payload: dict) -> dict:
+    """A saved test, to change it in its builder.
+
+    `test` is the project-relative test path. Answers with the test as
+    saving would write it, whether it is a `journey`, and the `version` of
+    its file, which saving takes to refuse a file changed since.
+    """
+    project = _load_project(_require_str(payload, "path"))
+    test_rel = _require_str(payload, "test")
+    test_path = _resolve_project_relative(project, test_rel, "test")
+    if not test_path.exists():
+        raise RouteError(400, f"test file not found: {test_path}")
+    try:
+        version = _file_version(test_path)
+        test = load_test(test_path)
+    except (ValueError, OSError) as exc:
+        raise RouteError(400, f"invalid test: {exc}") from exc
+    return {
+        "test": test.to_dict(),
+        "test_path": test_rel,
+        "journey": is_journey(test),
+        "version": version,
+    }
+
+
 def _projects_tests_save(payload: dict) -> dict:
     """Persist a Test JSON file under the project and link it into the manifest.
 
@@ -1171,7 +1202,8 @@ def _projects_tests_save(payload: dict) -> dict:
     form the run route takes) beside the absolute `test_path`.
 
     A test that would share a baseline file with another test in the project
-    answers 409; with `force`, the file it replaces does not count.
+    answers 409; with `force`, the file it replaces does not count. With the
+    `version` the test was loaded at, a file changed since answers 412.
     """
     path = _require_str(payload, "path")
     test_raw = payload.get("test")
@@ -1199,6 +1231,9 @@ def _projects_tests_save(payload: dict) -> dict:
     target = project_file.parent / filename
     if target.exists() and not overwrite:
         raise RouteError(400, f"refusing to overwrite existing file: {target}")
+    version = payload.get("version")
+    if version is not None and target.exists() and _file_version(target) != version:
+        raise RouteError(412, f"the test's file changed since it was opened: {target}")
     _refuse_shared_baselines(
         _load_project(path), baseline_keys(validated), validated.name, exclude_path=target
     )
@@ -2052,6 +2087,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/pages/restore"): _projects_pages_restore,
     ("POST", "/api/projects/pages/add"): _projects_pages_add,
     ("POST", "/api/projects/journey-ideas"): _projects_journey_ideas,
+    ("POST", "/api/projects/tests/load"): _projects_tests_load,
     ("POST", "/api/projects/tests/save"): _projects_tests_save,
     ("POST", "/api/projects/tests/list"): _projects_tests_list,
     ("POST", "/api/projects/tests/report"): _projects_tests_report,

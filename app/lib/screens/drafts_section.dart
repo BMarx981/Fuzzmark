@@ -4,8 +4,8 @@ import '../state/drafts.dart';
 import '../theme/fuzzmark_tokens.dart';
 import 'project_sidebar.dart';
 
-/// Tests and journeys left before they were saved, each a click from where
-/// it was left. Nothing shows when there are none.
+/// Tests and journeys left before they were saved, and changes to saved ones,
+/// each a click from where it was left. Nothing shows when there are none.
 class DraftsSection extends StatelessWidget {
   const DraftsSection({
     super.key,
@@ -63,7 +63,7 @@ class DraftsSection extends StatelessWidget {
                   TextSpan(children: [
                     TextSpan(text: d.title, style: FuzzText.body.copyWith(color: c.textPrimary)),
                     TextSpan(
-                      text: '   not saved yet · ${agoLabel(d.at, now)}',
+                      text: '   ${d.test == null ? '' : 'changes '}not saved yet · ${agoLabel(d.at, now)}',
                       style: FuzzText.caption.copyWith(color: c.textMuted),
                     ),
                   ]),
@@ -73,7 +73,7 @@ class DraftsSection extends StatelessWidget {
               ),
               TextButton(onPressed: () => onOpen(d), child: const Text('Continue')),
               IconButton(
-                tooltip: 'Throw away this draft',
+                tooltip: d.test == null ? 'Throw away this draft' : 'Throw away these changes',
                 visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.close, size: 16, color: c.textMuted),
                 onPressed: () => onRemove(d),

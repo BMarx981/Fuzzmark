@@ -719,6 +719,83 @@ class TestTestsSaveRoute:
         assert excinfo.value.status == 400
 
 
+class TestTestsLoadRoute:
+    """Opening a saved test to change it, and saving it over itself."""
+
+    def _saved(self, tmp_path: Path, **extra) -> tuple[str, dict]:
+        path = str(tmp_path / "project.json")
+        dispatch("POST", "/api/projects/init", {"path": path, "name": "demo", "base_url": "http://x/"})
+        test = {
+            "name": "contact",
+            "flow": [
+                {"kind": "visit", "url": "http://x/contact"},
+                {"kind": "fill", "selector": "#name", "value": "Ada", "unique": True},
+                {"kind": "interact", "selector": "#send", "action": "click"},
+                {"kind": "expect", "check": "text_visible", "text": "Thanks", "timeout_s": 9.0},
+                {"kind": "capture", "name": "contact-after-submit", "mask_selectors": [".time"]},
+            ],
+            "viewports": [{"name": "phone", "width": 390, "height": 844}],
+            "novalidate": True,
+            "variants": [{"id": "name-blank", "fill": {"#name": {"value": "", "expect": "rejected"}}}],
+            **extra,
+        }
+        dispatch("POST", "/api/projects/tests/save", {"path": path, "test": test})
+        return path, test
+
+    def _load(self, path: str, test: str = "tests/contact.json") -> dict:
+        return dispatch("POST", "/api/projects/tests/load", {"path": path, "test": test})
+
+    def test_answers_with_all_the_test_holds(self, tmp_path: Path) -> None:
+        path, test = self._saved(tmp_path)
+        body = self._load(path)
+        assert body["test"] == test
+        assert body["test_path"] == "tests/contact.json"
+        assert body["journey"] is False
+
+    def test_says_a_journey_is_one(self, tmp_path: Path) -> None:
+        path, _ = self._saved(tmp_path, variants=None, flow=[
+            {"kind": "visit", "url": "http://x/"},
+            {"kind": "capture", "name": "contact-1-home"},
+        ])
+        assert self._load(path)["journey"] is True
+
+    def test_saving_over_itself_keeps_the_file_and_its_place(self, tmp_path: Path) -> None:
+        path, test = self._saved(tmp_path)
+        loaded = self._load(path)
+        loaded["test"]["flow"][1]["value"] = "Grace"
+        body = dispatch("POST", "/api/projects/tests/save", {
+            "path": path, "test": loaded["test"], "filename": loaded["test_path"],
+            "force": True, "version": loaded["version"],
+        })
+        assert body["tests"] == ["tests/contact.json"]
+        again = self._load(path)
+        assert again["test"]["flow"][1]["value"] == "Grace"
+        assert again["version"] != loaded["version"]
+
+    def test_a_file_changed_since_is_not_written_over(self, tmp_path: Path) -> None:
+        path, test = self._saved(tmp_path)
+        loaded = self._load(path)
+        file = tmp_path / "tests" / "contact.json"
+        file.write_text(json.dumps({**test, "novalidate": False}), encoding="utf-8")
+        body = {"path": path, "test": loaded["test"], "filename": loaded["test_path"], "force": True}
+        with pytest.raises(RouteError) as excinfo:
+            dispatch("POST", "/api/projects/tests/save", {**body, "version": loaded["version"]})
+        assert excinfo.value.status == 412
+        assert json.loads(file.read_text(encoding="utf-8"))["novalidate"] is False
+        dispatch("POST", "/api/projects/tests/save", body)
+        assert json.loads(file.read_text(encoding="utf-8"))["novalidate"] is True
+
+    def test_a_test_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
+        path, _ = self._saved(tmp_path)
+        (tmp_path / "tests" / "contact.json").write_text("{", encoding="utf-8")
+        for test, why in (("tests/contact.json", "invalid test"), ("tests/gone.json", "not found"),
+                          ("../elsewhere.json", "inside the project")):
+            with pytest.raises(RouteError) as excinfo:
+                self._load(path, test)
+            assert excinfo.value.status == 400
+            assert why in excinfo.value.message
+
+
 class TestTestsRunRoute:
     def _project_with_test(self, tmp_path: Path) -> tuple[str, str]:
         path = str(tmp_path / "project.json")

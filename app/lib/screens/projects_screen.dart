@@ -183,6 +183,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
       ..clearSnackBars()
       ..showSnackBar(SnackBar(
         content: Text('Took ${_summaries[path]?.name ?? path} off the list. Its folder is untouched.'),
+        persist: false,
+        duration: noticeTime,
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () async {

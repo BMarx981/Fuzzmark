@@ -21,6 +21,7 @@ import 'journey_filmstrip.dart';
 import 'page_picture.dart';
 import 'page_thumb.dart';
 import 'project_frame.dart';
+import 'saved_test_edit.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
 import 'undo_keys.dart';
 
@@ -43,8 +44,18 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
     this.returnLabel = 'Back to project',
     this.idea,
     this.draft,
+    this.edit,
+    this.onEdited,
     this.pages = const {},
   });
+
+  /// The saved journey to change: the builder opens with its steps, or with
+  /// the changes to them left unsaved, replays them, and saves over it.
+  final SavedTestFile? edit;
+
+  /// Called as an edit closes the builder: whether it saved a change, and
+  /// whether to run the journey now.
+  final void Function({required bool saved, required bool run})? onEdited;
 
   /// The scan's pages by URL, for the pictures of pages the links lead to.
   final PagesByUrl pages;
@@ -95,17 +106,37 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
 
   late final FuzzmarkApi _api = ref.read(apiProvider);
   late final Drafts _drafts = ref.read(draftsProvider);
-  late final Journey _journey = switch ((widget.draft, widget.idea)) {
-    (final draft?, _) => Journey.fromDraft(draft.data),
-    (_, final idea?) => Journey.fromIdea(idea),
+  late final Journey _journey = switch ((_left, widget.edit, widget.idea)) {
+    (final draft?, _, _) => Journey.fromDraft(draft.data),
+    (_, final edit?, _) => Journey.fromTest(edit.test),
+    (_, _, final idea?) => Journey.fromIdea(idea),
     _ => Journey(name: defaultJourneyName(widget.startUrl)),
   };
-  late final String _draftId =
-      widget.draft?.id ?? 'journey-${DateTime.now().microsecondsSinceEpoch}';
+
+  /// What was left unsaved: a new journey, or changes to the saved one.
+  late final Draft? _left = switch (widget.edit) {
+    final edit? => _drafts.editOf(widget.project.path, edit.path),
+    null => widget.draft,
+  };
+  late final String _draftId = switch (widget.edit) {
+    final edit? => Drafts.editId(widget.project.path, edit.path),
+    null => _left?.id ?? 'journey-${DateTime.now().microsecondsSinceEpoch}',
+  };
+
+  bool get _editing => widget.edit != null;
+
+  /// What the saved journey's file held when these changes to it began.
+  late String? _version = _left?.data['version'] as String? ?? widget.edit?.version;
+
+  /// Whether to say the changes left unsaved were brought back.
+  late bool _resumed = _editing && _left != null;
 
   /// The journey as the builder opened it, before the user changed anything,
   /// and as last looked at: only a changed journey is kept as a draft.
-  late String? _untouched = widget.draft == null ? null : '';
+  late String? _untouched = switch (widget.edit) {
+    final edit? => jsonEncode(Journey.fromTest(edit.test).toTest()),
+    null => _left == null ? null : '',
+  };
   String? _seen;
   late final TextEditingController _name = TextEditingController(text: _journey.name);
   final TextEditingController _filter = TextEditingController();
@@ -162,6 +193,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   /// as it was opened needs none.
   void _keepDraft() {
     if (_busy != null || _saving || _saved || _journey.steps.isEmpty) return;
+    // A saved test may type a password, which is never written to disk here.
+    if (_journey.steps.any((s) => s.error?.contains('is a password field') ?? false)) return;
     final now = jsonEncode(_journey.toTest());
     if (now == _seen) return;
     _seen = now;
@@ -177,7 +210,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       projectPath: widget.project.path,
       title: _journey.name.isEmpty ? defaultJourneyName(start) : _journey.name,
       page: start,
-      data: _journey.toDraft(),
+      test: widget.edit?.path,
+      data: {..._journey.toDraft(), 'version': ?_version},
       at: DateTime.now(),
     ));
   }
@@ -223,7 +257,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   }
 
   Future<void> _start() {
-    if (widget.idea != null || widget.draft != null) {
+    if (widget.idea != null || _left != null || _editing) {
       return _run('Walking the journey', () async {
         await _rebuild();
       });
@@ -263,7 +297,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     }
     _journey
       ..applyReplay(state.replayed)
-      ..show(state.page);
+      ..show(state.page)
+      ..nameSteps();
     _page = state.page;
     if (_journey.failedAt case final failed?) {
       final step = _journey.steps[failed];
@@ -863,7 +898,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
         step: s,
         title: describeStep(s, start: identical(s, _journey.steps.first)),
         removes: _journey.addedWith(s),
-        variants: _journey.variants[s.action]?.length ?? 0,
+        variants: _journey.variantsWith(s),
       ),
     );
     if (edit == null || !mounted) return;
@@ -882,6 +917,59 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     setState(() => _journey
       ..record()
       ..steps.remove(capture));
+  }
+
+  bool get _changed => _seen != null && _seen != _untouched;
+
+  /// Puts the saved journey back as it is in its file. Undo brings the
+  /// changes back.
+  Future<void> _startOver() async {
+    final before = _journey.walked;
+    _journey.resetTo(Journey.fromTest(widget.edit!.test));
+    _version = widget.edit!.version;
+    _resumed = false;
+    _selected = null;
+    await _replayFrom(before);
+  }
+
+  /// Saves the changes over the journey they were made to. It keeps its name
+  /// and its captures', so its baselines still match.
+  Future<void> _saveEdit({bool run = false}) async {
+    if (!_changed) {
+      widget.onEdited?.call(saved: false, run: run);
+      widget.onClose();
+      return;
+    }
+    if (_journey.saveProblem() case final problem?) {
+      setState(() => _error = problem);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final saved = await saveOver(
+        context,
+        _api,
+        projectPath: widget.project.path,
+        opened: widget.edit!,
+        version: _version,
+        test: _journey.toTest(),
+      );
+      if (saved == null) return;
+      _saved = true;
+      _drafts.drop(_draftId);
+      if (!mounted) return;
+      widget.onProjectUpdated(saved.project);
+      setState(() => _saving = false);
+      widget.onEdited?.call(saved: true, run: run);
+      widget.onClose();
+    } catch (e) {
+      if (mounted) setState(() => _error = rawError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _save() async {
@@ -937,6 +1025,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
+    final idle = _busy == null && !_saving && !_isRecording && _page != null;
     return LeaveGuard(
       reason: _saving ? 'Saving the journey. This takes a moment.' : null,
       child: Scaffold(
@@ -946,15 +1035,29 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
           children: [
             ScreenHeaderBar(
               header: ScreenHeader(
-                title: widget.idea == null
-                    ? 'New journey: ${_journey.name}'
-                    : 'Journey idea: ${widget.idea!.title}',
+                title: switch ((widget.edit, widget.idea)) {
+                  (final edit?, _) => 'Edit: ${edit.name}',
+                  (_, final idea?) => 'Journey idea: ${idea.title}',
+                  _ => 'New journey: ${_journey.name}',
+                },
                 actions: [
+                  if (_editing) ...[
+                    OutlinedButton.icon(
+                      key: const Key('save-and-run'),
+                      onPressed: idle ? () => _saveEdit(run: true) : null,
+                      icon: const Icon(Icons.play_arrow, size: 18),
+                      label: Text(_changed ? 'Save and run' : 'Run'),
+                    ),
+                    const SizedBox(width: FuzzSpace.sm),
+                  ],
                   FilledButton.icon(
-                    onPressed:
-                        _busy != null || _saving || _isRecording || _page == null ? null : _save,
+                    onPressed: !idle || (_editing && !_changed)
+                        ? null
+                        : _editing
+                            ? _saveEdit
+                            : _save,
                     icon: const Icon(Icons.save_outlined, size: 18),
-                    label: const Text('Save'),
+                    label: Text(_editing ? 'Save changes' : 'Save'),
                   ),
                 ],
               ),
@@ -1009,9 +1112,10 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
           const SizedBox(height: 6),
           TextField(
             controller: _name,
-            decoration: const InputDecoration(
+            enabled: !_editing,
+            decoration: InputDecoration(
               labelText: 'Journey name',
-              helperText: 'Names its captures too',
+              helperText: _editing ? 'Kept, as its baselines go by it' : 'Names its captures too',
               isDense: true,
             ),
             inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
@@ -1119,6 +1223,21 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                   _canGoOn ? _startRecording : null),
             ],
           ),
+          if (_resumed && _changed)
+            Row(
+              key: const Key('resumed-note'),
+              children: [
+                Expanded(
+                  child: Text('Picked up where you left off. These changes aren\'t saved yet.',
+                      style: FuzzText.caption.copyWith(color: c.textSecondary)),
+                ),
+                TextButton(
+                  key: const Key('start-over'),
+                  onPressed: _canChange ? () => unawaited(_startOver()) : null,
+                  child: const Text('Start over'),
+                ),
+              ],
+            ),
           if (_journey.variantCount > 0)
             Padding(
               key: const Key('journey-variants'),
@@ -2067,9 +2186,15 @@ class _StepEditDialog extends StatefulWidget {
 
   /// What else goes when the step is removed; null when it goes alone.
   String? get _alsoRemoved {
-    if (removes.length < 2) return null;
     final captures = removes.where((s) => s.isCapture).length;
-    if (_runs < 2) return 'Removing it also removes the capture of the page it leads to.';
+    if (_runs < 2) {
+      final also = [
+        if (captures > 0) 'the capture of the page it leads to',
+        if (variants > 0)
+          variants == 1 ? 'the variant that needs it' : 'the $variants variants that need it',
+      ];
+      return also.isEmpty ? null : 'Removing it also removes ${also.join(' and ')}.';
+    }
     final what = [
       'its $_runs steps',
       if (captures > 0) 'its capture',

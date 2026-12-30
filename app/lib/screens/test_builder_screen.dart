@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../api/errors.dart';
 import '../state/drafts.dart';
+import '../state/journey.dart' show JourneyStep, describeStep;
 import '../state/providers.dart';
+import '../state/test_edit.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
@@ -16,6 +18,7 @@ import 'form_choice_dialog.dart';
 import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'project_sidebar.dart' show pathOf;
+import 'saved_test_edit.dart';
 import 'undo_keys.dart';
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
@@ -30,9 +33,19 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
     this.startFromForm = false,
     this.startForm,
     this.draft,
+    this.edit,
+    this.onEdited,
   });
 
   final FuzzmarkProject project;
+
+  /// The saved test to change: the builder opens on its page with all it
+  /// holds, carrying on from changes left unsaved, and saves over it.
+  final SavedTestFile? edit;
+
+  /// Called as an edit closes the builder: whether it saved a change, and
+  /// whether to run the test now.
+  final void Function({required bool saved, required bool run})? onEdited;
 
   /// Starts from the engine's starter test for the form on
   /// [initialPageUrl]: a draft of values, the submit, and variants, which
@@ -141,10 +154,30 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
 
   bool _saved = false;
 
+  /// The saved test being changed, laid out over its page; null for a new
+  /// test and until the page has been read.
+  TestEdit? _edit;
+
+  /// The places of its steps the user removed, of those the builder has no
+  /// control for.
+  final Set<int> _removed = {};
+
+  /// The wait after filling, in seconds, as typed.
+  final TextEditingController _wait = TextEditingController();
+
+  bool get _editing => widget.edit != null;
+
+  /// What the test's file held when these changes to it began.
+  late String? _version = widget.edit?.version;
+
   @override
   void initState() {
     super.initState();
-    _loadPages();
+    if (_editing) {
+      _openSaved();
+    } else {
+      _loadPages();
+    }
   }
 
   @override
@@ -167,8 +200,14 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             'outcome': _expectOutcome,
             'value': _expectValue,
           },
-        'checks': [for (final c in _checks) {'check': c.check, 'input': c.input.text}],
+        'checks': [
+          for (final c in _checks) {'check': c.check, 'input': c.input.text, 'at': ?c.at},
+        ],
         'variants': [for (final v in _variants) v.toJson()],
+        if (_editing) ...{
+          'removed': _removed.toList()..sort(),
+          'wait': _wait.text.trim(),
+        },
       };
 
   /// Sets everything [snapshot] holds. What belongs to a field, button, or
@@ -217,14 +256,20 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         for (final raw in (snapshot['checks'] as List).cast<Map>())
           _CheckDraft()
             ..check = raw['check'] as String
+            ..at = raw['at'] as int?
             ..input.text = raw['input'] as String,
       ]);
+    _removed
+      ..clear()
+      ..addAll((snapshot['removed'] as List? ?? const []).cast<int>());
+    final wait = snapshot['wait'] as String? ?? '';
+    if (_wait.text.trim() != wait) _wait.text = wait;
     for (final v in _variants) {
       v.value.dispose();
     }
     _variants.clear();
     for (final raw in (snapshot['variants'] as List).cast<Map>()) {
-      if (fields.contains(raw['selector'])) {
+      if (raw['kind'] == _kept || fields.contains(raw['selector'])) {
         _variants.add(_VariantDraft.fromJson(raw.cast<String, dynamic>()));
       } else {
         left++;
@@ -261,7 +306,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
 
   bool get _changed => _seen != null && _seenText != jsonEncode(_untouched);
 
-  String _draftId(ScannedPage page) =>
+  String _draftId(ScannedPage page) => switch (widget.edit) {
+        final edit? => Drafts.editId(widget.project.path, edit.path),
+        null => _newDraftId(page),
+      };
+
+  String _newDraftId(ScannedPage page) =>
       'test-${widget.project.path}-${page.url}-${_starter?.form ?? ''}';
 
   void _keepDraft() {
@@ -275,10 +325,16 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       id: _draftId(page),
       kind: DraftKind.test,
       projectPath: widget.project.path,
-      title: _starter?.name ?? _defaultName(page),
+      title: widget.edit?.name ?? _starter?.name ?? _defaultName(page),
       page: page.url,
       form: _starter?.form,
-      data: {..._seen!, 'from': _untouched, 'starter': ?_starter?.toJson()},
+      test: widget.edit?.path,
+      data: {
+        ..._seen!,
+        'from': _untouched,
+        'starter': ?_starter?.toJson(),
+        'version': ?_version,
+      },
       at: DateTime.now(),
       secrets: [for (final f in _fields) if (f.type == 'password') f.selector],
     ));
@@ -306,6 +362,127 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     _look(now, jsonEncode(now));
   }
 
+  /// Takes the saved test as it opened, and any changes to it left unsaved.
+  void _beginEdit() {
+    final edit = widget.edit!;
+    _past.clear();
+    _future.clear();
+    _typed = null;
+    _applySaved();
+    final untouched = _untouched = _snapshot();
+    final draft = _drafts.editOf(widget.project.path, edit.path);
+    _resumed = draft != null;
+    if (draft != null) {
+      _version = draft.data['version'] as String?;
+      _apply(_onto(untouched, draft.data, sameFile: _version == edit.version));
+    }
+    final now = _snapshot();
+    _look(now, jsonEncode(now));
+  }
+
+  /// The changes [left] unsaved, to go on top of the test as [saved]. A
+  /// password is never written to disk, so one missing from both what was
+  /// left and what it was left from is as saved. When the file has changed
+  /// since, places in its flow no longer say anything.
+  Map<String, dynamic> _onto(Map<String, dynamic> saved, Map<String, dynamic> left,
+      {required bool sameFile}) {
+    final was = (left['from'] as Map)['values'] as Map;
+    final values = {...left['values'] as Map};
+    for (final f in _fields) {
+      final value = (saved['values'] as Map)[f.selector];
+      if (f.type == 'password' && value != null && !was.containsKey(f.selector)) {
+        values.putIfAbsent(f.selector, () => value);
+      }
+    }
+    return {
+      ...left,
+      'values': values,
+      if (!sameFile) ...{
+        'removed': const <int>[],
+        'checks': [
+          for (final (i, c) in (left['checks'] as List).cast<Map>().indexed)
+            {
+              'check': c['check'],
+              'input': c['input'],
+              'at': ?(c['at'] == null ? null : _edit!.checks.elementAtOrNull(i)),
+            },
+        ],
+      },
+    };
+  }
+
+  /// Sets everything the saved test holds that the builder has a control
+  /// for. A button the scan doesn't list is added to those it does, and a
+  /// variant that can't be shown is kept as it is.
+  void _applySaved() {
+    final edit = _edit = TestEdit(widget.edit!.test, fields: _fields);
+    final bySelector = {for (final f in _fields) f.selector: f};
+    _novalidate = edit.test['novalidate'] == true;
+    for (final MapEntry(key: i, value: selector) in edit.fieldAt.entries) {
+      final step = edit.flow[i];
+      switch (step['action']) {
+        case null:
+          _values[selector]!.text = '${step['value'] ?? ''}';
+          if (step['unique'] == true) _unique.add(selector);
+          if (step['expect'] case final String outcome) _setExpect(selector, outcome);
+        case 'select_option':
+          _selects[selector] = '${step['value']}';
+        case final action:
+          _toggles[selector] = '$action';
+      }
+    }
+    for (final selector in edit.clickAt.values) {
+      _offerClick(selector, null);
+      _selectedCtas.add(selector);
+    }
+    for (final i in edit.checks) {
+      final step = edit.flow[i];
+      final check = step['check'] as String;
+      _checks.add(_CheckDraft()
+        ..check = check
+        ..at = i
+        ..input.text = '${step[_checkInputKey[check]] ?? ''}');
+    }
+    if (edit.waitAt case final i?) {
+      final seconds = edit.flow[i]['seconds'] as num;
+      _wait.text = '${seconds == seconds.roundToDouble() ? seconds.round() : seconds}';
+    }
+    for (final v in edit.variants) {
+      _variants.add(_shownVariant(v, bySelector) ?? _VariantDraft.kept(v));
+    }
+  }
+
+  /// [variant] as the builder shows one: another value for one field here.
+  _VariantDraft? _shownVariant(
+      Map<String, dynamic> variant, Map<String, ExtractedField> bySelector) {
+    final fill = (variant['fill'] as Map? ?? const {}).cast<String, dynamic>();
+    final interact = (variant['interact'] as Map? ?? const {}).cast<String, dynamic>();
+    if (fill.length + interact.length != 1) return null;
+    final MapEntry(key: selector, value: raw) = [...fill.entries, ...interact.entries].single;
+    final field = bySelector[selector];
+    if (field == null || !_edit!.fieldAt.containsValue(selector)) return null;
+    final kind = fill.isNotEmpty ? _fill : _choiceKind(field);
+    final value = (raw as Map)[_overrideKey[kind] ?? 'value'];
+    if (kind == null || value is! String) return null;
+    return _VariantDraft(
+      id: variant['id'] as String,
+      selector: selector,
+      value: value,
+      expect: raw['expect'] as String?,
+      kind: kind,
+      group: kind == _radio ? _groupKey(field) : null,
+    );
+  }
+
+  /// Takes the saved test's step at [i] out, and the variants that change it.
+  void _removeKept(int i) {
+    _removed.add(i);
+    final selector = _edit!.flow[i]['selector'];
+    for (final v in [..._variants]) {
+      if (v.changes(selector)) _removeVariant(v);
+    }
+  }
+
   bool get _canUndo => _seen != null && !_extracting && !_saving;
 
   @override
@@ -325,11 +502,15 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   }
 
   /// Puts the test back as the page opens it. Undo brings the work back.
-  void _startOver() => setState(() => _apply(_untouched!));
+  void _startOver() => setState(() {
+        _version = widget.edit?.version;
+        _apply(_untouched!);
+      });
 
   @override
   void dispose() {
     _pagesScroll.dispose();
+    _wait.dispose();
     for (final c in _values.values) {
       c.dispose();
     }
@@ -506,9 +687,23 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         if (selected == v.value.text) {
           return 'Variant ${v.id} chooses the radio the control selects: choose another';
         }
+      case _kept:
+        for (final selector in v.selectors) {
+          if (!_sets(selector)) {
+            return 'Variant ${v.id} changes $selector, which the test no longer sets: '
+                'set it again, or remove the variant';
+          }
+        }
     }
     return null;
   }
+
+  /// Whether the saved test, as it stands, still sets [selector].
+  bool _sets(String selector) =>
+      _toggles.containsKey(selector) ||
+      _selects.containsKey(selector) ||
+      _filledFields().containsKey(selector) ||
+      _edit!.kept.any((i) => !_removed.contains(i) && _edit!.flow[i]['selector'] == selector);
 
   bool _offers(String selector, String value) =>
       _fields
@@ -521,7 +716,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   /// The test's `variants`: a fill override, or an interact override under
   /// the flow step's selector, which for a radio is the radio the control
   /// selects.
-  Map<String, Object> _variantJson(_VariantDraft v) {
+  Map<String, dynamic> _variantJson(_VariantDraft v) {
+    if (v.raw case final raw?) return raw;
     final override = {
       _overrideKey[v.kind] ?? 'value': v.value.text,
       if (v.expect != null) 'expect': v.expect!,
@@ -589,6 +785,30 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     } finally {
       if (mounted) setState(() => _loadingPages = false);
     }
+  }
+
+  /// Reads the saved test's page. Without a scan its buttons are read from
+  /// the page itself.
+  Future<void> _openSaved() async {
+    final url = widget.edit!.start;
+    setState(() {
+      _loadingPages = true;
+      _error = null;
+    });
+    var pages = const <ScannedPage>[];
+    try {
+      pages = await ref.read(apiProvider).listScannedPages(widget.project.path);
+    } on EngineApiException {
+      pages = const [];
+    } catch (e) {
+      _setError(rawError(e));
+      if (mounted) setState(() => _loadingPages = false);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _loadingPages = false);
+    await _pickPage(pages.where((p) => p.url == url).firstOrNull ??
+        ScannedPage(url: url, depth: 0, title: null, error: null, ctas: const []));
   }
 
   void _startOnInitialPage(List<ScannedPage> pages) {
@@ -676,6 +896,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           _values[f.selector] = TextEditingController();
         }
       });
+      if (_editing) {
+        super.setState(_beginEdit);
+        return;
+      }
       final fromForm =
           draft == null && widget.startFromForm && page.url == widget.initialPageUrl;
       final left = draft ??
@@ -691,7 +915,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     } finally {
       if (mounted) {
         super.setState(() {
-          if (_seen == null && (_fields.isNotEmpty || _ctas.isNotEmpty)) _begin();
+          if (!_editing && _seen == null && (_fields.isNotEmpty || _ctas.isNotEmpty)) _begin();
           _extracting = false;
         });
       }
@@ -731,14 +955,17 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
 
   /// Lists [draft]'s submit button when the scan's buttons and links don't.
   void _offerSubmit(StarterTest draft) {
-    final selector = draft.submitSelector;
-    if (selector == null || _ctas.any((c) => c.selector == selector)) return;
+    if (draft.submitSelector case final selector?) _offerClick(selector, draft.submitLabel);
+  }
+
+  void _offerClick(String selector, String? label) {
+    if (_ctas.any((c) => c.selector == selector)) return;
     _ctas = [
       ..._ctas,
       ExtractedCta(
         selector: selector,
         kind: 'button',
-        label: draft.submitLabel,
+        label: label,
         href: null,
         disabled: false,
       ),
@@ -793,38 +1020,134 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   /// How many submits a run of the test as it stands makes.
   int get _submits => 1 + _variants.length;
 
+  /// Why the test can't be saved as it stands; null when it can.
+  String? _saveProblem() {
+    final clicks = _selectedCtas.isNotEmpty || (_edit?.keepsClick(_removed) ?? false);
+    if (_variants.isNotEmpty && !clicks) {
+      return 'Variants are judged after a submit: '
+          'pick the form\'s submit button under Buttons and links';
+    }
+    if (_expectSelector != null && !clicks) {
+      return 'An expected outcome is judged after a submit: '
+          'pick the form\'s submit button under Buttons and links';
+    }
+    if (_checks.any((c) => c.toStep() == null)) {
+      return 'Fill in every check, or remove the empty one';
+    }
+    return _variants.map(_choiceProblem).nonNulls.firstOrNull;
+  }
+
+  /// The step each field the test sets gets, by selector.
+  Map<String, Map<String, dynamic>> _fieldSteps() {
+    final filled = _filledFields();
+    return {
+      for (final f in _fields)
+        if (_toggles[f.selector] case final action?)
+          f.selector: {'kind': 'interact', 'selector': f.selector, 'action': action}
+        else if (_selects[f.selector] case final value?)
+          f.selector: {
+            'kind': 'interact',
+            'selector': f.selector,
+            'action': 'select_option',
+            'value': value,
+          }
+        else if (filled[f.selector] case final value?)
+          f.selector: {
+            'kind': 'fill',
+            'selector': f.selector,
+            'value': value,
+            if (_variants.isEmpty && f.selector == _expectSelector)
+              'expect': _expectOutcome
+            else if (_unique.contains(f.selector) &&
+                (_editing || value.isNotEmpty && _canBeUnique(f)))
+              'unique': true,
+          },
+    };
+  }
+
+  List<String> get _clicks => [
+        for (final cta in _ctas)
+          if (_selectedCtas.contains(cta.selector)) cta.selector,
+      ];
+
+  /// The wait typed for a saved test: null for none, NaN for no number.
+  num? get _waitSeconds {
+    final text = _wait.text.trim();
+    if (text.isEmpty) return null;
+    final seconds = num.tryParse(text);
+    return seconds == null || seconds <= 0 ? double.nan : seconds;
+  }
+
+  /// The saved test with the changes in it, all else as it was.
+  Map<String, dynamic> _editedTest() {
+    final edit = _edit!;
+    return {
+      for (final e in edit.test.entries)
+        if (!const {'novalidate', 'variants'}.contains(e.key)) e.key: e.value,
+      'flow': edit.merged(
+        fields: _fieldSteps(),
+        order: [for (final f in _fields) f.selector],
+        clicks: _clicks,
+        checks: [for (final c in _checks) (at: c.at, step: c.toStep()!)],
+        wait: _waitSeconds,
+        removed: _removed,
+      ),
+      if (_novalidate) 'novalidate': true,
+      if (_variants.isNotEmpty) 'variants': [for (final v in _variants) _variantJson(v)],
+    };
+  }
+
+  /// Saves the changes over the test they were made to, asking for no name:
+  /// it keeps its own, so its baselines still match.
+  Future<void> _saveEdit({bool run = false}) async {
+    if (!_changed) {
+      widget.onEdited?.call(saved: false, run: run);
+      widget.onClose();
+      return;
+    }
+    final problem =
+        _saveProblem() ?? (_waitSeconds?.isNaN == true ? 'Enter a wait above 0, or leave it empty' : null);
+    if (problem != null) {
+      _showSnack(problem);
+      return;
+    }
+    final edit = widget.edit!;
+    setState(() => _saving = true);
+    try {
+      final saved = await saveOver(
+        context,
+        ref.read(apiProvider),
+        projectPath: widget.project.path,
+        opened: edit,
+        version: _version,
+        test: _editedTest(),
+      );
+      if (saved == null) return;
+      _saved = true;
+      _drafts.drop(_draftId(_selectedPage!));
+      if (!mounted) return;
+      widget.onProjectUpdated(saved.project);
+      setState(() => _saving = false);
+      widget.onEdited?.call(saved: true, run: run);
+      widget.onClose();
+    } catch (e) {
+      _setError(rawError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _saveTest({bool runAfter = false}) async {
     final page = _selectedPage;
     if (page == null) return;
-    final filled = _filledFields();
-    if (filled.isEmpty && _toggles.isEmpty && _selects.isEmpty && _selectedCtas.isEmpty) {
+    final fieldSteps = _fieldSteps();
+    if (fieldSteps.isEmpty && _selectedCtas.isEmpty) {
       _showSnack('Fill a field or pick a button or link to click before saving');
       return;
     }
-    if (_variants.isNotEmpty && _selectedCtas.isEmpty) {
-      _showSnack('Variants are judged after a submit: '
-          'pick the form\'s submit button under Buttons and links');
+    if (_saveProblem() case final problem?) {
+      _showSnack(problem);
       return;
-    }
-    if (_expectSelector != null && _selectedCtas.isEmpty) {
-      _showSnack('An expected outcome is judged after a submit: '
-          'pick the form\'s submit button under Buttons and links');
-      return;
-    }
-    final checkSteps = <Map<String, Object>>[];
-    for (final check in _checks) {
-      final step = check.toStep();
-      if (step == null) {
-        _showSnack('Fill in every check, or remove the empty one');
-        return;
-      }
-      checkSteps.add(step);
-    }
-    for (final v in _variants) {
-      if (_choiceProblem(v) case final problem?) {
-        _showSnack(problem);
-        return;
-      }
     }
     final draft = await showDialog<_SaveTestDraft>(
       context: context,
@@ -840,32 +1163,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       'name': draft.name,
       'flow': [
         {'kind': 'visit', 'url': page.url},
-        for (final f in _fields)
-          if (_toggles[f.selector] case final action?)
-            {'kind': 'interact', 'selector': f.selector, 'action': action}
-          else if (_selects[f.selector] case final value?)
-            {
-              'kind': 'interact',
-              'selector': f.selector,
-              'action': 'select_option',
-              'value': value,
-            }
-          else if (filled[f.selector] case final value?)
-            {
-              'kind': 'fill',
-              'selector': f.selector,
-              'value': value,
-              if (_variants.isEmpty && f.selector == _expectSelector)
-                'expect': _expectOutcome
-              else if (value.isNotEmpty && _canBeUnique(f) && _unique.contains(f.selector))
-                'unique': true,
-            },
+        ...fieldSteps.values,
         if (draft.waitSeconds != null)
           {'kind': 'wait', 'seconds': draft.waitSeconds},
-        for (final cta in _ctas)
-          if (_selectedCtas.contains(cta.selector))
-            {'kind': 'interact', 'selector': cta.selector, 'action': 'click'},
-        ...checkSteps,
+        for (final selector in _clicks)
+          {'kind': 'interact', 'selector': selector, 'action': 'click'},
+        for (final check in _checks) check.toStep()!,
         {'kind': 'capture', 'name': captureName},
       ],
       if (_novalidate) 'novalidate': true,
@@ -914,6 +1217,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       final v = _values[f.selector]?.text ?? '';
       if (v.isNotEmpty ||
           f.selector == _expectSelector ||
+          (_edit?.blank(f.selector) ?? false) ||
           _variants.any((variant) => variant.kind == _fill && variant.selector == f.selector)) {
         out[f.selector] = v;
       }
@@ -951,7 +1255,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           children: [
             ScreenHeaderBar(
               header: ScreenHeader(
-                title: _starter != null ? 'New test: ${_starter!.name}' : 'New test',
+                title: switch ((widget.edit, _starter)) {
+                  (final edit?, _) => 'Edit: ${edit.name}',
+                  (_, final starter?) => 'New test: ${starter.name}',
+                  _ => 'New test',
+                },
                 busy: busy,
               ),
             ),
@@ -967,18 +1275,19 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(
-                    width: 320,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: c.surface2,
-                        border: Border(
-                          right: BorderSide(color: c.border, width: 0.5),
+                  if (!_editing)
+                    SizedBox(
+                      width: 320,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: c.surface2,
+                          border: Border(
+                            right: BorderSide(color: c.border, width: 0.5),
+                          ),
                         ),
+                        child: _pagesPane(context),
                       ),
-                      child: _pagesPane(context),
                     ),
-                  ),
                   Expanded(child: _fieldsPane(context)),
                 ],
               ),
@@ -1022,7 +1331,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       );
     }
     final drafted = {
-      for (final d in ref.watch(draftsProvider).of(widget.project.path, DraftKind.test)) d.page,
+      for (final d in ref.watch(draftsProvider).of(widget.project.path, DraftKind.test))
+        if (d.test == null) d.page,
     };
     return ListView.separated(
       controller: _pagesScroll,
@@ -1081,8 +1391,24 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
 
   Widget _fieldsPane(BuildContext context) {
     final c = context.fuzz;
-    if (_extracting) {
+    if (_extracting || (_editing && _loadingPages)) {
       return Center(child: CircularProgressIndicator(color: c.accentFill));
+    }
+    if (_editing && _seen == null) {
+      return Center(
+        child: SizedBox(
+          width: 420,
+          child: FuzzStateCard(
+            kind: FuzzStateKind.error,
+            title: 'The test\'s page couldn\'t be read',
+            message: 'The test starts on ${widget.edit!.start}. Check that the site is running. '
+                'The test is as it was.',
+            actionLabel: 'Try again',
+            actionIcon: Icons.refresh,
+            onAction: _openSaved,
+          ),
+        ),
+      );
     }
     if (_selectedPage == null) {
       return Center(
@@ -1099,7 +1425,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         ),
       );
     }
-    if (_fields.isEmpty && _ctas.isEmpty) {
+    if (!_editing && _fields.isEmpty && _ctas.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -1116,6 +1442,15 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       );
     }
     final children = <Widget>[];
+    if (_editing) {
+      children
+        ..add(Text(
+          'On ${_addressOf(_selectedPage!)}. Saving keeps the test\'s name and its captures\' '
+          'names, so its baselines still match.',
+          style: FuzzText.body.copyWith(color: c.textSecondary),
+        ))
+        ..add(const SizedBox(height: 16));
+    }
     if (_resumed && _changed) {
       children
         ..add(_resumedNote(context))
@@ -1190,10 +1525,73 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       children.add(const SizedBox(height: 8));
       children.add(_checkCard(check));
     }
+    if (_edit case final edit?) children.addAll(_keptSection(context, edit));
     return ListView(
       padding: const EdgeInsets.all(16),
       children: children,
     );
+  }
+
+  /// The wait, and the saved test's steps the builder has no control for,
+  /// which saving keeps where they are.
+  List<Widget> _keptSection(BuildContext context, TestEdit edit) {
+    final c = context.fuzz;
+    final here = {for (final f in _fields) f.selector, for (final cta in _ctas) cta.selector};
+    return [
+      const SizedBox(height: 20),
+      _sectionHeader(context, 'Also in this test'),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: Text('Wait after filling, for forms with time-based spam checks',
+                style: FuzzText.body.copyWith(color: c.textPrimary)),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 120,
+            child: TextField(
+              key: const Key('edit-wait'),
+              controller: _wait,
+              enabled: !_saving,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(isDense: true, hintText: 'none', suffixText: 'seconds'),
+              onChanged: (_) {
+                _typing = 'wait';
+                setState(() {});
+              },
+            ),
+          ),
+        ],
+      ),
+      for (final i in edit.kept)
+        if (!_removed.contains(i))
+          Row(
+            key: ValueKey('kept-$i'),
+            children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                      text: describeStep(JourneyStep(step: edit.flow[i], action: 0)),
+                      style: FuzzText.body.copyWith(color: c.textPrimary),
+                    ),
+                    if (edit.flow[i]['selector'] case final String s when !here.contains(s))
+                      TextSpan(
+                        text: '   not on the page as it opens',
+                        style: FuzzText.caption.copyWith(color: c.textMuted),
+                      ),
+                  ]),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Remove this step',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: _saving ? null : () => setState(() => _removeKept(i)),
+              ),
+            ],
+          ),
+    ];
   }
 
   /// The path of [page], or its whole address when it is on another site.
@@ -1473,6 +1871,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           const DropdownMenuItem(value: null, child: Text('leave')),
           for (final o in field.options)
             DropdownMenuItem(value: o.value, child: Text(_optionText(o))),
+          if (_selects[field.selector] case final value? when !_offers(field.selector, value))
+            DropdownMenuItem(value: value, child: Text('"$value" (not in the list)')),
         ],
         onChanged: _saving
             ? null
@@ -1642,7 +2042,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(field == null ? v.selector : _fieldName(field),
+                Text(field != null ? _fieldName(field) : v.selectors.join(', '),
                     style: FuzzText.caption.copyWith(color: c.textPrimary)),
                 Text(v.id,
                     style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11)),
@@ -1651,21 +2051,31 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: v.kind == _fill ? _fillValueEditor(v) : _choiceDropdown(v, field),
+            child: switch (v.kind) {
+              _kept => Text(
+                  v.selectors.length > 1
+                      ? 'Changes ${v.selectors.length} fields at once. Saving keeps it as it is.'
+                      : 'Changes something this page doesn\'t show. Saving keeps it as it is.',
+                  style: FuzzText.caption.copyWith(color: c.textMuted),
+                ),
+              _fill => _fillValueEditor(v),
+              _ => _choiceDropdown(v, field),
+            },
           ),
           const SizedBox(width: 8),
-          DropdownButton<String?>(
-            value: v.expect,
-            isDense: true,
-            underline: const SizedBox.shrink(),
-            style: FuzzText.caption.copyWith(color: c.textPrimary),
-            items: const [
-              DropdownMenuItem(value: null, child: Text('no expectation')),
-              DropdownMenuItem(value: 'accepted', child: Text('accepted')),
-              DropdownMenuItem(value: 'rejected', child: Text('rejected')),
-            ],
-            onChanged: _saving ? null : (e) => setState(() => v.setExpect(e)),
-          ),
+          if (v.kind != _kept)
+            DropdownButton<String?>(
+              value: v.expect,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              style: FuzzText.caption.copyWith(color: c.textPrimary),
+              items: const [
+                DropdownMenuItem(value: null, child: Text('no expectation')),
+                DropdownMenuItem(value: 'accepted', child: Text('accepted')),
+                DropdownMenuItem(value: 'rejected', child: Text('rejected')),
+              ],
+              onChanged: _saving ? null : (e) => setState(() => v.setExpect(e)),
+            ),
           IconButton(
             tooltip: 'Remove variant',
             icon: const Icon(Icons.close, size: 18),
@@ -1931,7 +2341,22 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             ),
           ),
           const SizedBox(width: 16),
-          if (widget.onRunTest != null && _selectedCtas.isNotEmpty) ...[
+          if (_editing) ...[
+            Tooltip(
+              message: 'A run submits the form ${_submits == 1 ? 'once' : '$_submits times'}.',
+              child: OutlinedButton.icon(
+                key: const Key('save-and-run'),
+                onPressed: _saving || _seen == null ? null : () => _saveEdit(run: true),
+                icon: const Icon(Icons.play_arrow),
+                label: Text([
+                  _changed ? 'Save and run' : 'Run',
+                  if (_selectedCtas.isNotEmpty)
+                    '$_submits ${_submits == 1 ? 'submit' : 'submits'}',
+                ].join(': ')),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ] else if (widget.onRunTest != null && _selectedCtas.isNotEmpty) ...[
             OutlinedButton.icon(
               key: const Key('save-and-run'),
               onPressed: _saving || !canSave ? null : () => _saveTest(runAfter: true),
@@ -1941,9 +2366,13 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             const SizedBox(width: 8),
           ],
           FilledButton.icon(
-            onPressed: _saving || !canSave ? null : _saveTest,
+            onPressed: _saving || (_editing ? !_changed : !canSave)
+                ? null
+                : _editing
+                    ? _saveEdit
+                    : _saveTest,
             icon: const Icon(Icons.save),
-            label: const Text('Save test'),
+            label: Text(_editing ? 'Save changes' : 'Save test'),
           ),
         ],
       )),
@@ -1994,6 +2423,9 @@ const _select = 'select';
 const _checkbox = 'checkbox';
 const _radio = 'radio';
 
+/// A saved variant the builder can't show, which it keeps as it is.
+const _kept = 'kept';
+
 /// The key an interact override gives its new setting under, by kind.
 const _overrideKey = {_select: 'value', _checkbox: 'action', _radio: 'select'};
 
@@ -2022,10 +2454,16 @@ class _VariantDraft {
     this.expect,
     this.kind = _fill,
     this.group,
+    this.raw,
   })  : value = TextEditingController(text: value),
         _expectValue = value;
 
+  /// [raw], a saved variant, kept as it is.
+  _VariantDraft.kept(Map<String, dynamic> raw)
+      : this(id: raw['id'] as String, selector: '', value: '', kind: _kept, raw: raw);
+
   factory _VariantDraft.fromJson(Map<String, dynamic> json) => _VariantDraft(
+        raw: json['raw'] as Map<String, dynamic>?,
         id: json['id'] as String,
         selector: json['selector'] as String,
         value: json['value'] as String,
@@ -2041,12 +2479,26 @@ class _VariantDraft {
         'expect': ?expect,
         'kind': kind,
         'group': ?group,
+        'raw': ?raw,
       };
+
+  /// What it changes: one field, or for a kept one all it names.
+  List<String> get selectors => raw == null
+      ? [selector]
+      : [
+          for (final key in ['fill', 'interact'])
+            ...(raw![key] as Map? ?? const {}).keys.cast<String>(),
+        ];
+
+  bool changes(Object? selector) => selectors.contains(selector);
 
   final String id;
   final String selector;
   final String kind;
   final String? group;
+
+  /// The variant as saved, for one the builder keeps as it is.
+  final Map<String, dynamic>? raw;
   final TextEditingController value;
   String? expect;
   String _expectValue;
@@ -2068,6 +2520,9 @@ class _VariantDraft {
 
 class _CheckDraft {
   String check = 'text_visible';
+
+  /// Its place in the saved test's flow; null for a check added since.
+  int? at;
   final TextEditingController input = TextEditingController();
 
   /// The `expect` step, or null when the check's input is still empty.

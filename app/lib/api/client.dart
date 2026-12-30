@@ -22,6 +22,38 @@ class SavedTest {
   final String testPath;
 }
 
+/// A saved test as its builder opens it to be changed.
+class SavedTestFile {
+  const SavedTestFile({
+    required this.path,
+    required this.test,
+    required this.version,
+    this.journey = false,
+  });
+
+  /// Project-relative.
+  final String path;
+
+  /// All of the test, as saving writes it.
+  final Map<String, dynamic> test;
+
+  /// What its file held then: saving with it refuses a file changed since.
+  final String version;
+  final bool journey;
+
+  String get name => test['name'] as String;
+
+  /// The page it starts on.
+  String get start => ((test['flow'] as List).first as Map)['url'] as String;
+
+  factory SavedTestFile.fromJson(Map<String, dynamic> json) => SavedTestFile(
+        path: json['test_path'] as String,
+        test: json['test'] as Map<String, dynamic>,
+        version: json['version'] as String,
+        journey: json['journey'] == true,
+      );
+}
+
 class FuzzmarkProject {
   FuzzmarkProject({
     required this.path,
@@ -972,6 +1004,7 @@ class ProjectTestFacts {
     this.captures = 0,
     this.pages = const [],
     this.ranAt,
+    this.edited = false,
     this.attention = false,
     this.result,
   });
@@ -997,6 +1030,9 @@ class ProjectTestFacts {
   /// When its latest run finished; null when it has never run.
   final DateTime? ranAt;
 
+  /// Whether the test has changed since that run.
+  final bool edited;
+
   /// Whether that run went wrong, or has captures to review.
   final bool attention;
 
@@ -1012,6 +1048,7 @@ class ProjectTestFacts {
         captures: (json['captures'] as num?)?.toInt() ?? 0,
         pages: (json['pages'] as List? ?? const []).whereType<String>().toList(growable: false),
         ranAt: _timeOf(json['ran_at']),
+        edited: json['edited'] == true,
         attention: json['attention'] == true,
         result: switch (json['result']) {
           final Map<String, dynamic> r => TestRunSummary.fromJson(r),
@@ -3034,17 +3071,26 @@ class FuzzmarkApi {
         ));
   }
 
+  /// The saved test at [test], a project-relative path, to be changed.
+  Future<SavedTestFile> loadTest({required String projectPath, required String test}) async =>
+      SavedTestFile.fromJson(
+          await _post('/api/projects/tests/load', {'path': projectPath, 'test': test}));
+
+  /// Saves [test]. With [force] it replaces the file it names, and with
+  /// [version] only while that file is as it was then: a 412 says it isn't.
   Future<SavedTest> saveTest({
     required String projectPath,
     required Map<String, dynamic> test,
     String? filename,
     bool force = false,
+    String? version,
   }) async {
     final res = await _post('/api/projects/tests/save', {
       'path': projectPath,
       'test': test,
       'filename': ?filename,
       if (force) 'force': true,
+      'version': ?version,
     });
     return SavedTest(
       project: FuzzmarkProject.fromJson(res),

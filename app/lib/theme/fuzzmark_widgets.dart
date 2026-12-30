@@ -368,6 +368,10 @@ class _StateAction extends StatelessWidget {
 /// window instead: those are the app's only two content widths.
 const double readingWidth = 1120;
 
+/// How long a message with something to press, such as Undo, stays. Left to
+/// itself Flutter keeps one until it is pressed, over what is under it.
+const Duration noticeTime = Duration(seconds: 8);
+
 /// A screen to read: one column, [readingWidth] at most, that scrolls.
 class ReadingScroll extends StatelessWidget {
   const ReadingScroll({super.key, required this.children});

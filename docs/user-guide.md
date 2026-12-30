@@ -83,9 +83,9 @@ Each opens where the sidebar lists it, so a page opens under **Pages**. A test o
 
 ### The lists of tests
 
-**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there.
+**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there. The pencil opens the test to change it: see [Changing a saved test](#changing-a-saved-test).
 
-A test or journey you left before saving it is listed above the others as **not saved yet**, with how long ago you left it. **Continue** opens it as it was. The cross throws it away, and **Undo** brings it back.
+A test or journey you left before saving it is listed above the others as **not saved yet**, with how long ago you left it. Changes to a saved test that you left are listed the same way, as **changes not saved yet**. **Continue** opens it as it was. The cross throws it away, and **Undo** brings it back.
 
 The latest result says what went wrong, such as **2 security findings**, **3 values mishandled** (the site took a value it should have refused, or refused a good one), or **1 failed check**, and what waits for you, such as **3 to review**. **All pass** means none of that. **Not compared yet** means Fuzzmark hasn't compared those captures with their baselines so far; opening the results does.
 
@@ -242,6 +242,16 @@ You never have to save before leaving. A test you haven't saved is kept as a dra
 
 After saving, **Run now** runs the test. **Run: N submits** at the bottom asks for the same names, then saves and runs the test in one go.
 
+### Changing a saved test
+
+The pencil beside a test in any list, or **Edit** on its results, opens it in the test builder with everything it holds. Change what you like, then press **Save changes**. The test is saved over itself and asks nothing: it keeps its name and its captures' names, so its baselines still match. **Undo** in the message that follows puts the test back as it was. **Save and run** saves and runs it in one go.
+
+**Also in this test**, at the bottom, has the wait after filling and any steps the builder has no field or button for, such as a second screenshot or a field the page only shows later. Saving keeps them as they are, and the cross removes one. A variant that changes several fields at once is kept as it is too.
+
+You can leave without saving here as well: **Edit** or **Continue** brings your changes back, and **Start over** drops them. If the test's file was changed somewhere else in the meantime, for example by Claude, Fuzzmark asks before it replaces that version.
+
+Until you run the test again, its results say that it has changed since.
+
 ## The journey builder
 
 A journey is a test that goes through the site the way a visitor does: open a list, choose an item, scroll, fill in a form at the end. You build one by walking the site in the journey builder, so every step is something Fuzzmark has already seen work.
@@ -306,6 +316,10 @@ You can leave the builder at any time. A journey you haven't saved is kept as a 
 ### Saving a journey
 
 **Save** saves the journey as a test. It needs at least one capture or check. Saved journeys run, report, and are reviewed like any other test.
+
+### Changing a saved journey
+
+The pencil beside a journey, or **Edit** on its results, opens it in the journey builder and walks its steps, which submits any form in it. Add, change, move, or remove steps as in a new journey, then press **Save changes** or **Save and run**. The journey keeps its name, and the captures it has keep theirs, so their baselines still match. A capture you add has no baseline until you approve one. Leaving keeps your changes, as in [Changing a saved test](#changing-a-saved-test).
 
 ## Results
 
@@ -505,5 +519,5 @@ The guard's refusals can only be lifted on the command line, for one run: `--all
 - **An outcome is undetermined because the page gave no sign**: name something only a successful submit shows in [Project settings](#project-settings).
 - **A test is refused on production**: the site's host counts as production. If it's a test copy, set its environment in [Project settings](#project-settings).
 - **Variants were skipped**: the site's spam limit or flood control ran out. Wait a few minutes and run again, or add a wait before the submit.
-- **A journey step turned red**: the page changed since the journey was built. Click the step to change it, or remove it.
+- **A journey step turned red**: the page changed since the journey was built. Click the step to change it, or remove it. For a saved journey, press **Edit** on its results first.
 - **Copy an error**: every red error message has a copy button, for pasting into a bug report. It copies the technical error behind the message too.

@@ -63,6 +63,84 @@ void main() {
     }, 'then': 'test-form'}).testsForm, isTrue);
   });
 
+  group('a saved journey', () {
+    Map<String, dynamic> saved() => {
+          'name': 'Blog tour',
+          'flow': [
+            {'kind': 'visit', 'url': 'http://site.test/'},
+            {'kind': 'capture', 'name': 'Blog-tour-1-home', 'mask_selectors': ['.time']},
+            {'kind': 'interact', 'selector': '#blog', 'action': 'click'},
+            {'kind': 'capture', 'name': 'Blog-tour-4-blog'},
+            {'kind': 'fill', 'selector': '#name', 'value': 'Ada', 'unique': true},
+            {'kind': 'fill', 'selector': '#mail', 'value': 'a@b.co'},
+            {'kind': 'interact', 'selector': '#send', 'action': 'click'},
+            {'kind': 'expect', 'check': 'url', 'value': '/thanks', 'timeout_s': 9.0},
+            {'kind': 'capture', 'name': 'by-hand'},
+          ],
+          'viewports': [
+            {'name': 'phone', 'width': 390, 'height': 844},
+          ],
+          'novalidate': true,
+          'variants': [
+            {'id': 'mail-bad', 'fill': {'#mail': {'value': 'no', 'expect': 'rejected'}}},
+            {'id': 'name-blank', 'fill': {'#name': {'value': '', 'expect': 'rejected'}}},
+          ],
+        };
+    List<Object?> captures(Journey j) =>
+        [for (final s in j.flow()) if (s['kind'] == 'capture') s['name']];
+
+    test('comes out as it was, from its file and from a draft', () {
+      final j = Journey.fromTest(saved());
+      expect(j.toTest(), saved());
+      expect(j.undoes, isNull);
+      final again = Journey.fromDraft(jsonDecode(jsonEncode(j.toDraft())) as Map<String, dynamic>);
+      expect(again.toTest(), saved());
+    });
+
+    test('keeps its captures\' names, and new ones count on from them', () {
+      final j = Journey.fromTest(saved());
+      final action = j.newAction();
+      j.add({'kind': 'visit', 'url': 'http://site.test/about'}, action).opened = 'http://site.test/about';
+      j.addCapture('about', action);
+      expect(captures(j).take(3), ['Blog-tour-1-home', 'Blog-tour-4-blog', 'by-hand']);
+      final added = captures(j).last;
+      expect(added, isNot(anyOf('Blog-tour-1-about', 'Blog-tour-4-about')));
+      expect(added, matches(r'^Blog-tour-\d+-about$'));
+      j.steps.removeAt(1);
+      expect(captures(j).first, 'Blog-tour-4-blog');
+      j.name = 'Another';
+      expect(captures(j).first, 'Blog-tour-4-blog');
+    });
+
+    test('loses only the variants that need a step that is removed', () {
+      List<Object?> ids(Journey j) => [for (final v in j.toTest()['variants'] as List? ?? const []) v['id']];
+      final j = Journey.fromTest(saved());
+      JourneyStep on(String selector) => j.steps.firstWhere((s) => s.step['selector'] == selector);
+      expect([on('#blog'), on('#name'), on('#mail'), on('#send')].map(j.variantsWith), [0, 1, 1, 2]);
+      j.record();
+      j.removeAction(on('#name').action);
+      expect(ids(j), ['mail-bad']);
+      j.record();
+      j.removeAction(on('#send').action);
+      expect(ids(j), isEmpty, reason: 'nothing submits the form any more');
+      expect(j.toTest().containsKey('variants'), isFalse);
+      j.undo();
+      j.undo();
+      expect(j.toTest(), saved());
+    });
+
+    test('starting over puts it back, and undo brings the changes back', () {
+      final j = Journey.fromTest(saved());
+      j.record();
+      j.steps[4].step['value'] = 'Grace';
+      final changed = j.toTest();
+      j.resetTo(Journey.fromTest(saved()));
+      expect(j.toTest(), saved());
+      expect(j.undo(), isTrue);
+      expect(j.toTest(), changed);
+    });
+  });
+
   test('a form\'s variants go with the action that added them', () {
     final j = _journey();
     final form = j.newAction();

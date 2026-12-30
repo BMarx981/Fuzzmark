@@ -47,6 +47,7 @@ class TestTable extends StatelessWidget {
     required this.facts,
     required this.onOpen,
     this.onRun,
+    this.onEdit,
     this.pages,
   });
 
@@ -64,6 +65,9 @@ class TestTable extends StatelessWidget {
   /// button.
   final ValueChanged<String>? onRun;
 
+  /// Opens a test in its builder; without it the rows have no Edit button.
+  final ValueChanged<String>? onEdit;
+
   /// The scan's pages: with them each test shows the pages it goes through,
   /// in a column of their own or, where there is no room, under its name.
   final PagesByUrl? pages;
@@ -73,6 +77,7 @@ class TestTable extends StatelessWidget {
   /// Below this the pages join the kind, under the name.
   static const _pagesColumn = 800.0;
   static const _actionWidth = 84.0;
+  static const _editWidth = 36.0;
 
   /// Below this the time joins the kind, under the name.
   static const _narrow = 560.0;
@@ -108,7 +113,7 @@ class TestTable extends StatelessWidget {
             ],
             const SizedBox(width: FuzzSpace.sm),
             SizedBox(
-              width: onRun == null ? 18 : _actionWidth,
+              width: (onRun == null ? 18 : _actionWidth) + (onEdit == null ? 0 : _editWidth),
               child: Align(alignment: Alignment.centerRight, child: action),
             ),
           ]);
@@ -133,15 +138,31 @@ class TestTable extends StatelessWidget {
                   switch (byPath[path]?.ranAt) { final at? => agoLabel(at, now), null => '' },
                   style: FuzzText.label.copyWith(color: c.textSecondary),
                 ),
-                switch (onRun) {
-                  final run? => OutlinedButton(
-                      key: Key('run-$path'),
-                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                      onPressed: () => run(path),
-                      child: const Text('Run…'),
-                    ),
-                  null => Icon(Icons.chevron_right, size: 18, color: c.textMuted),
-                },
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (onEdit case final edit? when byPath.containsKey(path))
+                      IconButton(
+                        key: Key('edit-$path'),
+                        tooltip: 'Edit',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(width: _editWidth, height: 32),
+                        icon: Icon(Icons.edit_outlined, size: 16, color: c.textSecondary),
+                        onPressed: () => edit(path),
+                      ),
+                    if (onRun case final run?)
+                      Flexible(
+                        child: OutlinedButton(
+                          key: Key('run-$path'),
+                          style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                          onPressed: () => run(path),
+                          child: const Text('Run…'),
+                        ),
+                      )
+                    else
+                      Icon(Icons.chevron_right, size: 18, color: c.textMuted),
+                  ],
+                ),
               ),
             ),
           ),

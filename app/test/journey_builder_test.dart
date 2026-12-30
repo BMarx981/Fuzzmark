@@ -106,6 +106,7 @@ class _Engine {
   final closed = <String>[];
   final ran = <String>[];
   Map<String, dynamic>? saved;
+  (bool, bool)? edited;
   String? saveRefusal;
   var walks = 0;
   var path = '/';
@@ -351,6 +352,7 @@ Future<_Engine> _open(
   PagesByUrl pages = const {},
   bool steps = true,
   Draft? draft,
+  SavedTestFile? edit,
 }) async {
   tester.view.physicalSize = const Size(1600, 1400);
   tester.view.devicePixelRatio = 1.0;
@@ -367,7 +369,9 @@ Future<_Engine> _open(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => JourneyBuilderScreen(
                   project: FuzzmarkProject.fromJson(_projectJson),
-                  startUrl: draft?.page ?? idea?.steps.first.url ?? start,
+                  startUrl: edit?.start ?? draft?.page ?? idea?.steps.first.url ?? start,
+                  edit: edit,
+                  onEdited: ({required bool saved, required bool run}) => e.edited = (saved, run),
                   idea: idea,
                   draft: draft,
                   pages: pages,
@@ -422,7 +426,7 @@ Future<void> _leave(WidgetTester tester) async {
 }
 
 List<Draft> _draftsLeft(WidgetTester tester) =>
-    ProviderScope.containerOf(tester.element(find.text('open'))).read(draftsProvider).of(_projectPath);
+    ProviderScope.containerOf(tester.element(find.text('open', skipOffstage: false))).read(draftsProvider).of(_projectPath);
 
 /// [text] in the list of steps.
 Finder _step(String text) =>
@@ -545,6 +549,29 @@ Finder _stepHandle(String text) => find.descendant(
 Finder _captureHandle(String name) => find.descendant(
     of: find.ancestor(of: _step('capture: $name'), matching: find.byType(Row)).first,
     matching: find.byKey(const Key('step-drag')));
+
+/// The journey the builder makes of the home page, the posts, and the first
+/// post, with a capture named by hand.
+final _savedJourney = SavedTestFile(
+  path: 'tests/tour.json',
+  version: 'v1',
+  journey: true,
+  test: {
+    'name': 'tour',
+    'flow': [
+      {'kind': 'visit', 'url': '$_site/'},
+      {'kind': 'capture', 'name': 'tour-1-home', 'mask_selectors': ['.time']},
+      {'kind': 'interact', 'selector': '#read-posts', 'action': 'click'},
+      {'kind': 'capture', 'name': 'the-posts'},
+      {'kind': 'interact', 'selector': '.post-1 a', 'action': 'click'},
+      {'kind': 'capture', 'name': 'tour-3-alpha'},
+      {'kind': 'fill', 'selector': '#comment-name', 'value': 'Ada'},
+    ],
+    'viewports': [
+      {'name': 'phone', 'width': 390, 'height': 844},
+    ],
+  },
+);
 
 void main() {
   testWidgets('a page reached by a click shows a lock, and dragging it or the start says why', (tester) async {
@@ -1688,6 +1715,54 @@ void main() {
     await _tapAndSettle(tester, find.text('Undo'));
     expect(find.byKey(const Key('journey-variants')), findsOneWidget);
     expect(_step('Fill "Your name" with "Ada Lovelace"'), findsOneWidget);
+  });
+
+  testWidgets('a saved journey opens replayed, with its steps named, and saves over itself',
+      (tester) async {
+    final engine = await _open(tester, edit: _savedJourney);
+    expect(find.text('Edit: tour'), findsOneWidget);
+    expect(_step('Click "Read the posts"'), findsOneWidget);
+    expect(_step('Click "Alpha"'), findsOneWidget);
+    expect(_step('Fill "Your name" with "Ada"'), findsOneWidget);
+    expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Journey name')).enabled, isFalse);
+    final save = find.ancestor(of: find.text('Save changes'), matching: find.bySubtype<FilledButton>());
+    expect(tester.widget<FilledButton>(save).enabled, isFalse);
+    expect(find.text('Run'), findsOneWidget);
+
+    await _goTo(tester, '/posts');
+    expect(tester.widget<FilledButton>(save).enabled, isTrue);
+    await _tapAndSettle(tester, find.text('Save changes'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(engine.edited, (true, false));
+    final sent = engine.requests.lastWhere((r) => r.$1 == '/api/projects/tests/save').$2;
+    expect((sent['filename'], sent['force'], sent['version']), ('tests/tour.json', true, 'v1'));
+    expect(engine.saved!['viewports'], _savedJourney.test['viewports']);
+    final flow = (engine.saved!['flow'] as List).cast<Map<String, dynamic>>();
+    expect(flow.take(7), _savedJourney.test['flow']);
+    expect({for (final s in flow) if (s['kind'] == 'capture') s['name']}, hasLength(4));
+    expect(_draftsLeft(tester), isEmpty);
+  });
+
+  testWidgets('changes to a saved journey left unsaved come back, and start over drops them',
+      (tester) async {
+    await _open(tester, edit: _savedJourney);
+    await _goTo(tester, '/posts');
+    await _leave(tester);
+    final draft = _draftsLeft(tester).single;
+    expect((draft.test, draft.title), ('tests/tour.json', 'tour'));
+
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('resumed-note')), findsOneWidget);
+    expect(_card(4), findsOneWidget);
+    await _tapAndSettle(tester, find.byKey(const Key('start-over')));
+    expect(_card(4), findsNothing);
+    expect(find.byKey(const Key('resumed-note')), findsNothing);
+    expect(_draftsLeft(tester), isEmpty);
+    await _undoKeys(tester);
+    expect(_card(4), findsOneWidget);
   });
 
   testWidgets('a page offers to start a journey there', (tester) async {
