@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..baselines import (
+    ReplacedBaselines,
     ApprovalResult,
     approval_keys,
     apply_approval,
@@ -77,7 +78,7 @@ from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
 from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, last_run_path, next_up
 from ..report import Report, render_report
-from ..verdicts import remember_report
+from ..verdicts import private_dir, remember_report
 from ..scanner import (
     PICTURES_DIR,
     SOURCE_ADDED,
@@ -1477,7 +1478,9 @@ def _projects_baselines_approve(payload: dict) -> dict:
             set_baselines_path(Path(path), DEFAULT_BASELINES_DIR)
         except ProjectError as exc:
             raise RouteError(400, str(exc)) from exc
-    result = apply_approval(plan, dry_run=dry_run)
+    result = apply_approval(
+        plan, dry_run=dry_run, replaced=None if dry_run else _replaced_baselines(path)
+    )
     if not dry_run:
         review_state.record_approval(
             path,
@@ -1490,6 +1493,42 @@ def _projects_baselines_approve(payload: dict) -> dict:
     if set_default and not dry_run:
         out["baselines_dir_set"] = DEFAULT_BASELINES_DIR
     return out
+
+
+def _replaced_baselines(path: str) -> ReplacedBaselines:
+    return ReplacedBaselines(private_dir(path) / "replaced")
+
+
+def _projects_baselines_undo(payload: dict) -> dict:
+    """Take back the latest approval of some baselines.
+
+    `approvals` lists what an approval answered under `written`, each with
+    its `target_path`, `capture_name`, and optional `variant`. Each baseline
+    goes back to the one it had before, or is removed when it had none.
+    `skipped` lists those left alone: `nothing-kept` when no approval here
+    wrote it, `changed-since` when something else has changed it. Only the
+    app calls this; a run or an approval from the CLI keeps nothing.
+    """
+    path = _require_str(payload, "path")
+    _load_project(path)
+    approvals = payload.get("approvals")
+    if not isinstance(approvals, list) or not all(
+        isinstance(a, dict) and isinstance(a.get("target_path"), str) and a["target_path"]
+        for a in approvals
+    ):
+        raise RouteError(400, "'approvals' must be a list of approvals, each with a target_path")
+    undone, skipped = _replaced_baselines(path).undo([a["target_path"] for a in approvals])
+    targets = {u["target_path"] for u in undone}
+    taken_back = [a for a in approvals if a["target_path"] in targets]
+    review_state.record_approval(
+        path,
+        test_name=payload.get("test_name"),
+        captures=[str(a.get("capture_name") or "") for a in taken_back],
+        variants=[str(a.get("variant") or DEFAULT_VARIANT) for a in taken_back],
+        origin="app",
+        undone=True,
+    )
+    return {"undone": undone, "skipped": skipped}
 
 
 def _refuse_shared_baselines(
@@ -2002,6 +2041,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/projects/tests/last-run"): _projects_tests_last_run,
     ("GET", "/api/projects/next"): _projects_next,
     ("POST", "/api/projects/baselines/approve"): _projects_baselines_approve,
+    ("POST", "/api/projects/baselines/undo"): _projects_baselines_undo,
     ("POST", "/api/projects/baselines/path"): _projects_baselines_path,
     ("GET", "/api/review/state"): _review_state_get,
     ("POST", "/api/review/state"): _review_state_update,

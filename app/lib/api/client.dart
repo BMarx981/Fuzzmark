@@ -2265,6 +2265,12 @@ class ApprovalItem {
         action: json['action'] as String,
         variant: json['variant'] as String?,
       );
+
+  Map<String, dynamic> toJson() => {
+        'capture_name': captureName,
+        'target_path': targetPath,
+        'variant': ?variant,
+      };
 }
 
 class ApprovalSkipped {
@@ -3059,6 +3065,24 @@ class FuzzmarkApi {
       if (dryRun) 'dry_run': true,
     });
     return ApprovalResult.fromJson(res);
+  }
+
+  /// Takes back [approvals], as [approveBaselines] answered them: each
+  /// baseline goes back to the one it had before. Answers the target paths
+  /// put back; one changed since by something else is left alone.
+  Future<Set<String>> undoApprovals({
+    required String projectPath,
+    required String testName,
+    required List<ApprovalItem> approvals,
+  }) async {
+    final res = await _post('/api/projects/baselines/undo', {
+      'path': projectPath,
+      'test_name': testName,
+      'approvals': [for (final a in approvals) a.toJson()],
+    });
+    return {
+      for (final u in (res['undone'] as List).cast<Map<String, dynamic>>()) u['target_path'] as String,
+    };
   }
 
   /// A starter test for a form on the page at [url], or on the page the

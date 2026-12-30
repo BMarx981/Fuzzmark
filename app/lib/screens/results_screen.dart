@@ -15,6 +15,7 @@ import 'project_frame.dart';
 import 'project_sidebar.dart';
 import 'results_data.dart';
 import 'results_summary.dart';
+import 'undo_keys.dart';
 import 'variant_grid.dart';
 
 /// What the results screen does as it opens.
@@ -53,7 +54,8 @@ class ResultsScreen extends ConsumerStatefulWidget {
   ConsumerState<ResultsScreen> createState() => _ResultsScreenState();
 }
 
-class _ResultsScreenState extends ConsumerState<ResultsScreen> {
+class _ResultsScreenState extends ConsumerState<ResultsScreen>
+    with UndoKeys<ResultsScreen> {
   late final FuzzmarkApi _api = ref.read(apiProvider);
   bool _headed = true;
 
@@ -69,6 +71,10 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
 
   /// Set when a run finished while another screen covered this one.
   bool _compareOnReturn = false;
+
+  /// What was approved last, all at once or in one visit to the viewer, so
+  /// it can be taken back.
+  List<ApprovalItem> _lastApproved = const [];
 
   final _selected = <CaptureKey>{};
   final _pickedRows = <String>{};
@@ -156,6 +162,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
         _data = null;
         _error = null;
         _compareOnReturn = false;
+        _lastApproved = const [];
         _selected.clear();
         _pickedRows.clear();
         _filter = ResultFilter.all;
@@ -261,14 +268,14 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     _shareReview();
   }
 
-  /// Makes [keys] of the run shown the baselines.
-  Future<({int written, List<String> skipped, String? folderSet})> _approve(
-      Iterable<CaptureKey> keys) async {
+  /// Makes [keys] of the run shown the baselines. [written] fills as it
+  /// goes, so what was approved before a failure can still be taken back.
+  Future<({List<ApprovalItem> written, List<String> skipped, String? folderSet})> _approve(
+      Iterable<CaptureKey> keys, List<ApprovalItem> written) async {
     final byVariant = <String, Set<String>>{};
     for (final k in keys) {
       (byVariant[k.variant] ??= <String>{}).add(k.name);
     }
-    var written = 0;
     final skipped = <String>[];
     String? folderSet;
     for (final e in byVariant.entries) {
@@ -278,7 +285,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
         captureNames: e.value.toList(),
         variants: _data!.hasVariants ? [e.key] : null,
       );
-      written += res.written.length;
+      written.addAll(res.written);
       folderSet ??= res.baselinesDirSet;
       skipped.addAll([
         for (final s in res.skipped)
@@ -303,11 +310,57 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     final picked = _toApprove;
     if (picked.isEmpty) return;
     setState(() => _approving = true);
+    final written = <ApprovalItem>[];
     try {
-      final res = await _approve(picked);
+      final res = await _approve(picked, written);
       if (!mounted) return;
-      _sayApproved(res.written, res.skipped.length, res.folderSet);
+      _lastApproved = written;
+      _sayApproved(written.length, res.skipped.length, res.folderSet);
       await _compare();
+    } catch (e) {
+      if (mounted && written.isNotEmpty) {
+        _lastApproved = written;
+        await _compare();
+      }
+      _fail(e);
+    } finally {
+      if (mounted) setState(() => _approving = false);
+    }
+  }
+
+  @override
+  VoidCallback? get onUndo =>
+      _lastApproved.isEmpty || _approving || _comparing ? null : _undoApproval;
+
+  @override
+  VoidCallback? get onRedo => null;
+
+  /// Puts back the baselines [approvals] replaced; answers why some were
+  /// not, or null.
+  Future<String?> _takeBack(List<ApprovalItem> approvals) async {
+    final undone = await _api.undoApprovals(
+      projectPath: widget.project.path,
+      testName: _result?.testName ?? testNameOf(widget.testPath),
+      approvals: approvals,
+    );
+    final left = approvals.where((a) => !undone.contains(a.targetPath)).length;
+    if (left == 0) return null;
+    return '${left == 1 ? '1 baseline has' : '$left baselines have'} changed since the approval, '
+        'so ${left == 1 ? 'it was' : 'they were'} left as ${left == 1 ? 'it is' : 'they are'}.';
+  }
+
+  /// Takes back the last approval, however many captures it had.
+  Future<void> _undoApproval() async {
+    final approvals = _lastApproved;
+    setState(() => _approving = true);
+    String? left;
+    try {
+      left = await _takeBack(approvals);
+      if (!mounted) return;
+      _lastApproved = const [];
+      ScaffoldMessenger.of(context).clearSnackBars();
+      await _compare();
+      if (left != null) _fail(EngineApiException(409, left));
     } catch (e) {
       _fail(e);
     } finally {
@@ -323,7 +376,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     if (index < 0) {
       return showCaptureViewer(context, captures: [at], initialMode: mode);
     }
-    var written = 0;
+    final written = <CaptureKey, List<ApprovalItem>>{};
+    var changed = false;
     String? folderSet;
     Future<void>? last;
     Future<String?> approveOne(CaptureKey key) async {
@@ -332,10 +386,28 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
       }
       setState(() => _approving = true);
       try {
-        final res = await _approve([key]);
-        written += res.written;
+        final res = await _approve([key], []);
+        if (res.written.isNotEmpty) {
+          written[key] = res.written;
+          changed = true;
+        }
         folderSet ??= res.folderSet;
-        return res.written > 0 ? null : 'Not approved: ${res.skipped.firstOrNull ?? 'nothing to save'}';
+        return res.written.isNotEmpty
+            ? null
+            : 'Not approved: ${res.skipped.firstOrNull ?? 'nothing to save'}';
+      } catch (e) {
+        return _messageOf(e);
+      } finally {
+        if (mounted) setState(() => _approving = false);
+      }
+    }
+
+    Future<String?> undoOne(CaptureKey key) async {
+      setState(() => _approving = true);
+      try {
+        final left = await _takeBack(written[key]!);
+        if (left == null) written.remove(key);
+        return left;
       } catch (e) {
         return _messageOf(e);
       } finally {
@@ -353,10 +425,17 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
         last = approval;
         return approval;
       },
+      onUndo: (key) {
+        final undo = undoOne(key);
+        last = undo;
+        return undo;
+      },
     );
     await last;
-    if (!mounted || written == 0) return;
-    _sayApproved(written, 0, folderSet);
+    if (!mounted || !changed) return;
+    final items = [for (final w in written.values) ...w];
+    _lastApproved = items;
+    if (items.isNotEmpty) _sayApproved(items.length, 0, folderSet);
     await _compare();
   }
 
@@ -440,6 +519,18 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
         ),
       ),
       gap,
+      if (_lastApproved.isNotEmpty) ...[
+        Tooltip(
+          message: 'Puts back the baselines the last approval replaced (⌘Z)',
+          child: TextButton.icon(
+            key: const Key('undo-approval'),
+            onPressed: idle ? _undoApproval : null,
+            icon: const Icon(Icons.undo, size: 16),
+            label: const Text('Undo approval'),
+          ),
+        ),
+        gap,
+      ],
       if (latest) ...[
         OutlinedButton(onPressed: _openLatest, child: const Text('Latest results')),
         gap,

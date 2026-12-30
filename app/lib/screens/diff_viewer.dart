@@ -17,13 +17,15 @@ enum DiffViewerMode { sideBySide, slider, diffOnly }
 typedef ApproveCapture = Future<String?> Function(CaptureKey key);
 
 /// Opens the capture viewer on [captures] at [index]. The arrow keys move
-/// between them, and with [onApprove] the A key approves the one shown.
+/// between them, and with [onApprove] the A key approves the one shown;
+/// [onUndo] takes back an approval made here, the last one first.
 Future<void> showCaptureViewer(
   BuildContext context, {
   required List<ResultCapture> captures,
   int index = 0,
   DiffViewerMode initialMode = DiffViewerMode.sideBySide,
   ApproveCapture? onApprove,
+  ApproveCapture? onUndo,
 }) =>
     showDialog<void>(
       context: context,
@@ -34,6 +36,7 @@ Future<void> showCaptureViewer(
         index: index,
         initialMode: initialMode,
         onApprove: onApprove,
+        onUndo: onUndo,
       ),
     );
 
@@ -43,12 +46,14 @@ class _CaptureViewer extends StatefulWidget {
     required this.index,
     required this.initialMode,
     required this.onApprove,
+    required this.onUndo,
   });
 
   final List<ResultCapture> captures;
   final int index;
   final DiffViewerMode initialMode;
   final ApproveCapture? onApprove;
+  final ApproveCapture? onUndo;
 
   @override
   State<_CaptureViewer> createState() => _CaptureViewerState();
@@ -58,6 +63,8 @@ class _CaptureViewerState extends State<_CaptureViewer> {
   late DiffViewerMode _picked = widget.initialMode;
   late int _index = widget.index;
   double _slider = 0.5;
+
+  /// The captures approved here, the last one last.
   final _approved = <CaptureKey>{};
   bool _approving = false;
   String? _error;
@@ -109,6 +116,28 @@ class _CaptureViewerState extends State<_CaptureViewer> {
     });
   }
 
+  /// Takes back the last approval and shows its capture again.
+  Future<void> _undo() async {
+    final undo = widget.onUndo;
+    final key = _approved.lastOrNull;
+    if (undo == null || key == null || _approving) return;
+    setState(() {
+      _approving = true;
+      _error = null;
+    });
+    final error = await undo(key);
+    if (!mounted) return;
+    setState(() {
+      _approving = false;
+      _error = error;
+      if (error != null) return;
+      _approved.remove(key);
+      _index = widget.captures.indexWhere((c) => c.key == key);
+    });
+  }
+
+  bool get _allApproved => widget.captures.every((c) => _approved.contains(c.key));
+
   /// The next capture not approved yet, looking on from the one shown and
   /// then from the start.
   int? _nextToApprove() {
@@ -135,6 +164,7 @@ class _CaptureViewerState extends State<_CaptureViewer> {
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
           const SingleActivator(LogicalKeyboardKey.keyA, includeRepeats: false): _approve,
+          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, includeRepeats: false): _undo,
         },
         child: FocusScope(
           autofocus: true,
@@ -299,7 +329,7 @@ class _CaptureViewerState extends State<_CaptureViewer> {
                 : Text(
                     [
                       if (n > 1) '← and → move between captures',
-                      if (widget.onApprove != null) 'A approves the one shown',
+                      if (widget.onApprove != null && !_allApproved) 'A approves the one shown',
                     ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -309,19 +339,38 @@ class _CaptureViewerState extends State<_CaptureViewer> {
           if (widget.onApprove != null) ...[
             const SizedBox(width: 12),
             if (_approved.isNotEmpty) ...[
-              Text('${_approved.length} approved', style: muted),
+              Text(
+                _allApproved && n > 1 ? 'All approved' : '${_approved.length} approved',
+                style: _allApproved ? FuzzText.label.copyWith(color: c.successText) : muted,
+              ),
+              if (widget.onUndo != null)
+                Tooltip(
+                  message: 'Takes back the last approval (⌘Z)',
+                  child: TextButton(
+                    key: const Key('viewer-undo'),
+                    onPressed: _approving ? null : _undo,
+                    child: const Text('Undo'),
+                  ),
+                ),
               const SizedBox(width: 12),
             ],
-            FilledButton.icon(
-              key: const Key('viewer-approve'),
-              onPressed: approved || _approving ? null : _approve,
-              icon: const Icon(Icons.check, size: 18),
-              label: Text(approved
-                  ? 'Approved'
-                  : viewports > 1
-                      ? 'Approve its $viewports viewports'
-                      : 'Approve'),
-            ),
+            if (_allApproved)
+              FilledButton(
+                key: const Key('viewer-done'),
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Done'),
+              )
+            else
+              FilledButton.icon(
+                key: const Key('viewer-approve'),
+                onPressed: approved || _approving ? null : _approve,
+                icon: const Icon(Icons.check, size: 18),
+                label: Text(approved
+                    ? 'Approved'
+                    : viewports > 1
+                        ? 'Approve its $viewports viewports'
+                        : 'Approve'),
+              ),
           ],
         ],
       ),

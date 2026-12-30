@@ -331,7 +331,7 @@ Below come any security findings, the pages the run visited, the variants grid, 
 
 ### The variants grid
 
-The **Variants** grid has one row for the control and one for each variant: a small picture of the page after its submit, the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. Hold the pointer over a reason cut short to read all of it. **Compare** opens the row's capture beside its baseline, and **View** opens one that has none yet. Tick rows to show only those.
+The **Variants** grid has one row for the control and one for each variant: a small picture of the page after its submit, the field and value it tried, what was expected, what happened, the visual verdict, and how many errors it logged. Hold the pointer over a reason cut short to read all of it. **Compare** opens the row's capture beside its baseline, and **View** opens one that has none yet. The eye at the start of a row shows only that row below the grid, and Review and Approve then take only what is shown; press it on several rows to see those, or **Show all** to go back.
 
 The picture has an outline in the color of the visual verdict when that isn't a pass, so rows that changed stand out. Click it to open the capture. A row that stopped shows the page it stopped on.
 
@@ -362,7 +362,7 @@ When the control itself is refused, the variants can't be judged: check the cont
 
 ### Comparing a capture
 
-**Review** at the top of the results opens the viewer on the first capture that isn't a pass. **←** and **→** move between them, and **A** approves the one shown and goes on to the next. A click on a capture's pictures, or **Compare** in the grid, opens the viewer there. It compares in three ways:
+**Review** at the top of the results opens the viewer on the first capture that isn't a pass. **←** and **→** move between them, and **A** approves the one shown and goes on to the next. When you have approved them all, **Done** closes the viewer. A click on a capture's pictures, or **Compare** in the grid, opens the viewer there. It compares in three ways:
 
 - **Side-by-side** shows the baseline, the capture, and the difference next to each other. Pinch or use the mouse wheel to zoom, and drag to pan.
 - **Slider** lays the capture over the baseline: drag the divider to compare.
@@ -374,7 +374,9 @@ When the control itself is refused, the variants can't be judged: check the cont
 
 ### Approving baselines
 
-A capture that changed on purpose, or a new one, becomes the baseline when you approve it. Approve captures one at a time in the viewer, or together with **Approve all** at the top. Every capture that isn't a pass starts out selected; the **Approve** chip on each card adds it or takes it out, and the button then says how many it will approve. A chip or ticked rows narrow the approval to what is shown. A capture's viewports are always approved together.
+A capture that changed on purpose, or a new one, becomes the baseline when you approve it. Approve captures one at a time in the viewer, or together with **Approve all** at the top. Every capture that isn't a pass starts out included; the **Include in approval** box on each card adds it or takes it out, and the button then says how many it will approve. A chip above the grid, or the eye on its rows, narrows the approval to what is shown. A capture's viewports are always approved together.
+
+Approved something by mistake? **Undo** in the viewer, or **Undo approval** at the top of the results, puts back the baselines that were there before; ⌘Z does the same. It takes back the last approval, until you run the test again or leave its results. A baseline that something else has changed since is left alone, and Fuzzmark says so.
 
 The first run of a test has nothing to compare with, so every capture is **no-baseline**. Look at them, approve the ones that look right, and later runs are compared with those.
 

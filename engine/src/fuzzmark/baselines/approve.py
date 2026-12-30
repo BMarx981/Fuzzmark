@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
 from ..driver.models import DEFAULT_VARIANT
 from .models import (
@@ -35,6 +35,7 @@ from .models import (
     ApprovalResult,
     SkippedApproval,
 )
+from .replaced import ReplacedBaselines
 from .store import baseline_path
 
 
@@ -127,15 +128,20 @@ def plan_approval(
     return plan
 
 
-def apply_approval(plan: ApprovalPlan, *, dry_run: bool = False) -> ApprovalResult:
+def apply_approval(
+    plan: ApprovalPlan, *, dry_run: bool = False, replaced: Optional[ReplacedBaselines] = None
+) -> ApprovalResult:
     """Execute `plan`, copying captures to their baseline targets.
 
     `dry_run=True` returns the same `written` list without touching disk so a
-    caller can preview the operation safely.
+    caller can preview the operation safely. With `replaced`, the baselines
+    about to be replaced are kept there first, so the approval can be undone.
     """
     base_dir = Path(plan.baselines_dir)
     if not dry_run:
         base_dir.mkdir(parents=True, exist_ok=True)
+        if replaced is not None and plan.approvals:
+            replaced.keep(plan.approvals)
 
     written: list[ApprovalItem] = []
     for item in plan.approvals:

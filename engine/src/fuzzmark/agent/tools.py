@@ -669,7 +669,7 @@ class Toolset:
                 "what it did to a select, checkbox, or radio), and the verdict filter. "
                 "Also lists recent baseline "
                 "approvals, newest first, each tagged with who approved it (app or "
-                "agent). Use it when the user refers to what they see or selected "
+                "agent), or undone when the user took one back. Use it when the user refers to what they see or selected "
                 "in the app, and to check what was approved there.",
                 _schema(
                     {

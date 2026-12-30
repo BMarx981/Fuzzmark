@@ -88,6 +88,13 @@ final _finished = {
 class _Engine {
   final calls = <String>[];
   final approvals = <Map<String, dynamic>>[];
+
+  /// The target paths each undo asked for, and any that changed since.
+  final undos = <List<String>>[];
+  final changedSince = <String>{};
+
+  /// The variants whose approval fails.
+  final failsFor = <String>{};
   final reviews = <Map<String, dynamic>>[];
   var events = StreamController<List<int>>();
 
@@ -168,7 +175,9 @@ class _Engine {
             case '/api/review/state':
               reviews.add((body as Map).cast<String, dynamic>());
             case '/api/projects/baselines/approve':
-              if (approveFails case final why?) {
+              final why = approveFails ??
+                  (((body as Map)['variants'] as List).any(failsFor.contains) ? 'disk full' : null);
+              if (why != null) {
                 status = 409;
                 reply = {'error': why};
                 break;
@@ -183,8 +192,29 @@ class _Engine {
                 'baselines_dir': '/work/site/baselines',
                 'written': [
                   for (final name in ask['captures'] as List)
-                    {'capture_name': name, 'source_path': '/s', 'target_path': '/t', 'action': 'new'},
+                    for (final id in ask['variants'] as List)
+                      {
+                        'capture_name': name,
+                        'source_path': '/s',
+                        'target_path': '/t/$id',
+                        'action': 'new',
+                        if (id != 'default') 'variant': id,
+                      },
                 ],
+                'skipped': <Object>[],
+              };
+            case '/api/projects/baselines/undo':
+              final targets = [
+                for (final a in ((body as Map)['approvals'] as List).cast<Map>()) a['target_path'] as String,
+              ];
+              undos.add(targets);
+              final undone = targets.where((t) => !changedSince.contains(t)).toList();
+              for (final t in undone) {
+                final id = t.split('/').last;
+                verdicts[id] = _verdicts[id]!;
+              }
+              reply = {
+                'undone': [for (final t in undone) {'target_path': t, 'action': 'restored'}],
                 'skipped': <Object>[],
               };
           }
@@ -434,7 +464,110 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
       await _press(tester, LogicalKeyboardKey.keyA);
       expect(engine.approvals, hasLength(1));
-      expect(find.widgetWithText(FilledButton, 'Approved'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Approve'), findsNothing);
+    });
+
+    testWidgets('the viewer takes back an approval and shows that capture again', (tester) async {
+      final engine = _Engine();
+      await _open(tester, engine);
+      await tester.tap(_review);
+      await _pumpFor(tester);
+      expect(find.byKey(const Key('viewer-undo')), findsNothing);
+      await _press(tester, LogicalKeyboardKey.keyA);
+      await _press(tester, LogicalKeyboardKey.keyA);
+      expect(find.text('2 approved'), findsOneWidget);
+      expect(find.text('3 of 3'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('viewer-undo')));
+      await _pumpFor(tester, 4);
+      expect(engine.undos, [['/t/email-no-at']], reason: 'the last one only');
+      expect(_shownInViewer(tester), 'step 4 · email-no-at');
+      expect(find.text('1 approved'), findsOneWidget);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await _pumpFor(tester, 4);
+      expect(engine.undos.last, ['/t/default']);
+      expect(_shownInViewer(tester), 'step 4');
+      await _press(tester, LogicalKeyboardKey.escape);
+      await _pumpFor(tester);
+      expect(find.text('Review 3 captures'), findsOneWidget);
+      expect(find.byKey(const Key('undo-approval')), findsNothing, reason: 'nothing is left to undo');
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('once everything is approved the viewer says so, and Done closes it', (tester) async {
+      await _open(tester, _Engine());
+      await tester.tap(_review);
+      await _pumpFor(tester);
+      for (var i = 0; i < 3; i++) {
+        expect(find.text('All approved'), findsNothing);
+        await _press(tester, LogicalKeyboardKey.keyA);
+      }
+      expect(find.text('All approved'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('viewer-done')));
+      await _pumpFor(tester);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Approved 3 captures'), findsOneWidget);
+    });
+
+    testWidgets('Approve all asks nothing, and Undo approval takes all of it back', (tester) async {
+      final engine = _Engine();
+      await _open(tester, engine);
+      await tester.tap(find.text('Approve all 3'));
+      await _pumpFor(tester, 20);
+      expect(find.byType(Dialog), findsNothing);
+      expect(_review, findsNothing);
+      await tester.tap(find.byKey(const Key('undo-approval')));
+      await _pumpFor(tester, 20);
+      expect(engine.undos.single.toSet(), {'/t/default', '/t/email-no-at', '/t/email-plus'});
+      expect(find.text('Review 3 captures'), findsOneWidget);
+      expect(find.byKey(const Key('undo-approval')), findsNothing);
+    });
+
+    testWidgets('what was approved before a failure can still be taken back', (tester) async {
+      final engine = _Engine()..failsFor.add('email-plus');
+      await _open(tester, engine);
+      await tester.tap(find.text('Approve all 3'));
+      await _pumpFor(tester, 20);
+      expect(find.textContaining('disk full'), findsOneWidget);
+      expect(engine.approvals, isNotEmpty);
+      await tester.tap(find.byKey(const Key('undo-approval')));
+      await _pumpFor(tester, 20);
+      expect(engine.undos.single, hasLength(engine.approvals.length));
+      expect(find.text('Review 3 captures'), findsOneWidget);
+    });
+
+    testWidgets('a baseline changed since the approval is left, and it says so', (tester) async {
+      final engine = _Engine()..changedSince.add('/t/default');
+      await _open(tester, engine);
+      await tester.tap(find.text('Approve all 3'));
+      await _pumpFor(tester, 20);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await _pumpFor(tester, 20);
+      expect(find.text('Review 2 captures'), findsOneWidget);
+      expect(find.text('1 baseline has changed since the approval, so it was left as it is.'),
+          findsOneWidget);
+    });
+
+    testWidgets('a card is included or left out by its box, and a row\'s eye shows only that row',
+        (tester) async {
+      final engine = _Engine();
+      await _open(tester, engine);
+      await tester.tap(find.text('Include in approval').first);
+      await _pumpFor(tester, 4);
+      expect(find.text('Approve 2'), findsOneWidget);
+      expect(engine.approvals, isEmpty, reason: 'the box approves nothing itself');
+      await tester.tap(find.byKey(const ValueKey('only-email-plus')));
+      await _pumpFor(tester, 4);
+      expect(find.text('Showing only 1 below; Review and Approve take only that one'), findsOneWidget);
+      expect(find.text('Approve 1'), findsOneWidget);
+      await tester.tap(find.byTooltip('Stop showing only this row'));
+      await _pumpFor(tester, 4);
+      expect(find.text('Approve 2'), findsOneWidget);
     });
 
     testWidgets('a refused approval says why and leaves the capture to review', (tester) async {

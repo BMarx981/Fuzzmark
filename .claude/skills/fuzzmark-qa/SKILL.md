@@ -42,7 +42,7 @@ start appear there and the user can watch them live. Say so when it applies.
 When the user refers to what they see or selected in the app ("approve the
 ones I picked", "what am I looking at"), call `get_review_state`: it shows the
 report open in the app, the captures and variants selected there, and recent
-approvals.
+approvals (`undone` marks one the user took back: it no longer stands).
 
 ## Visual verdicts
 

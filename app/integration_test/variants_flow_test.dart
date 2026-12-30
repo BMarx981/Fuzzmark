@@ -226,8 +226,7 @@ void main() {
     // Compared: one row picked narrows approval.
     expect(_gridRows(), findsNWidgets(2));
     expect(find.text('Approve all 2'), findsOneWidget);
-    await _tap(tester, find.descendant(
-        of: find.byKey(ValueKey('grid-$variantId')), matching: find.byType(Checkbox)));
+    await _tap(tester, find.byKey(ValueKey('only-$variantId')));
     await _settle(tester);
     expect(find.text('Approve 1'), findsOneWidget);
     await _shot(tester, '3-results');

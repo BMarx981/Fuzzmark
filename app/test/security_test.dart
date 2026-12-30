@@ -340,8 +340,7 @@ void main() {
 
     testWidgets('picking rows narrows the findings', (tester) async {
       await open(tester);
-      await tester.tap(find.descendant(
-          of: find.byKey(const ValueKey('grid-msg-sql')), matching: find.byType(Checkbox)));
+      await tester.tap(find.byKey(const ValueKey('only-msg-sql')));
       await tester.pumpAndSettle();
       final panel = find.byKey(const ValueKey('security-panel'));
       expect(find.descendant(of: panel, matching: find.text('database error shown')), findsOneWidget);

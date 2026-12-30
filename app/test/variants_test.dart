@@ -291,8 +291,6 @@ void main() {
       return engine;
     }
 
-    Finder row(String id) => find.byKey(ValueKey('grid-$id'));
-
     testWidgets('shows the grid first and names each capture\'s variant', (tester) async {
       await open(tester);
       expect(find.text('Variants'), findsOneWidget);
@@ -310,11 +308,11 @@ void main() {
     testWidgets('picking rows narrows the captures, outcomes, and errors, and approval',
         (tester) async {
       final engine = await open(tester);
-      await tester.tap(find.descendant(of: row('email-no-at'), matching: find.byType(Checkbox)));
+      await tester.tap(find.byKey(const ValueKey('only-email-no-at')));
       await tester.pumpAndSettle();
       expect(find.text('Approve 1'), findsOneWidget);
       expect(find.text('[error] email-no-at: boom'), findsOneWidget);
-      expect(find.byType(FilterChip), findsOneWidget);
+      expect(find.text('Include in approval'), findsOneWidget);
 
       final review = engine.posts['/api/review/state']!.last;
       expect(review['selected_variants'], ['email-no-at']);
@@ -328,7 +326,7 @@ void main() {
 
       await tester.tap(find.text('Show all'));
       await tester.pumpAndSettle();
-      expect(find.byType(FilterChip), findsNWidgets(2));
+      expect(find.text('Include in approval'), findsNWidgets(2));
     });
 
     testWidgets('approving both variants sends one call per variant', (tester) async {

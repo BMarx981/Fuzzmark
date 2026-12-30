@@ -20,6 +20,7 @@ from .models import (
     ApprovalResult,
     SkippedApproval,
 )
+from .replaced import ReplacedBaselines
 from .store import BASELINE_SUFFIX, baseline_path, existing_baselines
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "ACTIONS",
     "NEW",
     "UPDATED",
+    "ReplacedBaselines",
     "baseline_path",
     "existing_baselines",
     "BASELINE_SUFFIX",

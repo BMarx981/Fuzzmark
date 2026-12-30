@@ -263,8 +263,8 @@ class VariantGrid extends StatelessWidget {
                 style: FuzzText.caption.copyWith(color: c.textMuted),
               ),
               if (picked != null && picked.isNotEmpty) ...[
-                Text('${picked.length} selected: captures, outcomes, and errors '
-                    'below show only these',
+                Text('Showing only ${picked.length} below; Review and Approve take only '
+                    '${picked.length == 1 ? 'that one' : 'those'}',
                     style: FuzzText.caption.copyWith(color: c.textSecondary)),
                 TextButton(onPressed: onClearSelection, child: const Text('Show all')),
               ],
@@ -298,7 +298,7 @@ class VariantGrid extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(
         children: [
-          if (selectable) const SizedBox(width: 40),
+          if (selectable) SizedBox(width: 40, child: Text('Only', style: style)),
           SizedBox(width: _pictureColumn, child: Text('Capture', style: style)),
           SizedBox(width: 180, child: Text('Variant', style: style)),
           Expanded(flex: 3, child: Text('Field and value', style: style)),
@@ -330,9 +330,19 @@ class VariantGrid extends StatelessWidget {
           if (picked != null)
             SizedBox(
               width: 40,
-              child: Checkbox(
-                value: picked.contains(r.id),
-                onChanged: onToggle == null ? null : (_) => onToggle!(r.id),
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: IconButton(
+                  key: ValueKey('only-${r.id}'),
+                  tooltip: picked.contains(r.id)
+                      ? 'Stop showing only this row'
+                      : 'Show only this row below',
+                  isSelected: picked.contains(r.id),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.visibility_outlined, size: 16, color: c.textMuted),
+                  selectedIcon: Icon(Icons.visibility, size: 16, color: c.accentText),
+                  onPressed: onToggle == null ? null : () => onToggle!(r.id),
+                ),
               ),
             ),
           SizedBox(

@@ -74,8 +74,11 @@ def record_approval(
     captures: list[str],
     origin: str,
     variants: Iterable[str] = (),
+    undone: bool = False,
 ) -> None:
     """Remember that `captures` of `test_name` were approved by `origin`.
+
+    With `undone`, that the user took back their approval instead.
 
     `variants` names the variant each capture came from, `default` for the
     control. They are recorded, each name once, only when a variant's capture
@@ -90,6 +93,8 @@ def record_approval(
         "origin": origin,
         "at": time.time(),
     }
+    if undone:
+        entry["undone"] = True
     ids = list(dict.fromkeys(variants))
     if any(v != DEFAULT_VARIANT for v in ids):
         entry["captures"] = list(dict.fromkeys(captures))

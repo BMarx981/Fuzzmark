@@ -81,11 +81,7 @@ class CaptureCard extends StatelessWidget {
                   onPressed: () => onOpen(DiffViewerMode.sideBySide),
                 ),
                 const SizedBox(width: 4),
-                FilterChip(
-                  selected: selected,
-                  label: const Text('Approve'),
-                  onSelected: onSelected,
-                ),
+                _IncludeBox(value: selected, onChanged: onSelected),
               ] else
                 RevealPath(path: capture.path),
             ],
@@ -170,6 +166,45 @@ class CaptureCard extends StatelessWidget {
                   child: Text('file missing',
                       style: FuzzText.caption.copyWith(color: c.dangerText)),
                 ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Whether the Approve button at the top takes this capture in. It approves
+/// nothing itself.
+class _IncludeBox extends StatelessWidget {
+  const _IncludeBox({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    final change = onChanged;
+    return Tooltip(
+      message: 'The Approve button at the top takes in the captures ticked here.',
+      child: MergeSemantics(
+        child: InkWell(
+          borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
+          onTap: change == null ? null : () => change(!value),
+          child: Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: value,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: change == null ? null : (v) => change(v ?? false),
+                ),
+                Text('Include in approval',
+                    style: FuzzText.caption.copyWith(color: c.textSecondary)),
+              ],
+            ),
+          ),
         ),
       ),
     );

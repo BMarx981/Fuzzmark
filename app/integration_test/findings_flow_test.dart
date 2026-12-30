@@ -269,7 +269,10 @@ void main() {
     expect(find.text('No baselines yet: approving saves them in baselines/ beside the project.'),
         findsOneWidget);
     expect(find.textContaining(RegExp(r'^Approve (all )?[1-9]')), findsOneWidget);
-    expect(tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Approve').first).selected,
+    final include = find.ancestor(
+        of: find.text('Include in approval').first, matching: find.byType(Row)).first;
+    expect(
+        tester.widget<Checkbox>(find.descendant(of: include, matching: find.byType(Checkbox))).value,
         isTrue);
     await _shot(tester, '4-results');
 
