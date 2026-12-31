@@ -108,12 +108,12 @@ wrong; **slows** extra steps or waiting; **polish**.
 
 | # | Finding | Sev | Where |
 |---|---|---|---|
-| 7.1 | Long runs show no elapsed time or estimate; Cancel gives no feedback; the screen can't be left during a run | slows | `screens/results_summary.dart:67-83`, `state/run_controller.dart:260`, `screens/results_screen.dart:371` |
-| 7.2 | Run… opens a ready card that hides the last results | slows | `screens/test_table.dart:137-141`, `screens/results_screen.dart:530` |
-| 7.3 | Watch run is on by default and forgotten each time | polish | `screens/results_screen.dart:58` |
-| 7.4 | Side-by-side panels zoom and pan separately; the slider and modes have no keys; Diff has no legend; temp paths under every panel | slows | `screens/diff_viewer.dart:493-501`, `:377-388`, `:505` |
+| 7.1 (in part, step 7: elapsed time and Cancelling) | Long runs show no elapsed time or estimate; Cancel gives no feedback; the screen can't be left during a run | slows | `screens/results_summary.dart:67-83`, `state/run_controller.dart:260`, `screens/results_screen.dart:371` |
+| 7.2 (done, step 7) | Run… opens a ready card that hides the last results | slows | `screens/test_table.dart:137-141`, `screens/results_screen.dart:530` |
+| 7.3 (done, step 7) | Watch run is on by default and forgotten each time | polish | `screens/results_screen.dart:58` |
+| 7.4 (done, step 7) | Side-by-side panels zoom and pan separately; the slider and modes have no keys; Diff has no legend; temp paths under every panel | slows | `screens/diff_viewer.dart:493-501`, `:377-388`, `:505` |
 | 7.5 | The results page repeats every outcome under the grid and gives each capture a full card | slows | `screens/results_screen.dart:615-644` |
-| 7.6 | No shortcuts outside the viewer and ⌘K: no ⌘S, ⌘R, ⌘., ⌘Z; Enter doesn't submit several dialogs | slows | `screens/` (no `SingleActivator` elsewhere) |
+| 7.6 (done, step 7) | No shortcuts outside the viewer and ⌘K: no ⌘S, ⌘R, ⌘., ⌘Z; Enter doesn't submit several dialogs | slows | `screens/` (no `SingleActivator` elsewhere) |
 
 ## Bigger ideas, beyond one item
 

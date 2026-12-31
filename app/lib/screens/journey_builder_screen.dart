@@ -17,6 +17,7 @@ import '../state/test_names.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
+import 'enter_submits.dart';
 import 'form_choice_dialog.dart';
 import 'journey_filmstrip.dart';
 import 'page_picture.dart';
@@ -24,7 +25,7 @@ import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'saved_test_edit.dart';
 import 'test_builder_screen.dart' show SavedTestDialog;
-import 'undo_keys.dart';
+import 'screen_keys.dart';
 
 /// Builds a journey by walking the site: the pages it goes through in a
 /// filmstrip across the top, and below it the page selected there, with its
@@ -80,7 +81,7 @@ class JourneyBuilderScreen extends ConsumerStatefulWidget {
 }
 
 class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
-    with UndoKeys<JourneyBuilderScreen> {
+    with ScreenKeys<JourneyBuilderScreen> {
   /// How far down each page picture its content goes, by screenshot path.
   final _contentFractions = <String, double?>{};
 
@@ -267,6 +268,24 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
         _ when _due != null => 'The journey is about to replay.',
         _ => null,
       };
+
+  /// Why Save is off; null while it can be pressed.
+  String? get _whyNoSave =>
+      _whyBusy ?? (_editing && !_changed ? 'Nothing has changed since the journey was saved.' : null);
+
+  @override
+  ScreenKey get onSave {
+    final why = _whyNoSave;
+    return (press: why != null ? null : _editing ? _saveEdit : _save, whyOff: why);
+  }
+
+  /// Runs a saved journey, saving its changes first. A new one is run from
+  /// the dialog that follows its first save.
+  @override
+  ScreenKey get onRun {
+    final why = _editing ? _whyBusy : 'Save the journey first (⌘S), then run it.';
+    return (press: why != null ? null : () => _saveEdit(run: true), whyOff: why);
+  }
 
   /// Why a step can't be added now; null when it can.
   String? get _whyNoAdd =>
@@ -1123,8 +1142,6 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   Widget build(BuildContext context) {
     final c = context.fuzz;
     final whyBusy = _whyBusy;
-    final whyNoSave =
-        whyBusy ?? (_editing && !_changed ? 'Nothing has changed since the journey was saved.' : null);
     return LeaveGuard(
       reason: _saving ? 'Saving the journey. This takes a moment.' : null,
       child: Scaffold(
@@ -1143,9 +1160,10 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                   if (_editing) ...[
                     WhyOff(
                       whyBusy,
+                      keys: '⌘R',
                       child: OutlinedButton.icon(
                         key: const Key('save-and-run'),
-                        onPressed: whyBusy == null ? () => _saveEdit(run: true) : null,
+                        onPressed: onRun.press,
                         icon: const Icon(Icons.play_arrow, size: 18),
                         label: Text(_changed ? 'Save and run' : 'Run'),
                       ),
@@ -1153,13 +1171,10 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                     const SizedBox(width: FuzzSpace.sm),
                   ],
                   WhyOff(
-                    whyNoSave,
+                    _whyNoSave,
+                    keys: '⌘S',
                     child: FilledButton.icon(
-                      onPressed: whyNoSave != null
-                          ? null
-                          : _editing
-                              ? _saveEdit
-                              : _save,
+                      onPressed: onSave.press,
                       icon: const Icon(Icons.save_outlined, size: 18),
                       label: Text(_editing ? 'Save changes' : 'Save'),
                     ),
@@ -2120,8 +2135,11 @@ class _ListChoiceDialog extends StatefulWidget {
   State<_ListChoiceDialog> createState() => _ListChoiceDialogState();
 }
 
-class _ListChoiceDialogState extends State<_ListChoiceDialog> {
+class _ListChoiceDialogState extends State<_ListChoiceDialog> with EnterSubmits<_ListChoiceDialog> {
   bool _position = false;
+
+  @override
+  VoidCallback? get onSubmit => () => Navigator.of(context).pop(_position);
 
   @override
   Widget build(BuildContext context) {
@@ -2175,7 +2193,7 @@ class _FieldDialog extends StatefulWidget {
   State<_FieldDialog> createState() => _FieldDialogState();
 }
 
-class _FieldDialogState extends State<_FieldDialog> {
+class _FieldDialogState extends State<_FieldDialog> with EnterSubmits<_FieldDialog> {
   final TextEditingController _value = TextEditingController();
   late final List<FieldOption> _options =
       widget.field.options.where((o) => o.value.isNotEmpty).toList();
@@ -2203,6 +2221,9 @@ class _FieldDialogState extends State<_FieldDialog> {
     }
     return {'kind': 'fill', 'selector': selector, 'value': _value.text};
   }
+
+  @override
+  VoidCallback? get onSubmit => () => Navigator.of(context).pop(_step());
 
   @override
   Widget build(BuildContext context) {
@@ -2311,6 +2332,7 @@ class _TestFormDialog extends StatelessWidget {
         TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
         FilledButton(
           key: const Key('test-form-go'),
+          autofocus: true,
           onPressed: () => Navigator.of(context).pop(true),
           child: const Text('Fill and submit'),
         ),
@@ -2336,7 +2358,7 @@ class _TextDialog extends StatefulWidget {
   State<_TextDialog> createState() => _TextDialogState();
 }
 
-class _TextDialogState extends State<_TextDialog> {
+class _TextDialogState extends State<_TextDialog> with EnterSubmits<_TextDialog> {
   final TextEditingController _text = TextEditingController();
 
   @override
@@ -2344,6 +2366,9 @@ class _TextDialogState extends State<_TextDialog> {
     _text.dispose();
     super.dispose();
   }
+
+  @override
+  VoidCallback? get onSubmit => () => Navigator.of(context).pop(_text.text.trim());
 
   @override
   Widget build(BuildContext context) {
@@ -2429,7 +2454,7 @@ class _StepEditDialog extends StatefulWidget {
   State<_StepEditDialog> createState() => _StepEditDialogState();
 }
 
-class _StepEditDialogState extends State<_StepEditDialog> {
+class _StepEditDialogState extends State<_StepEditDialog> with EnterSubmits<_StepEditDialog> {
   late final Map<String, dynamic> _step = Map.of(widget.step.step);
   late final String? _key = switch (_step['kind']) {
     'fill' => 'value',
@@ -2466,6 +2491,9 @@ class _StepEditDialogState extends State<_StepEditDialog> {
     }
     Navigator.of(context).pop(_StepEdit.changed(_step));
   }
+
+  @override
+  VoidCallback? get onSubmit => _key != null || widget.step.list != null ? _apply : null;
 
   @override
   Widget build(BuildContext context) {

@@ -241,13 +241,16 @@ class FuzzErrorBanner extends StatelessWidget {
 /// Says why [child], a button that is switched off, is off, while the pointer
 /// rests on it; [why] is null while the button is on.
 class WhyOff extends StatelessWidget {
-  const WhyOff(this.why, {super.key, required this.child});
+  const WhyOff(this.why, {super.key, this.keys, required this.child});
 
   final String? why;
+
+  /// The keys that press the button, shown while it is on.
+  final String? keys;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Tooltip(message: why ?? '', child: child);
+  Widget build(BuildContext context) => Tooltip(message: why ?? keys ?? '', child: child);
 }
 
 enum FuzzStateKind { empty, loading, error }

@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// ⌘Z and ⇧⌘Z for a builder, wherever the focus is on its screen. While a
-/// text field has the focus they stay the field's own, and under a dialog
-/// they do nothing.
-mixin UndoKeys<T extends StatefulWidget> on State<T> {
+/// What one of a screen's keys does now, or why it does nothing.
+typedef ScreenKey = ({VoidCallback? press, String? whyOff});
+
+/// A screen's keys, wherever the focus is on it: ⌘Z and ⇧⌘Z, ⌘S to save, ⌘R
+/// to run, and ⌘. to cancel. While a text field has the focus, ⌘Z and ⇧⌘Z
+/// stay the field's own. Under a dialog none of them do anything.
+mixin ScreenKeys<T extends StatefulWidget> on State<T> {
   VoidCallback? get onUndo;
   VoidCallback? get onRedo;
+
+  /// Null on a screen the key means nothing on.
+  ScreenKey? get onSave => null;
+  ScreenKey? get onRun => null;
+  ScreenKey? get onCancel => null;
 
   @override
   void initState() {
@@ -23,16 +31,36 @@ mixin UndoKeys<T extends StatefulWidget> on State<T> {
   bool _onKey(KeyEvent event) {
     final keys = HardwareKeyboard.instance;
     if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.keyZ ||
         !keys.isMetaPressed ||
         keys.isControlPressed ||
+        keys.isAltPressed ||
         !(ModalRoute.isCurrentOf(context) ?? true) ||
         !(ModalRoute.isCurrentOf(Navigator.of(context).context) ?? true)) {
       return false;
     }
+    if (event.logicalKey == LogicalKeyboardKey.keyZ) return _undoOrRedo(keys.isShiftPressed);
+    if (keys.isShiftPressed) return false;
+    final key = switch (event.logicalKey) {
+      LogicalKeyboardKey.keyS => onSave,
+      LogicalKeyboardKey.keyR => onRun,
+      LogicalKeyboardKey.period => onCancel,
+      _ => null,
+    };
+    if (key == null) return false;
+    if (key.press case final press?) {
+      press();
+    } else if (key.whyOff case final why?) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(why)));
+    }
+    return true;
+  }
+
+  bool _undoOrRedo(bool redo) {
     final focused = FocusManager.instance.primaryFocus?.context;
     if (focused?.findAncestorWidgetOfExactType<EditableText>() != null) return false;
-    final action = keys.isShiftPressed ? onRedo : onUndo;
+    final action = redo ? onRedo : onUndo;
     if (action == null) return false;
     action();
     return true;

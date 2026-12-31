@@ -5,6 +5,7 @@ import '../api/client.dart';
 import '../api/errors.dart';
 import '../state/providers.dart';
 import '../state/run_controller.dart';
+import '../state/watch_run.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'capture_card.dart';
@@ -16,12 +17,13 @@ import 'project_frame.dart';
 import 'project_sidebar.dart';
 import 'results_data.dart';
 import 'results_summary.dart';
-import 'undo_keys.dart';
+import 'screen_keys.dart';
 import 'variant_grid.dart';
 
 /// What the results screen does as it opens.
 enum ResultsStart {
-  /// Waits for the user to start a run.
+  /// Waits for the user to start a run, over the latest results when there
+  /// are some.
   ready,
 
   /// Shows the latest run.
@@ -61,10 +63,8 @@ class ResultsScreen extends ConsumerStatefulWidget {
 }
 
 class _ResultsScreenState extends ConsumerState<ResultsScreen>
-    with UndoKeys<ResultsScreen> {
+    with ScreenKeys<ResultsScreen> {
   late final FuzzmarkApi _api = ref.read(apiProvider);
-  bool _headed = true;
-
   /// The finished run shown, and its report once it is in.
   RunResult? _result;
   RunReport? _report;
@@ -74,6 +74,14 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
   bool _comparing = false;
   bool _approving = false;
   String? _error;
+
+  /// Whether the user came to run the test again, so that is what the screen
+  /// offers first.
+  bool _toRun = false;
+
+  /// Set when Run was pressed while the results shown were still being read:
+  /// a run writes over their pictures, so it waits for them.
+  bool _runNext = false;
 
   /// Set when a run finished while another screen covered this one.
   bool _compareOnReturn = false;
@@ -100,7 +108,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
   void initState() {
     super.initState();
     final jobId = widget.attachJobId;
-    if (jobId == null && widget.start == ResultsStart.latest) _loading = true;
+    _toRun = jobId == null && widget.start == ResultsStart.ready && _hasRun;
+    final latest = jobId == null && widget.start == ResultsStart.latest || _toRun;
+    if (latest) _loading = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (jobId != null) {
@@ -109,11 +119,16 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
         if (state.phase == RunPhase.finished) _finished(state.result);
       } else if (widget.start == ResultsStart.run) {
         _run();
-      } else if (widget.start == ResultsStart.latest) {
+      } else if (latest) {
         _openLatest();
       }
     });
   }
+
+  /// Whether the engine has said that this test has run.
+  bool get _hasRun =>
+      (ref.read(nextUpProvider(widget.project.path)).valueOrNull?.tests ?? const [])
+          .any((t) => t.path == widget.testPath && t.ranAt != null);
 
   @override
   void didChangeDependencies() {
@@ -132,13 +147,45 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
     super.dispose();
   }
 
-  Future<void> _run() => _runs.start(headed: _headed);
+  Future<void> _run() async {
+    if (_loading || _comparing) {
+      setState(() => _runNext = true);
+      return;
+    }
+    await _runs.start(headed: ref.read(watchRunProvider));
+  }
+
+  /// Starts the run asked for while the results were being read.
+  void _runIfNext() {
+    if (!mounted || !_runNext || _loading || _comparing) return;
+    _runNext = false;
+    _run();
+  }
 
   Future<void> _edit() async {
     if (await widget.onEdit!() && mounted) await _run();
   }
 
   Future<void> _cancel() => _runs.cancel();
+
+  @override
+  ScreenKey get onRun {
+    final busy = ref.read(runControllerProvider(_key)).isBusy;
+    return (
+      press: busy || _approving || _runNext ? null : _run,
+      whyOff: busy
+          ? 'This run is still going.'
+          : _approving
+              ? 'Approving captures. This takes a moment.'
+              : null,
+    );
+  }
+
+  @override
+  ScreenKey? get onCancel {
+    final run = ref.read(runControllerProvider(_key));
+    return run.isBusy ? (press: run.cancelling ? null : _cancel, whyOff: null) : null;
+  }
 
   Future<void> _openLatest() async {
     setState(() {
@@ -154,6 +201,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
       _fail(e);
     } finally {
       if (mounted) setState(() => _loading = false);
+      _runIfNext();
     }
   }
 
@@ -171,6 +219,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
         _report = null;
         _data = null;
         _error = null;
+        _toRun = false;
+        _runNext = false;
         _compareOnReturn = false;
         _lastApproved = const [];
         _selected.clear();
@@ -230,6 +280,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
         setState(() => _comparing = false);
         ref.invalidate(nextUpProvider(widget.project.path));
       }
+      _runIfNext();
     }
   }
 
@@ -453,10 +504,14 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
     ref.listen(runControllerProvider(_key), _onRunState);
     final state = ref.watch(runControllerProvider(_key));
     final data = _data ?? (state.phase == RunPhase.idle ? null : ResultsData.fromRun(state));
-    final showing = state.isBusy || _data == null ? state.errorMessage : null;
+    final showing = state.isBusy && !state.cancelling || state.phase == RunPhase.error && _data == null
+        ? state.errorMessage
+        : null;
     return LeaveGuard(
       reason: state.isBusy
-          ? 'This run is still going. Wait for it to finish, or cancel it.'
+          ? state.cancelling
+              ? 'This run is stopping. This takes a moment.'
+              : 'This run is still going. Wait for it to finish, or cancel it (⌘.).'
           : _approving
               ? 'Approving captures. This takes a moment.'
               : null,
@@ -474,7 +529,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
                 narrow: 900,
               ),
               const SizedBox(height: 2),
-              _facts(data),
+              _facts(state, data),
               if (_error ?? showing case final message?) ...[
                 const SizedBox(height: FuzzSpace.sm),
                 FuzzErrorBanner(message: message),
@@ -492,10 +547,14 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
     final c = context.fuzz;
     if (state.isBusy) {
       return [
-        OutlinedButton.icon(
-          onPressed: state.handle == null ? null : _cancel,
-          icon: const Icon(Icons.stop_circle_outlined, size: 18),
-          label: const Text('Cancel'),
+        Tooltip(
+          message: state.cancelling ? '' : 'Stops the run (⌘.)',
+          child: OutlinedButton.icon(
+            key: const Key('cancel-run'),
+            onPressed: state.cancelling ? null : _cancel,
+            icon: const Icon(Icons.stop_circle_outlined, size: 18),
+            label: Text(state.cancelling ? 'Cancelling…' : 'Cancel'),
+          ),
         ),
       ];
     }
@@ -504,17 +563,22 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
     final review = _shown?.toReview ?? const <ResultCapture>[];
     final toApprove = _toApprove;
     final reviewing = data != null && data.captures.any((c) => c.toReview);
-    final ran = data != null || state.isTerminal;
-    final run = idle ? _run : null;
+    final ran = data != null || state.isTerminal || _toRun;
+    final run = _approving || _runNext ? null : _run;
     const icon = Icon(Icons.play_arrow, size: 18);
     const gap = SizedBox(width: 8);
     final latest = !ran &&
         idle &&
         (ref.watch(nextUpProvider(widget.project.path)).valueOrNull?.tests ?? const [])
             .any((t) => t.path == widget.testPath && t.ranAt != null);
+    final headed = ref.watch(watchRunProvider);
+    final runFirst = _toRun || !reviewing;
+    final runLabel = Text(ran ? 'Run again' : 'Run test');
+    final view = idle && review.isNotEmpty ? () => _view(review.first) : null;
+    const compare = Icon(Icons.compare_outlined, size: 18);
     return [
       Tooltip(
-        message: _headed
+        message: headed
             ? 'A visible Chromium window opens so you can watch the run. '
                 'Clicks are slowed slightly so they are easy to follow.'
             : 'The run is headless: faster, but you cannot see what is happening.',
@@ -522,7 +586,11 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text('Watch run', style: FuzzText.label.copyWith(color: c.textSecondary)),
-            Switch(value: _headed, onChanged: idle ? (v) => setState(() => _headed = v) : null),
+            Switch(
+              key: const Key('watch-run'),
+              value: headed,
+              onChanged: (v) => ref.read(watchRunProvider.notifier).set(v),
+            ),
           ],
         ),
       ),
@@ -552,11 +620,12 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
         OutlinedButton(onPressed: _openLatest, child: const Text('Latest results')),
         gap,
       ],
-      if (reviewing)
-        OutlinedButton.icon(onPressed: run, icon: icon, label: const Text('Run again'))
-      else
-        FilledButton.icon(
-            onPressed: run, icon: icon, label: Text(ran ? 'Run again' : 'Run test')),
+      Tooltip(
+        message: _runNext ? 'It starts once the last results are in.' : '⌘R',
+        child: runFirst
+            ? FilledButton.icon(onPressed: run, icon: icon, label: runLabel)
+            : OutlinedButton.icon(onPressed: run, icon: icon, label: runLabel),
+      ),
       if (reviewing) ...[
         gap,
         OutlinedButton.icon(
@@ -566,12 +635,20 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
           label: Text(_approveLabel(toApprove, review)),
         ),
         gap,
-        FilledButton.icon(
-          key: const Key('review-changes'),
-          onPressed: idle && review.isNotEmpty ? () => _view(review.first) : null,
-          icon: const Icon(Icons.compare_outlined, size: 18),
-          label: Text(_reviewLabel(review)),
-        ),
+        if (runFirst)
+          OutlinedButton.icon(
+            key: const Key('review-changes'),
+            onPressed: view,
+            icon: compare,
+            label: Text(_reviewLabel(review)),
+          )
+        else
+          FilledButton.icon(
+            key: const Key('review-changes'),
+            onPressed: view,
+            icon: compare,
+            label: Text(_reviewLabel(review)),
+          ),
       ],
     ];
   }
@@ -593,7 +670,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
   }
 
   /// What was run, against which site, when, and its files in Finder.
-  Widget _facts(ResultsData? data) {
+  Widget _facts(RunState run, ResultsData? data) {
     final c = context.fuzz;
     final result = _result;
     final style = FuzzText.caption.copyWith(color: c.textSecondary);
@@ -612,6 +689,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
       children: [
         if (data != null) Text(data.size, style: style),
         if (ranAt != null) Text('ran ${agoLabel(ranAt, DateTime.now())}', style: style),
+        if (run.phase == RunPhase.finished)
+          if (run.took case final took?) Text('took ${clockLabel(took)}', style: style),
         if (latest?.edited ?? false)
           Text('the test has changed since: run it again to see how it does now',
               key: const Key('edited-since'), style: style.copyWith(color: c.textPrimary)),

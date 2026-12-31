@@ -49,6 +49,9 @@ class RunState {
     this.variantIds = const [],
     this.variantProgress = const {},
     this.variantErrors = const {},
+    this.startedAt,
+    this.endedAt,
+    this.cancelling = false,
   });
 
   final RunPhase phase;
@@ -89,6 +92,21 @@ class RunState {
   /// Console errors, page errors, and failed requests so far, by variant.
   final Map<String, int> variantErrors;
 
+  /// When the run started and ended, for how long it takes. The start of a
+  /// run another client started is null until the engine has said.
+  final DateTime? startedAt;
+  final DateTime? endedAt;
+
+  /// True from Cancel until the run has stopped, which waits for the step
+  /// it is on.
+  final bool cancelling;
+
+  /// How long the run took; null while it goes.
+  Duration? get took => switch ((startedAt, endedAt)) {
+        (final from?, final to?) => to.difference(from),
+        _ => null,
+      };
+
   bool get hasVariants => variantIds.isNotEmpty;
 
   /// Variants that finished, ran or not, out of [variantIds].
@@ -125,6 +143,9 @@ class RunState {
     List<String>? variantIds,
     Map<String, VariantProgress>? variantProgress,
     Map<String, int>? variantErrors,
+    DateTime? startedAt,
+    DateTime? endedAt,
+    bool? cancelling,
   }) {
     return RunState(
       phase: phase ?? this.phase,
@@ -150,8 +171,19 @@ class RunState {
       variantIds: variantIds ?? this.variantIds,
       variantProgress: variantProgress ?? this.variantProgress,
       variantErrors: variantErrors ?? this.variantErrors,
+      startedAt: startedAt ?? this.startedAt,
+      endedAt: endedAt ?? this.endedAt,
+      cancelling: cancelling ?? this.cancelling,
     );
   }
+
+  /// The run ended in [phase].
+  RunState ended(RunPhase phase, {String? errorMessage}) => copyWith(
+        phase: phase,
+        errorMessage: errorMessage,
+        endedAt: DateTime.now(),
+        cancelling: false,
+      );
 }
 
 /// Appends [incoming] spam checks to [existing]. A final check replaces the
@@ -215,7 +247,7 @@ class RunController extends StateNotifier<RunState> {
     if (state.isBusy) return;
     await _sub?.cancel();
     _sub = null;
-    state = const RunState(phase: RunPhase.starting);
+    state = RunState(phase: RunPhase.starting, startedAt: DateTime.now());
     try {
       final handle = await _api.startRun(
         projectPath: _key.projectPath,
@@ -224,11 +256,9 @@ class RunController extends StateNotifier<RunState> {
         slowMoMs: slowMoMs,
       );
       _follow(handle);
+      if (state.cancelling) await _stop(handle);
     } catch (exc) {
-      state = state.copyWith(
-        phase: RunPhase.error,
-        errorMessage: exc.toString(),
-      );
+      state = state.ended(RunPhase.error, errorMessage: exc.toString());
     }
   }
 
@@ -246,6 +276,15 @@ class RunController extends StateNotifier<RunState> {
     _clearBuffers();
     state = const RunState(phase: RunPhase.running, attached: true);
     _follow(JobHandle(jobId: jobId, kind: 'run'));
+    try {
+      final job = await _api.fetchJob(jobId);
+      if (!mounted || state.handle?.jobId != jobId || job.startedAt <= 0) return;
+      state = state.copyWith(
+        startedAt: DateTime.fromMillisecondsSinceEpoch((job.startedAt * 1000).round()),
+      );
+    } catch (_) {
+      return;
+    }
   }
 
   void _follow(JobHandle handle) {
@@ -257,14 +296,21 @@ class RunController extends StateNotifier<RunState> {
     );
   }
 
+  /// Asks the run to stop. One that is still starting stops as soon as the
+  /// engine has it.
   Future<void> cancel() async {
-    final handle = state.handle;
-    if (handle == null || state.isTerminal) return;
+    if (!state.isBusy || state.cancelling) return;
+    state = state.copyWith(cancelling: true);
+    if (state.handle case final handle?) await _stop(handle);
+  }
+
+  /// A run that couldn't be asked to stop goes on, and can be asked again.
+  Future<void> _stop(JobHandle handle) async {
     try {
       await _api.cancelJob(handle.jobId);
-    } catch (_) {
-      // The stream still emits a terminal event when the worker stops,
-      // so a failed cancel POST doesn't need special handling here.
+    } catch (exc) {
+      if (!mounted || !state.isBusy) return;
+      state = state.copyWith(cancelling: false, errorMessage: exc.toString());
     }
   }
 
@@ -388,8 +434,11 @@ class RunController extends StateNotifier<RunState> {
         _bufTerminalPhase == null) {
       return;
     }
+    final ends = _bufTerminalPhase != null;
     state = state.copyWith(
       phase: _bufTerminalPhase,
+      endedAt: ends ? DateTime.now() : null,
+      cancelling: ends ? false : null,
       testName: _bufTestName,
       totalSteps: _bufTotalSteps,
       viewports: _bufViewports,
@@ -470,10 +519,7 @@ class RunController extends StateNotifier<RunState> {
     _flushTimer?.cancel();
     _flushTimer = null;
     _clearBuffers();
-    state = state.copyWith(
-      phase: RunPhase.error,
-      errorMessage: exc.toString(),
-    );
+    state = state.ended(RunPhase.error, errorMessage: exc.toString());
   }
 
   void _onStreamDone() {
@@ -482,8 +528,8 @@ class RunController extends StateNotifier<RunState> {
     _flushTimer?.cancel();
     _flushTimer = null;
     _clearBuffers();
-    state = state.copyWith(
-      phase: RunPhase.error,
+    state = state.ended(
+      RunPhase.error,
       errorMessage: 'run job stream closed before a terminal event',
     );
   }

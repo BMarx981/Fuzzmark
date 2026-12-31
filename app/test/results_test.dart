@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
 import 'package:fuzzmark_app/screens/capture_card.dart';
@@ -14,8 +17,12 @@ import 'package:fuzzmark_app/screens/diff_viewer.dart';
 import 'package:fuzzmark_app/screens/findings_panel.dart';
 import 'package:fuzzmark_app/screens/results_data.dart';
 import 'package:fuzzmark_app/screens/results_screen.dart';
+import 'package:fuzzmark_app/screens/results_summary.dart';
 import 'package:fuzzmark_app/state/providers.dart';
+import 'package:fuzzmark_app/state/watch_run.dart';
 import 'package:fuzzmark_app/theme.dart';
+
+import 'frame_helpers.dart';
 
 const _project = '/work/site/project.json';
 const _test = 'tests/contact.json';
@@ -104,6 +111,12 @@ class _Engine {
   String? approveFails;
   Completer<void>? holdReport;
 
+  /// Whether the test has run before.
+  bool ran = false;
+  bool cancelFails = false;
+  double? jobStartedAt;
+  final headed = <bool>[];
+
   /// Sends an event of the run going; the one that ends it ends the stream.
   void push(Map<String, Object?> event) {
     events.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
@@ -169,7 +182,24 @@ class _Engine {
             case '/api/projects/tests/report':
               await holdReport?.future;
               reply = _report;
+            case '/api/projects/next' when ran:
+              reply = {
+                'tests': [
+                  {'path': _test, 'name': 'contact', 'ran_at': 1766000000.0},
+                ],
+              };
+            case '/api/jobs/job1/cancel' when cancelFails:
+              status = 500;
+              reply = {'error': 'the job is stuck'};
+            case '/api/jobs/job1':
+              reply = {
+                'job_id': 'job1',
+                'kind': 'run',
+                'state': 'running',
+                'started_at': jobStartedAt,
+              };
             case '/api/jobs/run':
+              headed.add((body as Map)['headed'] == true);
               events = StreamController<List<int>>();
               reply = {'job_id': 'job1', 'kind': 'run'};
             case '/api/review/state':
@@ -230,7 +260,9 @@ Future<void> _pumpFor(WidgetTester tester, [int times = 10]) async {
 }
 
 Future<void> _open(WidgetTester tester, _Engine engine,
-    {ResultsStart start = ResultsStart.latest, Size size = const Size(1500, 2600)}) async {
+    {ResultsStart start = ResultsStart.latest,
+    String? attach,
+    Size size = const Size(1500, 2600)}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -238,12 +270,18 @@ Future<void> _open(WidgetTester tester, _Engine engine,
     overrides: [apiProvider.overrideWithValue(engine.api())],
     child: MaterialApp(
       theme: buildLightTheme(),
-      home: ResultsScreen(
-        project: FuzzmarkProject.fromJson(
-            {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
-        testPath: _test,
-        start: start,
-      ),
+      home: Consumer(builder: (_, ref, _) {
+        final next = ref.watch(nextUpProvider(_project));
+        return next.isLoading && !next.hasValue
+            ? const SizedBox()
+            : ResultsScreen(
+                project: FuzzmarkProject.fromJson(
+                    {'path': _project, 'name': 'site', 'base_url': 'https://site.test/'}),
+                testPath: _test,
+                start: start,
+                attachJobId: attach,
+              );
+      }),
     ),
   ));
   await _pumpFor(tester);
@@ -400,6 +438,185 @@ void main() {
     engine.push({'event': 'cancelled'});
     await _pumpFor(tester);
     expect(_onTop('Run cancelled'), findsOneWidget);
+  });
+
+  testWidgets('⌘R runs, ⌘. cancels once, and the screen says so until it has stopped',
+      (tester) async {
+    final engine = _Engine();
+    await _open(tester, engine, start: ResultsStart.ready);
+    await pressCommand(tester, LogicalKeyboardKey.period);
+    expect(engine.calls, isNot(contains('/api/jobs/run')));
+    await pressCommand(tester, LogicalKeyboardKey.keyR);
+    await _pumpFor(tester);
+    expect(engine.calls.where((c) => c == '/api/jobs/run'), hasLength(1));
+    expect(find.byKey(const Key('elapsed')), findsOneWidget);
+    await pressCommand(tester, LogicalKeyboardKey.keyR);
+    await _pumpFor(tester);
+    expect(engine.calls.where((c) => c == '/api/jobs/run'), hasLength(1));
+    expect(find.text('This run is still going.'), findsOneWidget);
+
+    await pressCommand(tester, LogicalKeyboardKey.period);
+    await pressCommand(tester, LogicalKeyboardKey.period);
+    await _pumpFor(tester);
+    expect(engine.calls.where((c) => c == '/api/jobs/job1/cancel'), hasLength(1));
+    expect(_onTop('Cancelling…'), findsOneWidget);
+    expect(_onTop('It stops once the step it is on is done.'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Cancelling…'), findsOneWidget);
+    engine.push({'event': 'cancelled'});
+    await _pumpFor(tester);
+    expect(_onTop('Run cancelled'), findsOneWidget);
+    expect(find.byKey(const Key('elapsed')), findsNothing);
+  });
+
+  testWidgets('a cancel that does not get through says so and can be pressed again', (tester) async {
+    final engine = _Engine()..cancelFails = true;
+    await _open(tester, engine, start: ResultsStart.run);
+    await tester.tap(find.text('Cancel'));
+    await _pumpFor(tester);
+    expect(find.text('The job is stuck.'), findsOneWidget);
+    engine.cancelFails = false;
+    await tester.tap(find.text('Cancel'));
+    await _pumpFor(tester);
+    expect(find.text('The job is stuck.'), findsNothing);
+    expect(_onTop('Cancelling…'), findsOneWidget);
+    engine.push({'event': 'cancelled'});
+    await _pumpFor(tester);
+    expect(find.text('The job is stuck.'), findsNothing);
+  });
+
+  testWidgets('a run Claude started counts from when it started', (tester) async {
+    final engine = _Engine()
+      ..jobStartedAt = DateTime.now().millisecondsSinceEpoch / 1000 - 3725;
+    await _open(tester, engine, attach: 'job1');
+    expect(tester.widget<Text>(find.descendant(
+        of: find.byKey(const Key('elapsed')), matching: find.byType(Text))).data, startsWith('1:02:0'));
+    engine.push({'event': 'finished', 'result': _finished});
+    await _pumpFor(tester);
+    expect(find.textContaining('took 1:02:0'), findsOneWidget);
+  });
+
+  test('a time reads as a clock shows it', () {
+    expect([for (final s in [0, 42, 75, 3735]) clockLabel(Duration(seconds: s))],
+        ['0:00', '0:42', '1:15', '1:02:15']);
+  });
+
+  testWidgets('Run… keeps the last results on view, and running comes first', (tester) async {
+    final engine = _Engine()
+      ..ran = true
+      ..holdReport = Completer<void>();
+    await _open(tester, engine, start: ResultsStart.ready);
+    expect(find.byKey(const ValueKey('grid-email-no-at')), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Run again'), findsOneWidget);
+    expect(engine.calls, isNot(contains('/api/jobs/run')));
+
+    await tester.tap(find.text('Run again'));
+    await _pumpFor(tester);
+    expect(engine.calls, isNot(contains('/api/jobs/run')),
+        reason: 'a run would write over the pictures being compared');
+    expect(find.byTooltip('It starts once the last results are in.'), findsOneWidget);
+    engine.holdReport!.complete();
+    await _pumpFor(tester);
+    expect(engine.calls.where((c) => c == '/api/jobs/run'), hasLength(1));
+
+    engine.push({'event': 'finished', 'result': _finished});
+    await _pumpFor(tester);
+    expect(tester.widget(_review), isA<FilledButton>(), reason: 'now there is something to review');
+    expect(find.byType(FilledButton), findsOneWidget);
+  });
+
+  testWidgets('Watch run is remembered', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final engine = _Engine();
+    await _open(tester, engine, start: ResultsStart.ready);
+    await tester.tap(find.byKey(const Key('watch-run')));
+    await _pumpFor(tester);
+    expect((await SharedPreferences.getInstance()).getBool(WatchRun.key), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, engine, start: ResultsStart.ready);
+    await tester.tap(find.text('Run test'));
+    await _pumpFor(tester);
+    expect(engine.headed, [false]);
+  });
+
+  testWidgets('pictures side by side share a scale and a zoom, and the keys change the view',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('fuzzmark-viewer-')))!;
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Future<String> png(String name, int height) async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(Colors.teal, BlendMode.src);
+      final image = await recorder.endRecording().toImage(400, height);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return (await File('${dir.path}/$name.png').writeAsBytes(data!.buffer.asUint8List())).path;
+    }
+
+    final (base, now, diff) = (await tester.runAsync(
+        () async => (await png('base', 1600), await png('now', 2000), await png('diff', 1600))))!;
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: buildLightTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showCaptureViewer(context, captures: [
+              ResultCapture(
+                name: 'page',
+                stepIndex: 1,
+                path: now,
+                baselinePath: base,
+                diffPath: diff,
+                verdict: 'layout-break',
+              ),
+            ]),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final pictures = find.byType(RawImage);
+    expect(pictures, findsNWidgets(3));
+    Size sizeOf(int i) => tester.getSize(pictures.at(i));
+    expect(sizeOf(0).width, closeTo(sizeOf(1).width, 0.1), reason: 'a longer page is not drawn smaller');
+    expect(sizeOf(1).height / sizeOf(0).height, closeTo(2000 / 1600, 0.01));
+
+    List<double> scales() => [
+          for (final v in tester.widgetList<InteractiveViewer>(find.byType(InteractiveViewer)))
+            v.transformationController!.value.getMaxScaleOnAxis(),
+        ];
+    final panel = tester.getCenter(find.byType(InteractiveViewer).first);
+    final pointer = TestPointer(1, ui.PointerDeviceKind.mouse)..hover(panel);
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, -200)));
+    await tester.pump();
+    expect(scales().toSet(), hasLength(1));
+    expect(scales().first, greaterThan(1));
+    bool canFit() =>
+        tester.widget<IconButton>(find.byKey(const Key('viewer-fit'))).onPressed != null;
+    expect(canFit(), isTrue);
+    await _press(tester, LogicalKeyboardKey.digit0);
+    expect(scales(), [1, 1, 1]);
+    expect(canFit(), isFalse);
+    expect(find.textContaining('Black: unchanged'), findsOneWidget);
+    expect(find.text(now), findsNothing, reason: 'a file\'s path is in a tooltip');
+
+    await _press(tester, LogicalKeyboardKey.digit2);
+    expect(find.textContaining('Drag the divider'), findsOneWidget);
+    double divider() => tester.getCenter(find.byIcon(Icons.swap_horiz)).dx;
+    final before = divider();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(divider(), greaterThan(before));
+    await _press(tester, LogicalKeyboardKey.digit3);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.digit1);
+    expect(find.byType(InteractiveViewer), findsNWidgets(3));
   });
 
   testWidgets('a run that ends while the screen is covered is compared on coming back',

@@ -14,6 +14,8 @@ import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 import 'package:fuzzmark_app/theme/fuzzmark_tokens.dart';
 
+import 'frame_helpers.dart';
+
 const _projectPath = '/work/site/project.json';
 const _pageUrl = 'https://site.test/contact';
 
@@ -651,7 +653,30 @@ void main() {
         .message!;
     expect(why(), 'Fill a field, or tick a button or link, first.');
     await _type(tester, '#name', 'Ada');
-    expect(why(), '');
+    expect(why(), '⌘S');
+  });
+
+  testWidgets('⌘S and ⌘R save, or say why not, and Enter saves the dialog', (tester) async {
+    await _open(tester);
+    await pressCommand(tester, LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Fill a field, or tick a button or link, first.'), findsOneWidget);
+    await _type(tester, '#name', 'Ada');
+    await pressCommand(tester, LogicalKeyboardKey.keyR);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, 'Save and run'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await pressCommand(tester, LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(find.text('Save test'), findsNWidgets(2));
+    await pressCommand(tester, LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(find.text('Save test'), findsNWidgets(2), reason: 'the keys wait while a dialog is open');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(SavedTestDialog), findsOneWidget);
   });
 
   testWidgets('a required field left empty beside its variants says the control needs a value',

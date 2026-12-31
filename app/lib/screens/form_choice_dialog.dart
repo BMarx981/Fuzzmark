@@ -39,6 +39,7 @@ class FormChoiceDialog extends StatelessWidget {
             for (final (i, f) in forms.indexed)
               ListTile(
                 key: Key('form-choice-$i'),
+                autofocus: i == 0,
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.edit_note),
                 title: Text(

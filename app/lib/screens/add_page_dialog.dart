@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/fuzzmark_tokens.dart';
+import 'enter_submits.dart';
 
 /// Asks for the address of a page no link reaches and adds it to the
 /// project. [add] gets the full address and returns null when the page was
@@ -44,7 +45,7 @@ class AddPageDialog extends StatefulWidget {
   State<AddPageDialog> createState() => _AddPageDialogState();
 }
 
-class _AddPageDialogState extends State<AddPageDialog> {
+class _AddPageDialogState extends State<AddPageDialog> with EnterSubmits<AddPageDialog> {
   late final _url = TextEditingController(text: _origin());
   final _focus = FocusNode();
   String? _error;
@@ -88,6 +89,9 @@ class _AddPageDialogState extends State<AddPageDialog> {
       });
     }
   }
+
+  @override
+  VoidCallback? get onSubmit => _busy ? null : _submit;
 
   @override
   Widget build(BuildContext context) {

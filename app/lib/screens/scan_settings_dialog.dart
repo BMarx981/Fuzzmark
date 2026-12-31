@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../theme/fuzzmark_tokens.dart';
+import 'enter_submits.dart';
 
 /// What to scan: the address to start from and the crawl limits.
 class ScanRequest {
@@ -49,7 +50,7 @@ class ScanSettingsDialog extends StatefulWidget {
   State<ScanSettingsDialog> createState() => _ScanSettingsDialogState();
 }
 
-class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
+class _ScanSettingsDialogState extends State<ScanSettingsDialog> with EnterSubmits<ScanSettingsDialog> {
   late final _baseUrl = TextEditingController(text: widget.initial.baseUrl);
   late final _depth = TextEditingController(text: '${widget.initial.bounds.maxDepth}');
   late final _pages = TextEditingController(text: '${widget.initial.bounds.maxPages}');
@@ -225,6 +226,9 @@ class _ScanSettingsDialogState extends State<ScanSettingsDialog> {
       ),
     ];
   }
+
+  @override
+  VoidCallback? get onSubmit => _start;
 
   @override
   Widget build(BuildContext context) {

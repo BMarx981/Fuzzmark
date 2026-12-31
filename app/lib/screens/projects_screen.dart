@@ -10,6 +10,7 @@ import '../help/help.dart';
 import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'enter_submits.dart';
 import 'page_thumb.dart';
 import 'paths.dart';
 import 'project_sidebar.dart' show agoLabel;
@@ -482,7 +483,7 @@ class _NewProjectDialog extends StatefulWidget {
   State<_NewProjectDialog> createState() => _NewProjectDialogState();
 }
 
-class _NewProjectDialogState extends State<_NewProjectDialog> {
+class _NewProjectDialogState extends State<_NewProjectDialog> with EnterSubmits<_NewProjectDialog> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: startFolderFor(widget.address) ?? '');
   late final _baseUrl = TextEditingController(text: widget.address);
@@ -546,6 +547,9 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
   }
 
   String? _required(String? v) => (v == null || v.trim().isEmpty) ? 'Required' : null;
+
+  @override
+  VoidCallback? get onSubmit => _busy ? null : _create;
 
   @override
   Widget build(BuildContext context) {

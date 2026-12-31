@@ -15,12 +15,13 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'findings_panel.dart' show checkLabel;
+import 'enter_submits.dart';
 import 'form_choice_dialog.dart';
 import 'page_thumb.dart';
 import 'project_frame.dart';
 import 'project_sidebar.dart' show pathOf;
 import 'saved_test_edit.dart';
-import 'undo_keys.dart';
+import 'screen_keys.dart';
 
 class TestBuilderScreen extends ConsumerStatefulWidget {
   const TestBuilderScreen({
@@ -80,7 +81,7 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
 }
 
 class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
-    with UndoKeys<TestBuilderScreen> {
+    with ScreenKeys<TestBuilderScreen> {
   final _pagesScroll = ScrollController();
   final _fieldsScroll = ScrollController();
 
@@ -1057,6 +1058,25 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     return _fieldSteps().isEmpty && _selectedCtas.isEmpty
         ? 'Fill a field, or tick a button or link, first.'
         : null;
+  }
+
+  @override
+  ScreenKey get onSave {
+    final why = _whyNoSave;
+    return (press: why != null ? null : _editing ? _saveEdit : _saveTest, whyOff: why);
+  }
+
+  /// Runs the test, saving it first when it has to be.
+  @override
+  ScreenKey? get onRun {
+    if (_editing) {
+      return _saving || _seen == null
+          ? (press: null, whyOff: _whyNoSave)
+          : (press: () => _saveEdit(run: true), whyOff: null);
+    }
+    if (widget.onRunTest == null) return null;
+    final why = _whyNoSave;
+    return (press: why != null ? null : () => _saveTest(runAfter: true), whyOff: why);
   }
 
   /// What keeps the test from being saved as it stands, each with where in
@@ -2580,10 +2600,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           const SizedBox(width: 16),
           if (_editing) ...[
             Tooltip(
-              message: 'A run submits the form ${_submits == 1 ? 'once' : '$_submits times'}.',
+              message: 'A run submits the form ${_submits == 1 ? 'once' : '$_submits times'}. (⌘R)',
               child: OutlinedButton.icon(
                 key: const Key('save-and-run'),
-                onPressed: _saving || _seen == null ? null : () => _saveEdit(run: true),
+                onPressed: onRun?.press,
                 icon: const Icon(Icons.play_arrow),
                 label: Text([
                   _changed ? 'Save and run' : 'Run',
@@ -2596,9 +2616,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           ] else if (widget.onRunTest != null) ...[
             WhyOff(
               whyOff,
+              keys: '⌘R',
               child: OutlinedButton.icon(
                 key: const Key('save-and-run'),
-                onPressed: whyOff != null ? null : () => _saveTest(runAfter: true),
+                onPressed: onRun?.press,
                 icon: const Icon(Icons.play_arrow),
                 label: Text([
                   'Save and run',
@@ -2611,13 +2632,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           ],
           WhyOff(
             whyOff,
+            keys: '⌘S',
             child: FilledButton.icon(
               key: const Key('save-test'),
-              onPressed: whyOff != null
-                  ? null
-                  : _editing
-                      ? _saveEdit
-                      : _saveTest,
+              onPressed: onSave.press,
               icon: const Icon(Icons.save),
               label: Text(_editing ? 'Save changes' : 'Save test'),
             ),
@@ -2887,7 +2905,7 @@ class _SaveTestDialog extends StatefulWidget {
   State<_SaveTestDialog> createState() => _SaveTestDialogState();
 }
 
-class _SaveTestDialogState extends State<_SaveTestDialog> {
+class _SaveTestDialogState extends State<_SaveTestDialog> with EnterSubmits<_SaveTestDialog> {
   late final TextEditingController _name =
       TextEditingController(text: widget.initialName);
   late final TextEditingController _capture =
@@ -2958,6 +2976,9 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
       _form.currentState!.validate();
     }
   }
+
+  @override
+  VoidCallback? get onSubmit => _busy ? null : _save;
 
   @override
   Widget build(BuildContext context) {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,8 +9,10 @@ import '../help/help_panel.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import 'capture_card.dart' show missingPicture;
+import 'enter_submits.dart';
 import 'file_picture.dart';
 import 'findings_panel.dart';
+import 'paths.dart';
 import 'results_data.dart';
 
 enum DiffViewerMode { sideBySide, slider, diffOnly }
@@ -60,10 +63,18 @@ class _CaptureViewer extends StatefulWidget {
   State<_CaptureViewer> createState() => _CaptureViewerState();
 }
 
-class _CaptureViewerState extends State<_CaptureViewer> {
+class _CaptureViewerState extends State<_CaptureViewer> with EnterSubmits<_CaptureViewer> {
   late DiffViewerMode _picked = widget.initialMode;
   late int _index = widget.index;
   double _slider = 0.5;
+
+  /// Shared by the pictures side by side, so they show the same part of the
+  /// page.
+  final _zoom = TransformationController();
+
+  /// The size of each picture shown so far, once it is read.
+  final _sizes = <TimedFileImage, Size>{};
+  final _reading = <TimedFileImage>{};
 
   /// The captures approved here, the last one last.
   final _approved = <CaptureKey>{};
@@ -87,13 +98,106 @@ class _CaptureViewerState extends State<_CaptureViewer> {
         final mode => mode,
       };
 
+  @override
+  void dispose() {
+    _zoom.dispose();
+    super.dispose();
+  }
+
+  /// Shows the capture at [index], all of it to begin with.
+  void _goTo(int index) {
+    if (index != _index) _fit();
+    _index = index;
+  }
+
+  void _fit() => _zoom.value = Matrix4.identity();
+
   void _move(int by) {
     final to = _index + by;
     if (to < 0 || to >= widget.captures.length) return;
     setState(() {
-      _index = to;
+      _goTo(to);
       _error = null;
     });
+  }
+
+  void _pick(DiffViewerMode mode) {
+    if (mode == _picked) return;
+    _fit();
+    setState(() => _picked = mode);
+  }
+
+  /// Moves the slider's divider by a part of the picture.
+  void _slide(double by) {
+    if (_mode != DiffViewerMode.slider) return;
+    setState(() => _slider = (_slider + by).clamp(0.0, 1.0));
+  }
+
+  /// How large [picture] is; null until it is read.
+  Size? _sizeOf(TimedFileImage picture) {
+    if (_sizes[picture] case final size?) return size;
+    if (!_reading.add(picture)) return null;
+    final stream = picture.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        final size = Size(info.image.width.toDouble(), info.image.height.toDouble());
+        info.dispose();
+        stream.removeListener(listener);
+        if (!mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _sizes[picture] = size);
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      },
+      onError: (_, _) => stream.removeListener(listener),
+    );
+    stream.addListener(listener);
+    return null;
+  }
+
+  /// The size that holds each of the capture's pictures at one scale, or
+  /// null until they are read. A page that grew would otherwise be drawn
+  /// smaller than its baseline, and nothing would line up.
+  Size? get _frame {
+    var frame = Size.zero;
+    for (final path in [
+      if (_hasBaseline) _capture.baselinePath!,
+      if (_hasCapture) _capture.path,
+      if (_hasDiff) _capture.diffPath!,
+    ]) {
+      final size = _sizeOf(TimedFileImage.now(path));
+      if (size == null) return null;
+      frame = Size(math.max(frame.width, size.width), math.max(frame.height, size.height));
+    }
+    return frame.isEmpty ? null : frame;
+  }
+
+  /// The picture at [path] in [room], at the scale all of the capture's
+  /// pictures share.
+  Widget _picture(String path, Size room) {
+    final image = TimedFileImage.now(path);
+    final frame = _frame;
+    final size = _sizes[image];
+    if (frame == null || size == null) {
+      return Image(image: image, fit: BoxFit.contain, alignment: Alignment.topCenter);
+    }
+    final scale = math.min(room.width / frame.width, room.height / frame.height);
+    return Align(
+      alignment: Alignment.topCenter,
+      child: SizedBox(
+        width: frame.width * scale,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: Image(
+            image: image,
+            width: size.width * scale,
+            height: size.height * scale,
+            fit: BoxFit.fill,
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _approve() async {
@@ -113,7 +217,7 @@ class _CaptureViewerState extends State<_CaptureViewer> {
         return;
       }
       _approved.add(key);
-      if (_capture.key == key) _index = _nextToApprove() ?? _index;
+      if (_capture.key == key) _goTo(_nextToApprove() ?? _index);
     });
   }
 
@@ -133,7 +237,7 @@ class _CaptureViewerState extends State<_CaptureViewer> {
       _error = error;
       if (error != null) return;
       _approved.remove(key);
-      _index = widget.captures.indexWhere((c) => c.key == key);
+      _goTo(widget.captures.indexWhere((c) => c.key == key));
     });
   }
 
@@ -151,6 +255,10 @@ class _CaptureViewerState extends State<_CaptureViewer> {
   }
 
   @override
+  VoidCallback? get onSubmit =>
+      widget.onApprove != null && _allApproved ? () => Navigator.of(context).pop() : null;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
     return Dialog(
@@ -164,6 +272,14 @@ class _CaptureViewerState extends State<_CaptureViewer> {
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true): () => _slide(-0.05),
+          const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true): () => _slide(0.05),
+          const SingleActivator(LogicalKeyboardKey.digit1): () => _pick(DiffViewerMode.sideBySide),
+          if (_canSlide)
+            const SingleActivator(LogicalKeyboardKey.digit2): () => _pick(DiffViewerMode.slider),
+          if (_hasDiff)
+            const SingleActivator(LogicalKeyboardKey.digit3): () => _pick(DiffViewerMode.diffOnly),
+          const SingleActivator(LogicalKeyboardKey.digit0): _fit,
           const SingleActivator(LogicalKeyboardKey.keyA, includeRepeats: false): _approve,
           const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, includeRepeats: false): _undo,
         },
@@ -207,6 +323,16 @@ class _CaptureViewerState extends State<_CaptureViewer> {
             Expanded(child: _title(context)),
             const SizedBox(width: 12),
             if (wide) ...[_modes(), const SizedBox(width: 4)],
+            if (_mode != DiffViewerMode.slider)
+              ValueListenableBuilder(
+                valueListenable: _zoom,
+                builder: (_, zoom, _) => IconButton(
+                  key: const Key('viewer-fit'),
+                  tooltip: 'Show the whole page (0)',
+                  icon: const Icon(Icons.fit_screen_outlined, size: 18),
+                  onPressed: zoom.isIdentity() ? null : _fit,
+                ),
+              ),
             const HelpButton(HelpTopic.capture),
             const SizedBox(width: 4),
             IconButton(
@@ -268,17 +394,20 @@ class _CaptureViewerState extends State<_CaptureViewer> {
         segments: [
           const ButtonSegment(
             value: DiffViewerMode.sideBySide,
+            tooltip: '1',
             label: Text('Side-by-side'),
             icon: Icon(Icons.view_column_outlined, size: 16),
           ),
           ButtonSegment(
             value: DiffViewerMode.slider,
+            tooltip: _canSlide ? '2' : 'There is no baseline to slide over',
             label: const Text('Slider'),
             icon: const Icon(Icons.compare_outlined, size: 16),
             enabled: _canSlide,
           ),
           ButtonSegment(
             value: DiffViewerMode.diffOnly,
+            tooltip: _hasDiff ? '3' : 'There is nothing to compare it with',
             label: const Text('Diff'),
             icon: const Icon(Icons.gradient_outlined, size: 16),
             enabled: _hasDiff,
@@ -286,7 +415,7 @@ class _CaptureViewerState extends State<_CaptureViewer> {
         ],
         selected: {_mode},
         showSelectedIcon: false,
-        onSelectionChanged: (s) => setState(() => _picked = s.first),
+        onSelectionChanged: (s) => _pick(s.first),
       );
 
   /// Where the viewer is among the captures, and the button that approves
@@ -409,13 +538,14 @@ class _CaptureViewerState extends State<_CaptureViewer> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Drag the divider to compare baseline (left) and capture (right).',
+        Text('Drag the divider, or press ⇧← and ⇧→: the baseline is on its left, the capture on its right.',
             style: FuzzText.caption.copyWith(color: c.textMuted)),
         const SizedBox(height: 8),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
               final w = constraints.maxWidth;
+              final room = constraints.biggest;
               final dividerX = (w * _slider).clamp(0.0, w);
               return Container(
                 decoration: BoxDecoration(
@@ -439,18 +569,10 @@ class _CaptureViewerState extends State<_CaptureViewer> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image(
-                        image: TimedFileImage.now(_capture.path),
-                        fit: BoxFit.contain,
-                        alignment: Alignment.topCenter,
-                      ),
+                      _picture(_capture.path, room),
                       ClipRect(
                         clipper: _LeftClipper(dividerX),
-                        child: Image(
-                          image: TimedFileImage.now(_capture.baselinePath!),
-                          fit: BoxFit.contain,
-                          alignment: Alignment.topCenter,
-                        ),
+                        child: _picture(_capture.baselinePath!, room),
                       ),
                       Positioned(
                         left: dividerX - 1,
@@ -520,13 +642,35 @@ class _CaptureViewerState extends State<_CaptureViewer> {
     );
   }
 
+  /// A picture with its name and file, zoomed and panned with the others
+  /// beside it. The difference says how to read its colours.
   Widget _labeledPanel(
       BuildContext context, String label, String path, bool exists) {
     final c = context.fuzz;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: FuzzText.label.copyWith(color: c.textMuted)),
+        SizedBox(
+          height: 28,
+          child: Row(
+            children: [
+              Text(label, style: FuzzText.label.copyWith(color: c.textMuted)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: label == 'Diff'
+                    ? Tooltip(
+                        message: _diffLegend,
+                        child: Text(_diffLegend,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: FuzzText.caption.copyWith(color: c.textMuted)),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              if (exists) RevealPath(path: path),
+            ],
+          ),
+        ),
         const SizedBox(height: 4),
         Expanded(
           child: Container(
@@ -540,24 +684,27 @@ class _CaptureViewerState extends State<_CaptureViewer> {
                 ? Center(
                     child: Text(missingPicture,
                         style: FuzzText.caption.copyWith(color: c.dangerText)))
-                : InteractiveViewer(
-                    key: ValueKey(path),
-                    maxScale: 6,
-                    child: Image(
-                      image: TimedFileImage.now(path),
-                      fit: BoxFit.contain,
-                      alignment: Alignment.topCenter,
+                : LayoutBuilder(
+                    builder: (context, box) => InteractiveViewer(
+                      key: ValueKey(path),
+                      transformationController: _zoom,
+                      maxScale: _maxScale(box.biggest),
+                      child: _picture(path, box.biggest),
                     ),
                   ),
           ),
         ),
-        const SizedBox(height: 4),
-        Text(path,
-            style: FuzzText.mono.copyWith(color: c.textMuted, fontSize: 11),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis),
       ],
     );
+  }
+
+  static const _diffLegend = 'Black: unchanged. Bright: changed.';
+
+  /// Far enough to read a long page, which starts out small.
+  double _maxScale(Size room) {
+    final frame = _frame;
+    if (frame == null) return 6;
+    return math.max(6, 2 / math.min(room.width / frame.width, room.height / frame.height));
   }
 }
 

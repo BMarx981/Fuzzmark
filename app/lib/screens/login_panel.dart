@@ -8,6 +8,7 @@ import '../api/errors.dart';
 import '../state/providers.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'enter_submits.dart';
 
 /// Shows whether the project has a saved login, and lets the user log in,
 /// log in again, or remove it.
@@ -87,7 +88,7 @@ class LoginDialog extends ConsumerStatefulWidget {
   ConsumerState<LoginDialog> createState() => _LoginDialogState();
 }
 
-class _LoginDialogState extends ConsumerState<LoginDialog> {
+class _LoginDialogState extends ConsumerState<LoginDialog> with EnterSubmits<LoginDialog> {
   late final FuzzmarkApi _api = ref.read(apiProvider);
   late final _url = TextEditingController(
       text: widget.project.loginUrl ?? widget.project.baseUrl);
@@ -169,6 +170,13 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
       _error = message;
     });
   }
+
+  @override
+  VoidCallback? get onSubmit => switch (_step) {
+        _LoginStep.address => _open,
+        _LoginStep.waiting => _confirm,
+        _ => null,
+      };
 
   @override
   Widget build(BuildContext context) {

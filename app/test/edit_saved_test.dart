@@ -251,6 +251,27 @@ void main() {
     expect(engine.file, _saved(), reason: 'the test is as it was before the edit');
   });
 
+  testWidgets('⌘S saves over the test, and ⌘R saves and runs it', (tester) async {
+    final engine = await _open(tester);
+    await _edit(tester);
+    await pressCommand(tester, LogicalKeyboardKey.keyS);
+    await _settle(tester);
+    expect(find.text('Nothing has changed since the test was saved.'), findsOneWidget);
+    await _type(tester, '#email', 'grace@example.com');
+    await pressCommand(tester, LogicalKeyboardKey.keyS);
+    await _settle(tester);
+    expect(engine.saves, hasLength(1));
+    expect(find.byType(TestBuilderScreen), findsNothing);
+
+    await _edit(tester);
+    await _type(tester, '#email', 'ada@example.com');
+    await pressCommand(tester, LogicalKeyboardKey.keyR);
+    await _settle(tester);
+    expect(engine.saves, hasLength(2));
+    expect(engine.paths, contains('/api/jobs/run'));
+    expect(find.byType(ResultsScreen), findsOneWidget);
+  });
+
   testWidgets('leaving keeps the changes, which come back; start over takes them out', (tester) async {
     final engine = await _open(tester);
     await _edit(tester);

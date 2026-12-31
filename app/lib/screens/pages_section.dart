@@ -9,6 +9,7 @@ import '../state/page_tree.dart';
 import '../state/pages_view.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
+import 'enter_submits.dart';
 import 'page_thumb.dart';
 import 'project_frame.dart';
 
@@ -581,8 +582,13 @@ class RemovedPagesDialog extends StatefulWidget {
   State<RemovedPagesDialog> createState() => _RemovedPagesDialogState();
 }
 
-class _RemovedPagesDialogState extends State<RemovedPagesDialog> {
+class _RemovedPagesDialogState extends State<RemovedPagesDialog> with EnterSubmits<RemovedPagesDialog> {
   final _picked = <String>{};
+
+  @override
+  VoidCallback? get onSubmit => _picked.isEmpty
+      ? null
+      : () => Navigator.of(context).pop(widget.urls.where(_picked.contains).toList());
 
   @override
   Widget build(BuildContext context) {
@@ -634,9 +640,7 @@ class _RemovedPagesDialogState extends State<RemovedPagesDialog> {
         ),
         FilledButton(
           key: const Key('restore-go'),
-          onPressed: _picked.isEmpty
-              ? null
-              : () => Navigator.of(context).pop(widget.urls.where(_picked.contains).toList()),
+          onPressed: onSubmit,
           child: Text(_picked.length > 1 ? 'Restore ${_picked.length} pages' : 'Restore'),
         ),
       ],

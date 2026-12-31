@@ -81,9 +81,20 @@ Type part of a name, or of a page's address. The list has the project's pages, t
 
 Each opens where the sidebar lists it, so a page opens under **Pages**. A test or a run opens its latest results, and a test that has never run opens ready to run.
 
+### Keyboard shortcuts
+
+- **⌘S** saves in the test builder and the journey builder.
+- **⌘R** runs: the test on its results, or in a builder, after saving it.
+- **⌘.** cancels the run that is going.
+- **⌘Z** and **⇧⌘Z** undo and redo in a builder. On results, ⌘Z takes back the last approval.
+- **⌘K** opens Jump to, and **⌘[** goes back.
+- **Enter** presses a dialog's main button, and **Escape** closes the dialog. In a box of several lines Enter starts a new line, and **⌘Enter** presses the button. The two questions about something that can't be undone, removing a login and replacing a test that changed meanwhile, wait for a click.
+
+The keys that work while you compare captures are under [Comparing a capture](#comparing-a-capture).
+
 ### The lists of tests
 
-**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them ready to run, and you start the run there. The pencil opens the test to change it: see [Changing a saved test](#changing-a-saved-test).
+**Overview**, **Tests**, **Journeys**, and a page's own screen list tests the same way: the test's name and kind, the result of its latest run, and when that was. Small pictures show the pages the test visits, in order: the first three, then how many more. Rest the pointer on one to see it larger. Click a test to open its latest results. **Run…** opens them too, with **Run again** as the main button, and you start the run there. The pencil opens the test to change it: see [Changing a saved test](#changing-a-saved-test).
 
 A test or journey you left before saving it is listed above the others as **not saved yet**, with how long ago you left it. Changes to a saved test that you left are listed the same way, as **changes not saved yet**. **Continue** opens it as it was. The cross throws it away, and **Undo** brings it back.
 
@@ -329,15 +340,16 @@ The pencil beside a journey, or **Edit** on its results, opens it in the journey
 
 ## Results
 
-A test has one results screen. It shows a run as it goes, and once the run ends, how its captures compare with their baselines. Click a test in any list to open its latest results. **Run…** beside a test, the play buttons in the page tree, and Next up's **Run…** open the screen ready to run; **Run now** after saving starts the run.
+A test has one results screen. It shows a run as it goes, and once the run ends, how its captures compare with their baselines. Click a test in any list to open its latest results. **Run…** beside a test, the play buttons in the page tree, and Next up's **Run…** open the screen to run the test, with the last results still on view; **Run now** after saving starts the run.
 
 ![The results of a run after the site changed: two security findings, three invalid values accepted, and a visual change on every capture](images/guide/results.png)
 
 ### Running a test
 
-- **Run test** (or **Run again**) starts a run, and **Cancel** stops one.
-- **Watch run** opens a browser window so you can follow along, with clicks slowed a little. Turn it off for faster runs out of sight.
-- While it runs, the bar and "Step 3/5 · variants 2/12" show how far it has got, and what it finds shows as it is found.
+- **Run test** (or **Run again**) starts a run. Pressed while the last results are still being read, it starts once they are in.
+- **Cancel** stops a run, once the step it is on is done. Until then the screen says **Cancelling**.
+- **Watch run** opens a browser window so you can follow along, with clicks slowed a little. Turn it off for faster runs out of sight. Fuzzmark remembers the choice.
+- While it runs, the bar and "Step 3/5 · variants 2/12" show how far it has got, the clock on the right how long it has taken, and what it finds shows as it is found.
 
 When the run ends, Fuzzmark compares each capture with its baseline.
 
@@ -390,9 +402,11 @@ When the control itself is refused, the variants can't be judged: check the cont
 
 **Review** at the top of the results opens the viewer on the first capture that isn't a pass. **←** and **→** move between them, and **A** approves the one shown and goes on to the next. When you have approved them all, **Done** closes the viewer. A click on a capture's pictures, or **Compare** in the grid, opens the viewer there. It compares in three ways:
 
-- **Side-by-side** shows the baseline, the capture, and the difference next to each other. Pinch or use the mouse wheel to zoom, and drag to pan.
-- **Slider** lays the capture over the baseline: drag the divider to compare.
-- **Diff** shows only the difference, with the changed parts highlighted.
+- **Side-by-side** (**1**) shows the baseline, the capture, and the difference next to each other. Pinch or use the mouse wheel to zoom, and drag to pan: all three move together, so they show the same part of the page. **0** shows the whole page again.
+- **Slider** (**2**) lays the capture over the baseline: drag the divider to compare, or press **⇧←** and **⇧→**.
+- **Diff** (**3**) shows only the difference: black is unchanged, and the brighter a part is, the more it changed.
+
+**Show in Finder** above a picture opens the folder it is in.
 
 ![The slider: the baseline on the left, and on the right the capture after the site added a notice bar](images/guide/capture-slider.png)
 

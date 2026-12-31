@@ -8,12 +8,14 @@ import '../api/errors.dart';
 import '../state/drafts.dart';
 import '../state/providers.dart';
 import '../state/scan_controller.dart';
+import '../state/watch_run.dart';
 import '../help/help.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
 import 'journey_builder_screen.dart';
 import 'drafts_section.dart';
+import 'enter_submits.dart';
 import 'jump_dialog.dart';
 import 'login_panel.dart';
 import 'next_up_section.dart';
@@ -95,6 +97,8 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
   @override
   void initState() {
     super.initState();
+    // Reads the saved choice, so it is there before a run starts.
+    ref.read(watchRunProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) => _openScan());
     if (widget.watch case final run?) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1302,7 +1306,7 @@ class _SettingsDialog extends StatefulWidget {
   State<_SettingsDialog> createState() => _SettingsDialogState();
 }
 
-class _SettingsDialogState extends State<_SettingsDialog> {
+class _SettingsDialogState extends State<_SettingsDialog> with EnterSubmits<_SettingsDialog> {
   static const _auto = 'auto';
   static const _environments = ['local', 'staging', 'production'];
 
@@ -1336,6 +1340,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       if (text != p.successText) 'success_text': text,
     };
   }
+
+  @override
+  VoidCallback? get onSubmit => () => Navigator.of(context).pop(_changes());
 
   @override
   Widget build(BuildContext context) {
@@ -1436,7 +1443,7 @@ class SandboxesDialog extends StatefulWidget {
   State<SandboxesDialog> createState() => _SandboxesDialogState();
 }
 
-class _SandboxesDialogState extends State<SandboxesDialog> {
+class _SandboxesDialogState extends State<SandboxesDialog> with EnterSubmits<SandboxesDialog> {
   late final TextEditingController _patterns =
       TextEditingController(text: widget.initial.join('\n'));
   String? _error;
@@ -1471,6 +1478,9 @@ class _SandboxesDialogState extends State<SandboxesDialog> {
       });
     }
   }
+
+  @override
+  VoidCallback? get onSubmit => _saving ? null : _save;
 
   @override
   Widget build(BuildContext context) {

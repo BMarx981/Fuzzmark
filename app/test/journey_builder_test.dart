@@ -19,6 +19,8 @@ import 'package:fuzzmark_app/state/drafts.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
 
+import 'frame_helpers.dart';
+
 const _projectPath = '/work/site/project.json';
 const _site = 'http://site.test';
 const _position = 'ul.post-list > li.post-teaser > h2 > a >> nth=0';
@@ -1520,6 +1522,21 @@ void main() {
     await _tapAndSettle(tester, find.text('Run now'));
     expect(engine.ran, ['tests/blog-to-post.json']);
     expect(engine.closed, ['w1'], reason: 'leaving the builder closes its walk');
+  });
+
+  testWidgets('⌘S saves a new journey, and Enter runs it', (tester) async {
+    final engine = await _open(tester);
+    await pressCommand(tester, LogicalKeyboardKey.keyR);
+    await tester.pump();
+    expect(find.text('Save the journey first (⌘S), then run it.'), findsOneWidget);
+    await pressCommand(tester, LogicalKeyboardKey.keyS);
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(engine.saved!['name'], 'home-journey');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(engine.ran, ['tests/home-journey.json']);
   });
 
   testWidgets('a refused save says why and keeps the journey', (tester) async {
