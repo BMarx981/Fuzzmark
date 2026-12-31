@@ -336,8 +336,10 @@ class _Engine {
   }
 }
 
-/// Lets the fake engine's answers arrive and the screen rebuild.
+/// Lets a due replay start, the fake engine's answers arrive, and the screen
+/// rebuild.
 Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 650));
   for (var i = 0; i < 6; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     await tester.pump();
@@ -353,6 +355,7 @@ Future<_Engine> _open(
   bool steps = true,
   Draft? draft,
   SavedTestFile? edit,
+  List<String> tests = const [],
 }) async {
   tester.view.physicalSize = const Size(1600, 1400);
   tester.view.devicePixelRatio = 1.0;
@@ -368,7 +371,8 @@ Future<_Engine> _open(
             child: FilledButton(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => JourneyBuilderScreen(
-                  project: FuzzmarkProject.fromJson(_projectJson),
+                  project: FuzzmarkProject.fromJson(
+                      {..._projectJson, 'tests': tests}),
                   startUrl: edit?.start ?? draft?.page ?? idea?.steps.first.url ?? start,
                   edit: edit,
                   onEdited: ({required bool saved, required bool run}) => e.edited = (saved, run),
@@ -505,7 +509,8 @@ Future<void> _mouseDrag(WidgetTester tester, Offset from, Offset Function() to) 
     await tester.pump(const Duration(milliseconds: 16));
   }
   await gesture.up();
-  await tester.pump();
+  // A dropped step lands before it has moved.
+  await tester.pumpAndSettle();
   await _settle(tester);
   await tester.pumpAndSettle();
 }
@@ -578,6 +583,9 @@ void main() {
     await _open(tester, steps: false);
     await _toPosts(tester);
     await _goTo(tester, '/posts/alpha');
+    expect(find.byKey(const ValueKey('lock-2')), findsNothing, reason: 'no page here can change places');
+    expect(find.byKey(const ValueKey('move-later-3')), findsNothing);
+    await _goTo(tester, '/');
     expect(find.byKey(const ValueKey('lock-2')), findsOneWidget);
     expect(find.byKey(const ValueKey('lock-1')), findsNothing);
     expect(find.byKey(const ValueKey('lock-3')), findsNothing);
@@ -590,13 +598,131 @@ void main() {
         why);
     expect(find.byKey(const ValueKey('move-earlier-2')), findsNothing, reason: 'no arrows on a locked page');
     expect(_arrow(tester, 'move-earlier-3').onPressed, isNull, reason: 'nothing goes before the start');
-    expect(_arrow(tester, 'move-later-3').onPressed, isNull, reason: 'it is already last');
+    expect(_arrow(tester, 'move-earlier-3').tooltip, 'Can\'t go earlier: the start stays first');
+    expect(_arrow(tester, 'move-later-4').onPressed, isNull, reason: 'it is already last');
+    expect(_arrow(tester, 'move-later-4').tooltip, 'Already at the end');
+    for (var n = 1; n <= 4; n++) {
+      expect(_onCard(n, '$n'), findsOneWidget, reason: 'the number the locks and steps say');
+    }
 
     await _mouseDrag(tester, tester.getCenter(_card(2)), () => tester.getCenter(_card(2)) + const Offset(200, 0));
     expect(find.text(why), findsOneWidget);
     await _mouseDrag(tester, tester.getCenter(_card(1)), () => tester.getCenter(_card(1)) + const Offset(200, 0));
     expect(find.text('The journey starts here, so this page stays first.'), findsOneWidget);
-    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha']);
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/']);
+  });
+
+  testWidgets('quick moves and undos replay the journey once, and one that ends where it began not at all',
+      (tester) async {
+    final engine = await _threeGroups(tester);
+    Future<void> quick(Finder f) async {
+      await tester.tap(f);
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+
+    await quick(find.byKey(const ValueKey('move-later-3')));
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha'], reason: 'it moves at once');
+    expect(find.text('Replaying once you pause'), findsOneWidget);
+    expect(tester.widget<ButtonStyleButton>(_add('Capture')).enabled, isFalse);
+    expect(find.byTooltip('The journey is about to replay.'), findsWidgets);
+    await quick(find.byKey(const ValueKey('move-earlier-5')));
+    await quick(find.byKey(const ValueKey('move-later-3')));
+    expect(engine.paths('/rebuild'), isEmpty);
+    await _settle(tester);
+    expect(engine.paths('/rebuild'), hasLength(1));
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha']);
+    expect(tester.widget<ButtonStyleButton>(_add('Capture')).enabled, isTrue);
+
+    await quick(find.text('Undo'));
+    await quick(find.byKey(const Key('redo')));
+    await _settle(tester);
+    expect(_cardPaths(tester), ['/', '/posts', '/', '/posts', '/posts/alpha']);
+    expect(engine.paths('/rebuild'), hasLength(1), reason: 'the browser is where it was');
+
+    await quick(find.text('Undo'));
+    await quick(find.text('Undo'));
+    await quick(find.text('Undo'));
+    await _settle(tester);
+    expect(_cardPaths(tester), ['/', '/posts', '/posts/alpha', '/', '/posts']);
+    expect(engine.paths('/rebuild'), hasLength(2), reason: 'three undos, one replay');
+  });
+
+  testWidgets('leaving before a due replay keeps the move and replays nothing', (tester) async {
+    final engine = await _threeGroups(tester);
+    await tester.tap(find.byKey(const ValueKey('move-later-3')));
+    await tester.pump();
+    Navigator.of(tester.element(find.byType(JourneyBuilderScreen))).pop();
+    await tester.pumpAndSettle();
+    await _settle(tester);
+    expect(engine.paths('/rebuild'), isEmpty);
+    final steps = (_draftsLeft(tester).single.data['steps'] as List).cast<Map<String, dynamic>>();
+    expect([for (final s in steps) if ((s['step'] as Map)['kind'] == 'visit') (s['step'] as Map)['url']],
+        ['$_site/', '$_site/', '$_site/posts/alpha']);
+  });
+
+  testWidgets('a new journey says how to begin, until it has', (tester) async {
+    await _open(tester);
+    expect(find.byKey(const Key('how-to-begin')), findsOneWidget);
+    await _toPosts(tester);
+    expect(find.byKey(const Key('how-to-begin')), findsNothing);
+  });
+
+  testWidgets('switched-off buttons say why', (tester) async {
+    await _open(tester);
+    String? why(Finder f) => tester
+        .widgetList<Tooltip>(find.ancestor(of: f, matching: find.byType(Tooltip)))
+        .firstOrNull
+        ?.message;
+    expect(why(_add('Capture')), '', reason: 'it is on');
+    expect(why(_add('Test this form')), 'This page has no form fields.');
+    await _toPosts(tester);
+    await tester.tap(_card(1));
+    await tester.pumpAndSettle();
+    const goesOn = 'The journey already goes on from this page. This works on its last page.';
+    expect(why(find.byKey(const Key('record'))), goesOn);
+    expect(why(_add('Test this form')), goesOn);
+    expect(why(_add('Capture')), '', reason: 'a capture can be added to an earlier page');
+  });
+
+  testWidgets('a new journey takes a free name, and one another test has is caught as it is typed',
+      (tester) async {
+    final engine = await _open(tester, tests: ['tests/home-journey.json', 'tests/Tour.json']);
+    Finder name = find.widgetWithText(TextField, 'Journey name');
+    expect(tester.widget<TextField>(name).controller!.text, 'home-journey-2');
+    await tester.enterText(name, 'tour');
+    await tester.pump();
+    expect(find.text('Another test has this name'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(find.text('The project already has a test with this name. Give the journey another.'),
+        findsOneWidget);
+    expect(engine.saved, isNull);
+    await tester.enterText(name, 'tour 2');
+    await tester.pumpAndSettle();
+    expect(find.text('Another test has this name'), findsNothing);
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(engine.saved!['name'], 'tour 2');
+  });
+
+  testWidgets('a step moves from the keyboard on its handle', (tester) async {
+    await _open(tester);
+    await _tapAndSettle(tester, _add('Scroll'));
+    double y(String text) => tester.getTopLeft(_step(text)).dy;
+    expect(y('Scroll to the bottom'), greaterThan(y('capture: home-journey-1-home')));
+    Focus.of(tester.element(_stepHandle('Scroll to the bottom'))).requestFocus();
+    await tester.pump();
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await press(LogicalKeyboardKey.arrowUp);
+    expect(y('Scroll to the bottom'), lessThan(y('capture: home-journey-1-home')));
+    await press(LogicalKeyboardKey.arrowUp);
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(y('Scroll to the bottom'), greaterThan(y('capture: home-journey-1-home')),
+        reason: 'the keyboard stays with the step, and the start stays first');
   });
 
   testWidgets('a group moves with its arrows from the keyboard, keeps its captures\' names, and undo puts it back',
@@ -722,13 +848,14 @@ void main() {
     await _mouseDrag(tester, tester.getCenter(_stepHandle('Click "Post comment"')),
         () => tester.getCenter(_step('Fill "Your name" with "Ada"')));
     expect(_lastRebuild(engine), ['visit', 'alpha-journey-1-alpha', 'interact', 'fill']);
-    expect(find.text('After the move a step no longer works. Undo puts the order back.'), findsOneWidget);
+    expect(find.text('After the change a step no longer works. Undo puts it back.'), findsOneWidget);
     expect(find.textContaining('the form was sent'), findsOneWidget);
     bool enabled(Finder f) => tester.widget<ButtonStyleButton>(f).enabled;
     expect(enabled(_add('Capture')), isFalse);
 
-    await _tapAndSettle(tester, find.text('Undo'));
+    await _tapAndSettle(tester, find.byKey(const Key('undo-the-change')));
     expect(_lastRebuild(engine), ['visit', 'alpha-journey-1-alpha', 'fill', 'interact']);
+    expect(find.byKey(const Key('undo-the-change')), findsNothing);
     expect(find.textContaining('the form was sent'), findsNothing);
     expect(enabled(_add('Capture')), isTrue);
     expect(_step('Fill "Your name" with "Ada"'), findsOneWidget);

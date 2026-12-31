@@ -330,7 +330,7 @@ void main() {
     _phase('test builder');
     await _tap(tester, find.text('Test this form'));
     await _waitFor(tester, find.text('Save test'), seconds: 60);
-    await _waitFor(tester, find.textContaining('Run: '), seconds: 90);
+    await _waitFor(tester, find.textContaining('Save and run: '), seconds: 90);
     await _waitFor(tester, find.byType(CircularProgressIndicator), gone: true, seconds: 90);
     await _settle(tester);
     await _helpAt(tester, HelpTopic.testBuilder);

@@ -7,8 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
 import '../api/errors.dart';
 import '../state/drafts.dart';
-import '../state/journey.dart' show JourneyStep, describeStep;
+import '../state/journey.dart' show JourneyStep, describeStep, fileSafeName;
 import '../state/providers.dart';
+import '../state/test_names.dart';
 import '../state/test_edit.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
@@ -81,12 +82,20 @@ class TestBuilderScreen extends ConsumerStatefulWidget {
 class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     with UndoKeys<TestBuilderScreen> {
   final _pagesScroll = ScrollController();
+  final _fieldsScroll = ScrollController();
+
+  /// Where in the list each thing a problem can be about is, so Show can go
+  /// to it.
+  final _places = <String, GlobalKey>{};
   List<ScannedPage>? _pages;
   ScannedPage? _selectedPage;
   bool _loadingPages = false;
   bool _extracting = false;
   bool _saving = false;
   String? _error;
+
+  /// Whether the picked page couldn't be read.
+  bool _unread = false;
 
   List<ExtractedField> _fields = const [];
   Map<String, List<FieldSuggestion>> _suggestions = const {};
@@ -115,6 +124,9 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   String? _expectSelector;
   String? _expectOutcome;
   String? _expectValue;
+
+  /// The field whose expected outcome just went, since its value changed.
+  String? _expectCleared;
 
   final List<_CheckDraft> _checks = [];
 
@@ -204,10 +216,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           for (final c in _checks) {'check': c.check, 'input': c.input.text, 'at': ?c.at},
         ],
         'variants': [for (final v in _variants) v.toJson()],
-        if (_editing) ...{
-          'removed': _removed.toList()..sort(),
-          'wait': _wait.text.trim(),
-        },
+        'wait': _wait.text.trim(),
+        if (_editing) 'removed': _removed.toList()..sort(),
       };
 
   /// Sets everything [snapshot] holds. What belongs to a field, button, or
@@ -247,6 +257,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     _expectSelector = fields.contains(expect?['selector']) ? expect!['selector'] as String : null;
     _expectOutcome = expect?['outcome'] as String?;
     _expectValue = expect?['value'] as String?;
+    _expectCleared = null;
     for (final check in _checks) {
       check.input.dispose();
     }
@@ -510,6 +521,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   @override
   void dispose() {
     _pagesScroll.dispose();
+    _fieldsScroll.dispose();
     _wait.dispose();
     for (final c in _values.values) {
       c.dispose();
@@ -524,6 +536,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   }
 
   void _setExpect(String selector, String? outcome) {
+    _expectCleared = null;
     if (outcome == null) {
       if (_expectSelector == selector) _expectSelector = null;
       return;
@@ -537,8 +550,20 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     }
   }
 
-  /// Adds [s] as a variant of [field] and says nothing when it is already
-  /// one, if [quiet]. An empty field takes an accepted suggestion as its
+  /// The variant that tries just what [s] does on [field], if there is one.
+  _VariantDraft? _variantOf(ExtractedField field, FieldSuggestion s) {
+    final kind = s.interact == null ? _fill : _choiceKind(field);
+    final group = kind == _radio ? _groupKey(field) : null;
+    return _variants
+        .where((v) =>
+            v.kind == kind &&
+            v.value.text == s.value &&
+            (group != null ? v.group == group : v.selector == field.selector))
+        .firstOrNull;
+  }
+
+  /// Adds [s] as a variant of [field], unless it is one already. When it
+  /// can't be one it says why, unless [quiet]. An empty field takes an accepted suggestion as its
   /// control value, so the control starts from a value the form takes; a
   /// select, checkbox, or radio gets a control its chip can override.
   void _addVariant(ExtractedField field, FieldSuggestion s, {bool quiet = false}) {
@@ -548,17 +573,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       if (!quiet) _showSnack(_needsNovalidateNote);
       return;
     }
-    final group = kind == _radio ? _groupKey(field) : null;
-    final existing = _variants
-        .where((v) =>
-            v.kind == kind &&
-            v.value.text == s.value &&
-            (group != null ? v.group == group : v.selector == field.selector))
-        .firstOrNull;
-    if (existing != null) {
-      if (!quiet) _showSnack('Already a variant: ${existing.id}');
-      return;
-    }
+    if (_variantOf(field, s) != null) return;
     if (_variants.length >= _maxVariants) {
       _showSnack('A test holds at most $_maxVariants variants');
       return;
@@ -577,9 +592,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       value: s.value,
       expect: s.expect,
       kind: kind,
-      group: group,
+      group: kind == _radio ? _groupKey(field) : null,
     ));
-    _expectSelector = null;
   }
 
   /// `select`, `checkbox`, or `radio` for a control a variant overrides with
@@ -663,10 +677,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
 
   /// Why a choice variant can't be saved as it stands; null when it can.
   String? _choiceProblem(_VariantDraft v) {
+    final field = _fields.where((f) => f.selector == v.selector).firstOrNull;
+    final what = field == null ? v.selector : _fieldTitle(field);
     switch (v.kind) {
       case _select:
         if (_selects[v.selector] == null) {
-          return 'Variant ${v.id} changes ${v.selector}: choose an option for it above, as the control';
+          return 'Variant ${v.id} changes $what: choose an option for it above, as the control';
         }
         if (!_novalidate && !_offers(v.selector, v.value.text)) {
           return 'Variant ${v.id} tries a value the list does not offer. $_needsNovalidateNote';
@@ -674,10 +690,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       case _checkbox:
         final control = _toggles[v.selector];
         if (control == null) {
-          return 'Variant ${v.id} changes ${v.selector}: check or uncheck it above, as the control';
+          return 'Variant ${v.id} changes $what: check or uncheck it above, as the control';
         }
         if (control == v.value.text) {
-          return 'Variant ${v.id} does what the control does to ${v.selector}: change one of them';
+          return 'Variant ${v.id} does what the control does to $what: change one of them';
         }
       case _radio:
         final selected = _selectedRadio(v.group!);
@@ -760,10 +776,15 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           ? f.label!
           : f.selector;
 
+  /// What a field is called on its page.
+  static String _fieldTitle(ExtractedField f) =>
+      f.label?.isNotEmpty == true ? f.label! : _fieldName(f);
+
   void _onValueEdited(String selector) {
     if (_expectSelector == selector &&
         _values[selector]?.text != _expectValue) {
       _expectSelector = null;
+      _expectCleared = selector;
     }
   }
 
@@ -841,6 +862,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       _selectedPage = page;
       _extracting = true;
       _seen = null;
+      _unread = false;
+      _wait.clear();
       _untouched = null;
       _resumed = false;
       _leftOut = 0;
@@ -911,6 +934,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       }
       if (fromForm && fields.isNotEmpty) await _loadStarter(page);
     } catch (e) {
+      _unread = _fields.isEmpty && _ctas.isEmpty;
       _setError(rawError(e));
     } finally {
       if (mounted) {
@@ -1020,21 +1044,77 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   /// How many submits a run of the test as it stands makes.
   int get _submits => 1 + _variants.length;
 
-  /// Why the test can't be saved as it stands; null when it can.
-  String? _saveProblem() {
+  /// Why Save is off; null while it can be pressed. A test with something to
+  /// put right can still press it, which goes there.
+  String? get _whyNoSave {
+    if (_saving) return 'Saving the test.';
+    if (_loadingPages || _extracting) return 'Reading the page. This takes a moment.';
+    if (_editing) {
+      if (_seen == null) return 'The test\'s page hasn\'t been read.';
+      return _changed ? null : 'Nothing has changed since the test was saved.';
+    }
+    if (_selectedPage == null) return 'Pick a page first.';
+    return _fieldSteps().isEmpty && _selectedCtas.isEmpty
+        ? 'Fill a field, or tick a button or link, first.'
+        : null;
+  }
+
+  /// What keeps the test from being saved as it stands, each with where in
+  /// the list it is, or null when it is nowhere there.
+  List<_Problem> _problems() {
+    if (_seen == null) return const [];
     final clicks = _selectedCtas.isNotEmpty || (_edit?.keepsClick(_removed) ?? false);
-    if (_variants.isNotEmpty && !clicks) {
-      return 'Variants are judged after a submit: '
-          'pick the form\'s submit button under Buttons and links';
+    final clickPlace = _ctas.isEmpty ? null : 'clicks';
+    return [
+      if (_variants.isNotEmpty && !clicks)
+        (
+          text: 'Variants are judged after a submit: '
+              'pick the form\'s submit button under Buttons and links',
+          at: clickPlace,
+        )
+      else if (_expectSelector != null && !clicks)
+        (
+          text: 'An expected outcome is judged after a submit: '
+              'pick the form\'s submit button under Buttons and links',
+          at: clickPlace,
+        ),
+      for (final v in _variants)
+        if (_choiceProblem(v) case final text?) (text: text, at: 'variant-${v.id}'),
+      if (_waitSeconds?.isNaN == true)
+        (text: 'Enter a wait above 0, or leave it empty', at: 'wait'),
+      for (final (i, check) in _checks.indexed)
+        if (check.toStep() == null)
+          (text: 'Fill in the empty check, or remove it', at: 'check-$i'),
+    ];
+  }
+
+  Widget _place(String at, Widget child) =>
+      KeyedSubtree(key: _places.putIfAbsent(at, GlobalKey.new), child: child);
+
+  /// Scrolls to what [problem] is about. The list builds only what is near
+  /// the window, so this goes through it, down and then from the top, until
+  /// the place is there.
+  Future<void> _show(_Problem problem) async {
+    final at = problem.at;
+    if (at == null) return;
+    BuildContext? place() => _places[at]?.currentContext;
+    for (final fromTop in [false, true]) {
+      if (place() != null || !mounted || !_fieldsScroll.hasClients) break;
+      if (fromTop) {
+        _fieldsScroll.jumpTo(0);
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      while (mounted && _fieldsScroll.hasClients && place() == null) {
+        final p = _fieldsScroll.position;
+        if (p.pixels >= p.maxScrollExtent) break;
+        p.jumpTo((p.pixels + p.viewportDimension * 0.8).clamp(0, p.maxScrollExtent));
+        await WidgetsBinding.instance.endOfFrame;
+      }
     }
-    if (_expectSelector != null && !clicks) {
-      return 'An expected outcome is judged after a submit: '
-          'pick the form\'s submit button under Buttons and links';
-    }
-    if (_checks.any((c) => c.toStep() == null)) {
-      return 'Fill in every check, or remove the empty one';
-    }
-    return _variants.map(_choiceProblem).nonNulls.firstOrNull;
+    final found = place();
+    if (found == null || !found.mounted) return;
+    await Scrollable.ensureVisible(found,
+        alignment: 0.3, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
   }
 
   /// The step each field the test sets gets, by selector.
@@ -1070,7 +1150,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           if (_selectedCtas.contains(cta.selector)) cta.selector,
       ];
 
-  /// The wait typed for a saved test: null for none, NaN for no number.
+  /// The wait typed: null for none, NaN for no number.
   num? get _waitSeconds {
     final text = _wait.text.trim();
     if (text.isEmpty) return null;
@@ -1105,12 +1185,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       widget.onClose();
       return;
     }
-    final problem =
-        _saveProblem() ?? (_waitSeconds?.isNaN == true ? 'Enter a wait above 0, or leave it empty' : null);
-    if (problem != null) {
-      _showSnack(problem);
-      return;
-    }
+    if (_problems().firstOrNull case final problem?) return _show(problem);
     final edit = widget.edit!;
     setState(() => _saving = true);
     try {
@@ -1140,32 +1215,51 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   Future<void> _saveTest({bool runAfter = false}) async {
     final page = _selectedPage;
     if (page == null) return;
-    final fieldSteps = _fieldSteps();
-    if (fieldSteps.isEmpty && _selectedCtas.isEmpty) {
-      _showSnack('Fill a field or pick a button or link to click before saving');
-      return;
-    }
-    if (_saveProblem() case final problem?) {
-      _showSnack(problem);
-      return;
-    }
-    final draft = await showDialog<_SaveTestDraft>(
+    if (_problems().firstOrNull case final problem?) return _show(problem);
+    final tests = widget.project.tests;
+    final done = await showDialog<({String name, SavedTest saved})>(
       context: context,
       builder: (_) => _SaveTestDialog(
-        initialName: _starter?.name ?? _defaultName(page),
+        initialName: freeTestName(_starter?.name ?? _defaultName(page), tests),
         captureSuffix: _starter == null ? '' : '-after-submit',
+        tests: tests,
+        run: runAfter,
+        save: (draft) => _write(page, draft),
       ),
     );
-    if (draft == null) return;
+    if (done == null || !mounted) return;
+    final (:name, :saved) = done;
+    widget.onProjectUpdated(saved.project);
+    if (runAfter) {
+      widget.onClose();
+      widget.onRunTest?.call(saved.testPath);
+      return;
+    }
+    final runNow = await showDialog<bool>(
+      context: context,
+      builder: (_) => SavedTestDialog(
+        name: name,
+        testPath: saved.testPath,
+        returnLabel: widget.returnLabel,
+        canRun: widget.onRunTest != null,
+      ),
+    );
+    if (!mounted) return;
+    widget.onClose();
+    if (runNow == true) widget.onRunTest?.call(saved.testPath);
+  }
+
+  /// Saves the test under the names in [draft]. What the engine refuses is
+  /// the save dialog's to say.
+  Future<SavedTest> _write(ScannedPage page, _SaveTestDraft draft) async {
     final captureName =
         draft.captureName.isEmpty ? captureNameFor(draft.name) : draft.captureName;
     final test = {
       'name': draft.name,
       'flow': [
         {'kind': 'visit', 'url': page.url},
-        ...fieldSteps.values,
-        if (draft.waitSeconds != null)
-          {'kind': 'wait', 'seconds': draft.waitSeconds},
+        ..._fieldSteps().values,
+        if (_waitSeconds case final seconds?) {'kind': 'wait', 'seconds': seconds},
         for (final selector in _clicks)
           {'kind': 'interact', 'selector': selector, 'action': 'click'},
         for (final check in _checks) check.toStep()!,
@@ -1184,28 +1278,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       );
       _saved = true;
       _drafts.drop(_draftId(page));
-      if (!mounted) return;
-      widget.onProjectUpdated(saved.project);
-      setState(() => _saving = false);
-      if (runAfter) {
-        widget.onClose();
-        widget.onRunTest?.call(saved.testPath);
-        return;
-      }
-      final runNow = await showDialog<bool>(
-        context: context,
-        builder: (_) => SavedTestDialog(
-          name: draft.name,
-          testPath: saved.testPath,
-          returnLabel: widget.returnLabel,
-          canRun: widget.onRunTest != null,
-        ),
-      );
-      if (!mounted) return;
-      widget.onClose();
-      if (runNow == true) widget.onRunTest?.call(saved.testPath);
-    } catch (e) {
-      _setError(rawError(e));
+      return saved;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1216,7 +1289,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     for (final f in _fields) {
       final v = _values[f.selector]?.text ?? '';
       if (v.isNotEmpty ||
-          f.selector == _expectSelector ||
+          (_variants.isEmpty && f.selector == _expectSelector) ||
           (_edit?.blank(f.selector) ?? false) ||
           _variants.any((variant) => variant.kind == _fill && variant.selector == f.selector)) {
         out[f.selector] = v;
@@ -1247,6 +1320,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   Widget build(BuildContext context) {
     final c = context.fuzz;
     final busy = _loadingPages || _extracting || _saving;
+    final problems = _problems();
     return LeaveGuard(
       reason: _saving ? 'Saving the test. This takes a moment.' : null,
       child: Scaffold(
@@ -1288,11 +1362,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
                         child: _pagesPane(context),
                       ),
                     ),
-                  Expanded(child: _fieldsPane(context)),
+                  Expanded(child: _fieldsPane(context, {for (final p in problems) ?p.at})),
                 ],
               ),
             ),
-            _footer(context),
+            _footer(context, problems),
           ],
         ),
       ),
@@ -1301,22 +1375,25 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
 
   Widget _pagesPane(BuildContext context) {
     final c = context.fuzz;
+    Widget card(FuzzStateCard card) =>
+        Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.all(16), child: card));
     if (_loadingPages) {
-      return Center(
-        child: CircularProgressIndicator(color: c.accentFill),
-      );
+      return card(const FuzzStateCard(
+        kind: FuzzStateKind.loading,
+        title: 'Reading the scan…',
+        message: 'Its pages are listed here.',
+      ));
     }
     final pages = _pages;
     if (pages == null) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Center(
-          child: Text(
-            'Failed to load pages.',
-            style: FuzzText.body.copyWith(color: c.textSecondary),
-          ),
-        ),
-      );
+      return card(FuzzStateCard(
+        kind: FuzzStateKind.error,
+        title: 'The pages couldn\'t be read',
+        message: 'The message above says why.',
+        actionLabel: 'Try again',
+        actionIcon: Icons.refresh,
+        onAction: _loadPages,
+      ));
     }
     if (pages.isEmpty) {
       return Padding(
@@ -1378,7 +1455,13 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
                   ),
                   const SizedBox(width: FuzzSpace.sm),
                 ],
-                if (p.ctas.isNotEmpty) _ctaBadge(context, p.ctas.length),
+                if (p.fieldCount case final count?)
+                  if (count > 0)
+                    _countBadge(context, Icons.edit_note, count, '$count form ${count == 1 ? 'field' : 'fields'}')
+                  else
+                    const SizedBox.shrink()
+                else if (p.ctas.isNotEmpty)
+                  _countBadge(context, Icons.ads_click, p.ctas.length, '${p.ctas.length} buttons and links'),
               ],
             ),
             enabled: !_extracting && !_saving,
@@ -1389,10 +1472,21 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     );
   }
 
-  Widget _fieldsPane(BuildContext context) {
+  /// The page's fields, variants, buttons, and checks. Those at a place in
+  /// [troubled] keep the test from being saved.
+  Widget _fieldsPane(BuildContext context, Set<String> troubled) {
     final c = context.fuzz;
     if (_extracting || (_editing && _loadingPages)) {
-      return Center(child: CircularProgressIndicator(color: c.accentFill));
+      return Center(
+        child: SizedBox(
+          width: 360,
+          child: FuzzStateCard(
+            kind: FuzzStateKind.loading,
+            title: 'Reading the page…',
+            message: _selectedPage?.url ?? widget.edit?.start ?? '',
+          ),
+        ),
+      );
     }
     if (_editing && _seen == null) {
       return Center(
@@ -1425,6 +1519,21 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         ),
       );
     }
+    if (_unread) {
+      return Center(
+        child: SizedBox(
+          width: 360,
+          child: FuzzStateCard(
+            kind: FuzzStateKind.error,
+            title: 'The page couldn\'t be read',
+            message: 'The message above says why.',
+            actionLabel: 'Try again',
+            actionIcon: Icons.refresh,
+            onAction: () => _pickPage(_selectedPage!),
+          ),
+        ),
+      );
+    }
     if (!_editing && _fields.isEmpty && _ctas.isEmpty) {
       return Center(
         child: Padding(
@@ -1433,9 +1542,8 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             width: 360,
             child: FuzzStateCard(
               kind: FuzzStateKind.empty,
-              title: 'Nothing actionable',
-              message:
-                  'No form fields, buttons, or links found on this page.',
+              title: 'Nothing to test here',
+              message: 'This page has no form fields, buttons, or links. Pick another on the left.',
             ),
           ),
         ),
@@ -1491,17 +1599,30 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       children.add(const SizedBox(height: 4));
       children.add(Text(
         'The field values above are the control: values the form accepts. '
-        'Each variant runs the flow again with one field changed.',
+        'Each variant runs the test again with one field changed.',
         style: FuzzText.caption.copyWith(color: c.textMuted),
       ));
+      if (_fields.where((f) => f.selector == _expectSelector).firstOrNull case final field?) {
+        children.add(Text(
+          'The outcome expected of ${_fieldTitle(field)} waits: with variants, each has its own.',
+          key: const Key('expect-waits'),
+          style: FuzzText.caption.copyWith(color: c.textMuted),
+        ));
+      }
       for (final v in _variants) {
         children.add(const SizedBox(height: 8));
-        children.add(_variantRow(v));
+        children.add(_place(
+            'variant-${v.id}', _variantRow(v, troubled: troubled.contains('variant-${v.id}'))));
       }
+    }
+    if (_fields.isNotEmpty || _editing) {
+      children
+        ..add(const SizedBox(height: 20))
+        ..add(_place('wait', _waitRow(context)));
     }
     if (_ctas.isNotEmpty) {
       if (children.isNotEmpty) children.add(const SizedBox(height: 20));
-      children.add(_sectionHeader(context, 'Buttons and links'));
+      children.add(_place('clicks', _sectionHeader(context, 'Buttons and links')));
       for (final c in _ctas) {
         children.add(const SizedBox(height: 8));
         children.add(_ctaCard(c));
@@ -1521,49 +1642,57 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         ),
       ],
     ));
-    for (final check in _checks) {
+    for (final (i, check) in _checks.indexed) {
       children.add(const SizedBox(height: 8));
-      children.add(_checkCard(check));
+      children.add(_place('check-$i', _checkCard(check, troubled: troubled.contains('check-$i'))));
     }
     if (_edit case final edit?) children.addAll(_keptSection(context, edit));
     return ListView(
+      controller: _fieldsScroll,
       padding: const EdgeInsets.all(16),
       children: children,
     );
   }
 
-  /// The wait, and the saved test's steps the builder has no control for,
-  /// which saving keeps where they are.
+  /// The wait between filling the form and the clicks.
+  Widget _waitRow(BuildContext context) {
+    final c = context.fuzz;
+    return Row(
+      children: [
+        Expanded(
+          child: Text('Wait after filling, for forms with time-based spam checks '
+              'such as Drupal Honeypot (5 seconds)',
+              style: FuzzText.body.copyWith(color: c.textPrimary)),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 120,
+          child: TextField(
+            key: const Key('wait-after-filling'),
+            controller: _wait,
+            enabled: !_saving,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(isDense: true, hintText: 'none', suffixText: 'seconds'),
+            onChanged: (_) {
+              _typing = 'wait';
+              setState(() {});
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The saved test's steps the builder has no control for, which saving
+  /// keeps where they are.
   List<Widget> _keptSection(BuildContext context, TestEdit edit) {
+    if (edit.kept.every(_removed.contains)) return const [];
     final c = context.fuzz;
     final here = {for (final f in _fields) f.selector, for (final cta in _ctas) cta.selector};
     return [
       const SizedBox(height: 20),
       _sectionHeader(context, 'Also in this test'),
       const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: Text('Wait after filling, for forms with time-based spam checks',
-                style: FuzzText.body.copyWith(color: c.textPrimary)),
-          ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 120,
-            child: TextField(
-              key: const Key('edit-wait'),
-              controller: _wait,
-              enabled: !_saving,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(isDense: true, hintText: 'none', suffixText: 'seconds'),
-              onChanged: (_) {
-                _typing = 'wait';
-                setState(() {});
-              },
-            ),
-          ),
-        ],
-      ),
       for (final i in edit.kept)
         if (!_removed.contains(i))
           Row(
@@ -1604,16 +1733,16 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     return same ? pathOf(page.url) : page.url;
   }
 
-  /// How many buttons and links [count] is, kept short so the page's path
-  /// has the room.
-  Widget _ctaBadge(BuildContext context, int count) {
+  /// How many form fields a page has, or when the scan didn't count them its
+  /// buttons and links, kept short so the page's path has the room.
+  Widget _countBadge(BuildContext context, IconData icon, int count, String what) {
     final c = context.fuzz;
     return Tooltip(
-      message: '$count clickable',
+      message: what,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.ads_click, size: 14, color: c.textMuted),
+          Icon(icon, size: 14, color: c.textMuted),
           const SizedBox(width: 4),
           Text('$count', style: FuzzText.caption.copyWith(color: c.textMuted)),
         ],
@@ -1724,11 +1853,11 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     final c = context.fuzz;
     final controller = _values[field.selector]!;
     final suggestions = _suggestions[field.selector] ?? const <FieldSuggestion>[];
-    final label = field.label?.isNotEmpty == true
-        ? field.label!
-        : field.name?.isNotEmpty == true
-            ? field.name!
-            : field.selector;
+    final label = _fieldTitle(field);
+    final addable = [
+      for (final s in suggestions)
+        if (s.expect != null && !(s.needsNovalidate && !_novalidate) && _variantOf(field, s) == null) s,
+    ];
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1792,6 +1921,17 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
                 setState(() => _onValueEdited(field.selector));
               },
             ),
+            if (field.validation.required &&
+                controller.text.isEmpty &&
+                _variants.any((v) => v.kind == _fill && v.selector == field.selector))
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Needs a value the form accepts: the control run sends this field empty.',
+                  key: ValueKey('control-empty-${field.selector}'),
+                  style: FuzzText.caption.copyWith(color: c.warningText),
+                ),
+              ),
             if (_variants.isEmpty) ...[
               const SizedBox(height: 6),
               _expectSelectorRow(field),
@@ -1803,16 +1943,19 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
               const SizedBox(height: 4),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _saving
-                      ? null
-                      : () => setState(() {
-                            for (final s in suggestions) {
-                              if (s.expect != null) _addVariant(field, s, quiet: true);
-                            }
-                          }),
-                  icon: const Icon(Icons.playlist_add, size: 16),
-                  label: const Text('Add all with an expectation'),
+                child: WhyOff(
+                  addable.isEmpty ? 'Every one that can be a variant is one already.' : null,
+                  child: TextButton.icon(
+                    onPressed: _saving || addable.isEmpty
+                        ? null
+                        : () => setState(() {
+                              for (final s in addable) {
+                                _addVariant(field, s, quiet: true);
+                              }
+                            }),
+                    icon: const Icon(Icons.playlist_add, size: 16),
+                    label: const Text('Add all with an expectation'),
+                  ),
                 ),
               ),
             ],
@@ -1917,31 +2060,45 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     );
   }
 
+  /// A value worth trying. Pressing it makes it a variant, and pressing it
+  /// again takes that variant out; while it is one it wears a tick.
   Widget _chip(FieldSuggestion s, ExtractedField field) {
     final color = context.categories.style(s.category);
-    final off = s.needsNovalidate && !_novalidate;
+    final variant = _variantOf(field, s);
+    final off = s.needsNovalidate && !_novalidate && variant == null;
     final lines = [
       s.category,
       s.label,
+      if (s.interact == null) shownValue(s.value),
       if (s.expect != null) 'expected ${s.expect}',
-      if (s.category == 'security') ...[
-        s.value,
-        if (s.value.contains(payloadPlaceholder)) payloadTokenHelp,
-      ],
+      if (s.value.contains(payloadPlaceholder)) payloadTokenHelp,
       if (off) _needsNovalidateNote,
+      if (variant != null) 'A variant already: ${variant.id}. Press to take it out.',
     ];
     return ActionChip(
       key: ValueKey('chip-${field.selector}-${s.label}'),
       visualDensity: VisualDensity.compact,
       tooltip: lines.join('\n'),
       backgroundColor: color.bg,
-      side: BorderSide(color: color.border),
-      avatar: color.icon == null ? null : Icon(color.icon, size: 13, color: color.iconColor),
+      side: variant == null
+          ? BorderSide(color: color.border)
+          : BorderSide(color: color.fg, width: 1.5),
+      avatar: variant != null
+          ? Icon(Icons.check,
+              key: ValueKey('is-variant-${field.selector}-${s.label}'),
+              size: 14,
+              color: color.fg,
+              semanticLabel: 'A variant')
+          : color.icon == null
+              ? null
+              : Icon(color.icon, size: 13, color: color.iconColor),
       label: Text(
         s.label,
         style: FuzzText.caption.copyWith(color: color.fg),
       ),
-      onPressed: _saving || off ? null : () => setState(() => _addVariant(field, s)),
+      onPressed: _saving || off
+          ? null
+          : () => setState(() => variant == null ? _addVariant(field, s) : _removeVariant(variant)),
     );
   }
 
@@ -1987,6 +2144,10 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             setState(v.onValueEdited);
           },
         ),
+        if (v.expectCleared)
+          _note('Changed, so what was expected of it was cleared', key: ValueKey('cleared-${v.id}')),
+        if (v.value.text.isNotEmpty && v.value.text.trim().isEmpty)
+          _note(shownValue(v.value.text)),
         if (v.value.text.contains(payloadPlaceholder))
           Tooltip(
             message: payloadTokenHelp,
@@ -2002,6 +2163,13 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
       ],
     );
   }
+
+  /// A few small words under a value.
+  Widget _note(String text, {Key? key}) => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(text,
+            key: key, style: FuzzText.caption.copyWith(color: context.fuzz.textMuted)),
+      );
 
   Widget _choiceDropdown(_VariantDraft v, ExtractedField? field) {
     final c = context.fuzz;
@@ -2024,17 +2192,13 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     );
   }
 
-  Widget _variantRow(_VariantDraft v) {
+  Widget _variantRow(_VariantDraft v, {bool troubled = false}) {
     final c = context.fuzz;
     final field = _fields.where((f) => f.selector == v.selector).firstOrNull;
     return Container(
       key: ValueKey('variant-${v.id}'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: c.surface2,
-        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-        border: Border.all(color: c.border, width: 0.5),
-      ),
+      decoration: _cardOf(context, troubled: troubled),
       child: Row(
         children: [
           SizedBox(
@@ -2042,7 +2206,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(field != null ? _fieldName(field) : v.selectors.join(', '),
+                Text(field != null ? _fieldTitle(field) : v.selectors.join(', '),
                     style: FuzzText.caption.copyWith(color: c.textPrimary)),
                 Text(v.id,
                     style: FuzzText.mono.copyWith(color: c.textSecondary, fontSize: 11)),
@@ -2064,17 +2228,23 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
           ),
           const SizedBox(width: 8),
           if (v.kind != _kept)
-            DropdownButton<String?>(
-              value: v.expect,
-              isDense: true,
-              underline: const SizedBox.shrink(),
-              style: FuzzText.caption.copyWith(color: c.textPrimary),
-              items: const [
-                DropdownMenuItem(value: null, child: Text('no expectation')),
-                DropdownMenuItem(value: 'accepted', child: Text('accepted')),
-                DropdownMenuItem(value: 'rejected', child: Text('rejected')),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Should be', style: FuzzText.caption.copyWith(color: c.textMuted)),
+                DropdownButton<String?>(
+                  value: v.expect,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  style: FuzzText.caption.copyWith(color: c.textPrimary),
+                  items: const [
+                    DropdownMenuItem(value: null, child: Text('not set')),
+                    DropdownMenuItem(value: 'accepted', child: Text('accepted')),
+                    DropdownMenuItem(value: 'rejected', child: Text('rejected')),
+                  ],
+                  onChanged: _saving ? null : (e) => setState(() => v.setExpect(e)),
+                ),
               ],
-              onChanged: _saving ? null : (e) => setState(() => v.setExpect(e)),
             ),
           IconButton(
             tooltip: 'Remove variant',
@@ -2143,20 +2313,37 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
               ? null
               : (v) => setState(() => _setExpect(field.selector, v)),
         ),
+        if (_expectCleared == field.selector) ...[
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Cleared, since the value changed',
+                key: ValueKey('expect-cleared-${field.selector}'),
+                style: FuzzText.caption.copyWith(color: c.textMuted)),
+          ),
+        ],
       ],
     );
   }
 
-  Widget _checkCard(_CheckDraft check) {
+  /// A row's card, in the warning colour while it keeps the test from being
+  /// saved.
+  BoxDecoration _cardOf(BuildContext context, {required bool troubled}) {
+    final c = context.fuzz;
+    return BoxDecoration(
+      color: c.surface2,
+      borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+      border: troubled
+          ? Border.all(color: c.warningText)
+          : Border.all(color: c.border, width: 0.5),
+    );
+  }
+
+  Widget _checkCard(_CheckDraft check, {bool troubled = false}) {
     final c = context.fuzz;
     final hint = _checkInputLabel[check.check];
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: c.surface2,
-        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
-        border: Border.all(color: c.border, width: 0.5),
-      ),
+      decoration: _cardOf(context, troubled: troubled),
       child: Row(
         children: [
           DropdownButton<String>(
@@ -2187,7 +2374,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
                         items: [
                           for (final f in _fields)
                             DropdownMenuItem(
-                                value: f.selector, child: Text(f.selector)),
+                                value: f.selector, child: Text(_fieldTitle(f))),
                         ],
                         onChanged: _saving
                             ? null
@@ -2288,11 +2475,61 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     );
   }
 
-  Widget _footer(BuildContext context) {
+  /// What keeps the test from being saved, over the buttons, from the moment
+  /// it does. Show goes to the first.
+  Widget _problemStrip(BuildContext context, List<_Problem> problems) {
     final c = context.fuzz;
+    final first = problems.first;
+    final more = problems.length - 1;
+    return Container(
+      key: const Key('problems'),
+      color: c.warningBg,
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline, size: 16, color: c.warningText),
+          const SizedBox(width: FuzzSpace.sm),
+          Expanded(
+            child: Tooltip(
+              message: more == 0 ? '' : [for (final p in problems.take(10)) p.text].join('\n'),
+              child: Text(
+                first.text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: FuzzText.body.copyWith(color: c.warningText),
+              ),
+            ),
+          ),
+          if (more > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: FuzzSpace.sm),
+              child: Text('and $more more', style: FuzzText.caption.copyWith(color: c.warningText)),
+            ),
+          TextButton(
+            key: const Key('show-problem'),
+            style: TextButton.styleFrom(foregroundColor: c.warningText),
+            onPressed: first.at == null ? null : () => _show(first),
+            child: const Text('Show'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _footer(BuildContext context, List<_Problem> problems) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (problems.isNotEmpty) _problemStrip(context, problems),
+          _buttons(context),
+        ],
+      );
+
+  Widget _buttons(BuildContext context) {
+    final c = context.fuzz;
+    final whyOff = _whyNoSave;
     final filledCount = _filledFields().length + _toggles.length + _selects.length;
     final ctaCount = _selectedCtas.length;
-    final canSave = filledCount > 0 || ctaCount > 0;
     final summary = _selectedPage == null
         ? 'Pick a page to begin.'
         : _ctas.isEmpty
@@ -2356,28 +2593,57 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
               ),
             ),
             const SizedBox(width: 8),
-          ] else if (widget.onRunTest != null && _selectedCtas.isNotEmpty) ...[
-            OutlinedButton.icon(
-              key: const Key('save-and-run'),
-              onPressed: _saving || !canSave ? null : () => _saveTest(runAfter: true),
-              icon: const Icon(Icons.play_arrow),
-              label: Text('Run: $_submits ${_submits == 1 ? 'submit' : 'submits'}'),
+          ] else if (widget.onRunTest != null) ...[
+            WhyOff(
+              whyOff,
+              child: OutlinedButton.icon(
+                key: const Key('save-and-run'),
+                onPressed: whyOff != null ? null : () => _saveTest(runAfter: true),
+                icon: const Icon(Icons.play_arrow),
+                label: Text([
+                  'Save and run',
+                  if (_selectedCtas.isNotEmpty)
+                    '$_submits ${_submits == 1 ? 'submit' : 'submits'}',
+                ].join(': ')),
+              ),
             ),
             const SizedBox(width: 8),
           ],
-          FilledButton.icon(
-            onPressed: _saving || (_editing ? !_changed : !canSave)
-                ? null
-                : _editing
-                    ? _saveEdit
-                    : _saveTest,
-            icon: const Icon(Icons.save),
-            label: Text(_editing ? 'Save changes' : 'Save test'),
+          WhyOff(
+            whyOff,
+            child: FilledButton.icon(
+              key: const Key('save-test'),
+              onPressed: whyOff != null
+                  ? null
+                  : _editing
+                      ? _saveEdit
+                      : _saveTest,
+              icon: const Icon(Icons.save),
+              label: Text(_editing ? 'Save changes' : 'Save test'),
+            ),
           ),
         ],
       )),
     );
   }
+}
+
+/// Something that keeps the test from being saved, in words, and its place
+/// in the list.
+typedef _Problem = ({String text, String? at});
+
+/// [value] as a tooltip shows it: nothing and spaces in words, and a long one
+/// cut short.
+String shownValue(String value) {
+  const most = 200;
+  if (value.isEmpty) return '(empty)';
+  if (value.trim().isEmpty) {
+    return value.split('').every((c) => c == ' ')
+        ? (value.length == 1 ? '1 space' : '${value.length} spaces')
+        : 'only spaces and line breaks';
+  }
+  if (value.length <= most) return value;
+  return '${String.fromCharCodes(value.runes.take(most))}… (${value.length} characters)';
 }
 
 /// Typed values, selectors, and payloads: the monospaced face at body size,
@@ -2503,18 +2769,24 @@ class _VariantDraft {
   String? expect;
   String _expectValue;
 
+  /// Whether what was expected just went, since the value changed.
+  bool expectCleared = false;
+
   void setChoice(String choice) {
     value.text = choice;
     onValueEdited();
   }
 
   void setExpect(String? outcome) {
+    expectCleared = false;
     expect = outcome;
     _expectValue = value.text;
   }
 
   void onValueEdited() {
-    if (value.text != _expectValue) expect = null;
+    if (expect == null || value.text == _expectValue) return;
+    expect = null;
+    expectCleared = true;
   }
 }
 
@@ -2540,23 +2812,16 @@ class _SaveTestDraft {
     required this.name,
     required this.filename,
     required this.captureName,
-    required this.waitSeconds,
   });
 
   final String name;
   final String filename;
   final String captureName;
-  final num? waitSeconds;
 }
 
 /// The default capture name for a test: its name made filename-safe, the way
 /// the engine names its files, so two tests built here never share a baseline.
-String captureNameFor(String testName) {
-  final cleaned = testName
-      .replaceAll(RegExp(r'[^\p{L}\p{N}_.-]', unicode: true), '-')
-      .replaceAll(RegExp(r'^-+|-+$'), '');
-  return cleaned.isEmpty ? 'test' : cleaned;
-}
+String captureNameFor(String testName) => fileSafeName(testName, empty: 'test');
 
 /// Says where a test was saved, and offers to run it.
 class SavedTestDialog extends StatelessWidget {
@@ -2595,13 +2860,28 @@ class SavedTestDialog extends StatelessWidget {
   }
 }
 
+/// Asks for the test's names and saves it, staying open with what was typed
+/// when the engine refuses. A name another test has is caught as it is typed.
 class _SaveTestDialog extends StatefulWidget {
-  const _SaveTestDialog({required this.initialName, this.captureSuffix = ''});
+  const _SaveTestDialog({
+    required this.initialName,
+    required this.tests,
+    required this.save,
+    this.captureSuffix = '',
+    this.run = false,
+  });
 
   final String initialName;
 
   /// Follows the test name in the default capture name.
   final String captureSuffix;
+
+  /// The project's tests, by their paths.
+  final List<String> tests;
+
+  /// Whether the test runs once it is saved.
+  final bool run;
+  final Future<SavedTest> Function(_SaveTestDraft draft) save;
 
   @override
   State<_SaveTestDialog> createState() => _SaveTestDialogState();
@@ -2616,102 +2896,149 @@ class _SaveTestDialogState extends State<_SaveTestDialog> {
   String _captureFor(String name) => '${captureNameFor(name)}${widget.captureSuffix}';
   bool _captureEdited = false;
   final TextEditingController _filename = TextEditingController();
-  final TextEditingController _wait = TextEditingController();
   final _form = GlobalKey<FormState>();
+  bool _busy = false;
+
+  /// Why the engine refused the last save, and the capture name it refused
+  /// when that was why.
+  String? _error;
+  String? _captureTaken;
+
+  /// Files the engine said are there already, which the project doesn't list.
+  final _found = <String>{};
 
   @override
   void dispose() {
     _name.dispose();
     _filename.dispose();
     _capture.dispose();
-    _wait.dispose();
     super.dispose();
   }
 
-  num? _parseWait(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty) return null;
-    return num.tryParse(text);
+  String? _checkName(String? name) {
+    if (name == null || name.trim().isEmpty) return 'Required';
+    if (_filename.text.trim().isNotEmpty) return null;
+    return testNameTaken(name, [...widget.tests, ..._found]) ? nameTaken : null;
+  }
+
+  String? _checkFile(String? file) {
+    final path = file?.trim().toLowerCase() ?? '';
+    return path.isNotEmpty && [...widget.tests, ..._found].any((t) => t.toLowerCase() == path)
+        ? 'The project already has this file.'
+        : null;
+  }
+
+  Future<void> _save() async {
+    if (_busy || !_form.currentState!.validate()) return;
+    final draft = _SaveTestDraft(
+      name: _name.text.trim(),
+      filename: _filename.text.trim(),
+      captureName: _capture.text.trim(),
+    );
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final saved = await widget.save(draft);
+      if (mounted) Navigator.of(context).pop((name: draft.name, saved: saved));
+    } catch (e) {
+      if (!mounted) return;
+      final raw = rawError(e);
+      setState(() {
+        _busy = false;
+        if (raw.contains('refusing to overwrite existing file')) {
+          _found.add(draft.filename.isEmpty ? testFileOf(draft.name) : draft.filename);
+        } else if (raw.contains('would share baselines')) {
+          _captureTaken = draft.captureName;
+        } else {
+          _error = plainError(raw);
+        }
+      });
+      _form.currentState!.validate();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Save test'),
-      content: SizedBox(
-        width: 460,
-        child: Form(
-          key: _form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextFormField(
-                controller: _name,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Test name'),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Required' : null,
-                onChanged: (v) {
-                  if (!_captureEdited) _capture.text = _captureFor(v.trim());
-                },
+    final c = context.fuzz;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        title: const Text('Save test'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _form,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: _name,
+                    autofocus: true,
+                    enabled: !_busy,
+                    decoration: const InputDecoration(labelText: 'Test name'),
+                    validator: _checkName,
+                    onChanged: (v) {
+                      if (!_captureEdited) _capture.text = _captureFor(v.trim());
+                    },
+                    onFieldSubmitted: (_) => _save(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _capture,
+                    enabled: !_busy,
+                    decoration: const InputDecoration(
+                      labelText: 'Capture name',
+                      helperText:
+                          'Names the approved screenshot, so no two tests in the project can share one',
+                      helperMaxLines: 2,
+                      errorMaxLines: 2,
+                    ),
+                    validator: (v) => _captureTaken != null && v?.trim() == _captureTaken
+                        ? 'Another test in the project has a capture with this name.'
+                        : null,
+                    onChanged: (_) => _captureEdited = true,
+                    onFieldSubmitted: (_) => _save(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _filename,
+                    enabled: !_busy,
+                    decoration: const InputDecoration(
+                      labelText: 'File in the project (optional)',
+                      hintText: 'tests/<name>.json',
+                      helperText: 'Left empty, the file is named after the test',
+                    ),
+                    validator: _checkFile,
+                    onFieldSubmitted: (_) => _save(),
+                  ),
+                  if (_error case final error?) ...[
+                    const SizedBox(height: 12),
+                    Text(error,
+                        key: const Key('save-error'),
+                        style: FuzzText.caption.copyWith(color: c.dangerText)),
+                  ],
+                ],
               ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _capture,
-                decoration: const InputDecoration(
-                  labelText: 'Capture name',
-                  helperText:
-                      'Names the approved screenshot, so no two tests in the project can share one',
-                ),
-                onChanged: (_) => _captureEdited = true,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _wait,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Wait after filling, in seconds (optional)',
-                  helperText:
-                      'For forms with time-based spam checks, e.g. Drupal Honeypot (5 s)',
-                ),
-                validator: (v) {
-                  if ((v ?? '').trim().isEmpty) return null;
-                  final n = _parseWait(v!);
-                  return (n == null || n <= 0) ? 'Enter a number above 0' : null;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _filename,
-                decoration: const InputDecoration(
-                  labelText: 'Filename (optional)',
-                  hintText: 'tests/<name>.json',
-                ),
-              ),
-            ],
+            ),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('save-dialog-save'),
+            onPressed: _busy ? null : _save,
+            child: Text(widget.run ? 'Save and run' : 'Save'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            Navigator.of(context).pop(_SaveTestDraft(
-              name: _name.text.trim(),
-              filename: _filename.text.trim(),
-              captureName: _capture.text.trim(),
-              waitSeconds: _parseWait(_wait.text),
-            ));
-          },
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

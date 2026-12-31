@@ -164,6 +164,9 @@ class FuzzErrorBanner extends StatelessWidget {
   /// The error behind [message]; [message] itself without one.
   final String? details;
   final VoidCallback? onDismiss;
+
+  /// The way out of the error, such as Undo, when there is one to press.
+  final Widget? action;
   final double maxHeight;
 
   const FuzzErrorBanner({
@@ -171,6 +174,7 @@ class FuzzErrorBanner extends StatelessWidget {
     required this.message,
     this.details,
     this.onDismiss,
+    this.action,
     this.maxHeight = 200,
   });
 
@@ -205,6 +209,7 @@ class FuzzErrorBanner extends StatelessWidget {
             ),
           ),
           const SizedBox(width: FuzzSpace.sm),
+          ?action,
           IconButton(
             icon: Icon(Icons.copy, size: 16, color: c.dangerText),
             tooltip: 'Copy error',
@@ -231,6 +236,18 @@ class FuzzErrorBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Says why [child], a button that is switched off, is off, while the pointer
+/// rests on it; [why] is null while the button is on.
+class WhyOff extends StatelessWidget {
+  const WhyOff(this.why, {super.key, required this.child});
+
+  final String? why;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(message: why ?? '', child: child);
 }
 
 enum FuzzStateKind { empty, loading, error }

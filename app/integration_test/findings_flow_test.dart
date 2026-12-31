@@ -232,6 +232,9 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('accepted').last);
     await _settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('wait-after-filling')));
+    await tester.enterText(find.byKey(const Key('wait-after-filling')), '6');
+    await tester.pump();
     await _tap(tester, find.text('Send message'));
     await _tap(tester, find.text('Add check'));
     await tester.enterText(find.widgetWithText(TextField, 'Text that should be visible'), _successText);
@@ -243,7 +246,7 @@ void main() {
     await _tap(tester, find.text('Save test'));
     await _settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Test name'), 'findings-flow');
-    await tester.enterText(find.widgetWithText(TextField, 'Wait after filling, in seconds (optional)'), '6');
+
     await _tap(tester, find.widgetWithText(FilledButton, 'Save'));
     await _waitFor(tester, find.text('Run now'));
 

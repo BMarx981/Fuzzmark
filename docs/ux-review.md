@@ -26,7 +26,7 @@ wrong; **slows** extra steps or waiting; **polish**.
 | 1.1 | Leaving the test builder (breadcrumb, sidebar, ⌘[, ⌘K) drops the test without asking; LeaveGuard holds only while saving | blocks | `screens/test_builder_screen.dart:692` |
 | 1.2 | Picking another page in the test builder's list wipes every value and variant without asking | blocks | `screens/test_builder_screen.dart:391-413` |
 | 1.3 | Leaving the journey builder drops every walked step, and an open recording | blocks | `screens/journey_builder_screen.dart:862`, `:134-141` |
-| 1.4 | A save refused for an existing name fails after the dialog closes, in raw engine words ("refusing to overwrite existing file: <path>"); the dialog's entries are lost; the default name `<path>-smoke` collides on a second test | confuses | `screens/test_builder_screen.dart:575-582`, `engine/.../server/routes.py:1188` |
+| 1.4 (done, step 6) | A save refused for an existing name fails after the dialog closes, in raw engine words ("refusing to overwrite existing file: <path>"); the dialog's entries are lost; the default name `<path>-smoke` collides on a second test | confuses | `screens/test_builder_screen.dart:575-582`, `engine/.../server/routes.py:1188` |
 | 1.5 | Remove step on one field of Test this form removes the whole form test, its capture and its variants; the dialog names one step | confuses | `screens/journey_builder_screen.dart:723`, `:795`, `:2070` |
 | 1.6 | Journey Undo covers adds and moves only: after an edit it removes the last added click instead; no Redo, no ⌘Z; the guide says it "takes back the last thing you did" | confuses | `state/journey.dart:389-397`, `docs/user-guide.md:290` |
 | 1.7 | Discard what it recorded, beside Stop, drops a recording at once | confuses | `screens/journey_builder_screen.dart:1362` |
@@ -75,34 +75,34 @@ wrong; **slows** extra steps or waiting; **polish**.
 | # | Finding | Sev | Where |
 |---|---|---|---|
 | 5.1 (done, step 5) | A saved test can't be opened again to change it; after a finding the only way is to rebuild it, and the old name is refused | blocks | no route; `screens/project_screen.dart:412` builds only new tests |
-| 5.2 | Clicking a chip shows nothing (the variant lands below the fold); chips never show which are already variants; only security chips show their value on hover, though the guide says all do | confuses | `screens/test_builder_screen.dart:1239-1251`, `:144-183`, `docs/user-guide.md:203` |
-| 5.3 | Problems wait until Save and come one at a time in a passing snackbar | confuses | `screens/test_builder_screen.dart:546-573` |
-| 5.4 | The expected outcome vanishes without a word when a variant is added or the value edited | confuses | `screens/test_builder_screen.dart:182`, `:348-353` |
-| 5.5 | A required field can be saved empty in the control after a refused chip | confuses | `screens/test_builder_screen.dart:657-668` |
-| 5.6 | The page list counts clickables, not form fields, so Contact looks like Home | slows | `screens/test_builder_screen.dart:918-933` |
-| 5.7 | "Run: 14 submits" saves too but doesn't say so, and only appears once a submit is ticked | confuses | `screens/test_builder_screen.dart:1595-1603` |
-| 5.8 | Reading a page is a bare spinner; three empty or error states have no action | slows | `screens/test_builder_screen.dart:752`, `:763`, `:815`, `:841` |
+| 5.2 (done, step 6) | Clicking a chip shows nothing (the variant lands below the fold); chips never show which are already variants; only security chips show their value on hover, though the guide says all do | confuses | `screens/test_builder_screen.dart:1239-1251`, `:144-183`, `docs/user-guide.md:203` |
+| 5.3 (done, step 6) | Problems wait until Save and come one at a time in a passing snackbar | confuses | `screens/test_builder_screen.dart:546-573` |
+| 5.4 (done, step 6) | The expected outcome vanishes without a word when a variant is added or the value edited | confuses | `screens/test_builder_screen.dart:182`, `:348-353` |
+| 5.5 (done, step 6) | A required field can be saved empty in the control after a refused chip | confuses | `screens/test_builder_screen.dart:657-668` |
+| 5.6 (done, step 6) | The page list counts clickables, not form fields, so Contact looks like Home | slows | `screens/test_builder_screen.dart:918-933` |
+| 5.7 (done, step 6) | "Run: 14 submits" saves too but doesn't say so, and only appears once a submit is ticked | confuses | `screens/test_builder_screen.dart:1595-1603` |
+| 5.8 (done, step 6) | Reading a page is a bare spinner; three empty or error states have no action | slows | `screens/test_builder_screen.dart:752`, `:763`, `:815`, `:841` |
 | 5.9 | An empty scan shows "0 pages · re-scan to see which have form fields" and nothing else | confuses | `screens/pages_section.dart:54` |
 | 5.10 | Test rows in the page tree show a raw path and open Run, where TestTable opens the latest results | confuses | `screens/pages_section.dart:526-535` |
 | 5.11 | The orange (!) mark for an untested form reads as a fault; Pages has no search or forms-only filter | slows | `screens/pages_section.dart:368-381`, `:58` |
-| 5.12 | Variant rows show `name` attributes, not labels; the expectation column has no header; a spaces-only value looks empty | polish | `screens/test_builder_screen.dart:342-346`, `:1360` |
-| 5.13 | The save dialog's capture-name help is clipped; Filename is jargon; the wait setting lives only there | polish | `screens/test_builder_screen.dart:1852-1879` |
+| 5.12 (done, step 6) | Variant rows show `name` attributes, not labels; the expectation column has no header; a spaces-only value looks empty | polish | `screens/test_builder_screen.dart:342-346`, `:1360` |
+| 5.13 (done, step 6) | The save dialog's capture-name help is clipped; Filename is jargon; the wait setting lives only there | polish | `screens/test_builder_screen.dart:1852-1879` |
 | 5.14 | The page screen puts New test beside Test this form with nothing saying how they differ; a login-required page has no Log in button | confuses | `screens/page_screen.dart:65`, `:117-127`, `:156` |
 
 ## 6. Building a journey
 
 | # | Finding | Sev | Where |
 |---|---|---|---|
-| 6.1 | Each arrow press replays the whole journey and submits its forms again; three places means three replays | slows | `screens/journey_builder_screen.dart:529-571` |
-| 6.2 | Replays show no progress and can't be stopped; the busy text is a small caption far from the page | slows | `api/client.dart:3104`, `screens/journey_builder_screen.dart:1023` |
-| 6.3 | Switched-off buttons never say why (Test this form, Record, the add bar after a failed step, the first group's earlier arrow) | confuses | `screens/journey_builder_screen.dart:1032-1042`, `screens/journey_filmstrip.dart:279` |
-| 6.4 | The earlier-page note says links add to the last page; they are switched off | confuses | `screens/journey_builder_screen.dart:1544-1547` |
-| 6.5 | Locks and steps say "page 2", but cards show no numbers | confuses | `state/journey.dart:130`, `screens/journey_filmstrip.dart:346` |
-| 6.6 | A new journey gives no hint how to begin | confuses | `screens/journey_builder_screen.dart:1442` |
-| 6.7 | Every clicked-to page wears a lock even when nothing in the journey can move; movable cards show no grab cursor | polish | `screens/journey_filmstrip.dart:159-180` |
-| 6.8 | "After the move a step no longer works. Undo puts the order back." with Undo far away | slows | `screens/journey_builder_screen.dart:569` |
-| 6.9 | Steps move only by drag; groups have keys | polish | `screens/journey_builder_screen.dart:1165` |
-| 6.10 | The recorder's failure doesn't name the step; a capture's ✕ looks live while recording; step rows don't look clickable; an idea says "Opening the page…" while it walks | polish | `screens/journey_builder_screen.dart:393`, `:1393`, `:1220`, `:1410` |
+| 6.1 (done, step 6) | Each arrow press replays the whole journey and submits its forms again; three places means three replays | slows | `screens/journey_builder_screen.dart:529-571` |
+| 6.2 (in part, step 6: what it is doing shows over the page) | Replays show no progress and can't be stopped; the busy text is a small caption far from the page | slows | `api/client.dart:3104`, `screens/journey_builder_screen.dart:1023` |
+| 6.3 (done, step 6) | Switched-off buttons never say why (Test this form, Record, the add bar after a failed step, the first group's earlier arrow) | confuses | `screens/journey_builder_screen.dart:1032-1042`, `screens/journey_filmstrip.dart:279` |
+| 6.4 (done, step 6) | The earlier-page note says links add to the last page; they are switched off | confuses | `screens/journey_builder_screen.dart:1544-1547` |
+| 6.5 (done, step 6) | Locks and steps say "page 2", but cards show no numbers | confuses | `state/journey.dart:130`, `screens/journey_filmstrip.dart:346` |
+| 6.6 (done, step 6) | A new journey gives no hint how to begin | confuses | `screens/journey_builder_screen.dart:1442` |
+| 6.7 (done, step 6) | Every clicked-to page wears a lock even when nothing in the journey can move; movable cards show no grab cursor | polish | `screens/journey_filmstrip.dart:159-180` |
+| 6.8 (done, step 6) | "After the move a step no longer works. Undo puts the order back." with Undo far away | slows | `screens/journey_builder_screen.dart:569` |
+| 6.9 (done, step 6) | Steps move only by drag; groups have keys | polish | `screens/journey_builder_screen.dart:1165` |
+| 6.10 (done, step 6) | The recorder's failure doesn't name the step; a capture's ✕ looks live while recording; step rows don't look clickable; an idea says "Opening the page…" while it walks | polish | `screens/journey_builder_screen.dart:393`, `:1393`, `:1220`, `:1410` |
 
 ## 7. Runs, the viewer and the keyboard
 

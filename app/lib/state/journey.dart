@@ -173,6 +173,15 @@ class _Moment {
       jsonEncode([...variants.values]) == jsonEncode([...other.variants.values]);
 }
 
+/// A place in a journey's history to go back to.
+class JourneyMark {
+  JourneyMark._(this._now, this._past, this._future);
+
+  final _Moment _now;
+  final List<_Moment> _past;
+  final List<_Moment> _future;
+}
+
 /// A journey being built: a test whose flow crosses pages, walked one step at
 /// a time. Captures are named `<journey>-<n>-<page>`, so renaming the journey
 /// renames them, all but those of a saved journey.
@@ -267,6 +276,22 @@ class Journey {
   /// had not been tried.
   void revert() {
     if (_past.isNotEmpty) _restore(_past.removeLast());
+  }
+
+  /// Where the journey stands, with what can be undone and redone from there,
+  /// for [backTo].
+  JourneyMark mark() => JourneyMark._(_now(), List.of(_past), List.of(_future));
+
+  /// Puts the journey back as it was at [mark], as if nothing had been tried
+  /// since.
+  void backTo(JourneyMark mark) {
+    _restore(mark._now);
+    _past
+      ..clear()
+      ..addAll(mark._past);
+    _future
+      ..clear()
+      ..addAll(mark._future);
   }
 
   /// Takes back the last change: an added or removed step, an edit, or a
@@ -508,6 +533,10 @@ class Journey {
     }
     return kept + n;
   }
+
+  /// Whether any step was added after the start: until one is, the builder
+  /// says how to begin.
+  bool get begun => steps.skip(1).any((s) => s.runsInWalk);
 
   /// The steps as a test saves them.
   List<Map<String, dynamic>> flow() => [
@@ -782,11 +811,11 @@ bool isNewPage(String? from, String to) {
 }
 
 /// [raw] made filename-safe, the way the engine names its files.
-String fileSafeName(String raw) {
+String fileSafeName(String raw, {String empty = 'journey'}) {
   final cleaned = raw
       .replaceAll(RegExp(r'[^\p{L}\p{N}_.-]', unicode: true), '-')
       .replaceAll(RegExp(r'^-+|-+$'), '');
-  return cleaned.isEmpty ? 'journey' : cleaned;
+  return cleaned.isEmpty ? empty : cleaned;
 }
 
 /// A walk's error about one step, without the engine's step number: the

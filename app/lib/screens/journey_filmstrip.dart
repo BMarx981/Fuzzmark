@@ -76,6 +76,10 @@ class _JourneyFilmstripState extends State<JourneyFilmstrip> {
   /// and the other one, for when the group has reached an end.
   (FocusNode, FocusNode)? _refocus;
 
+  /// Whether any group has another to change places with: the start's stays
+  /// first. Without one the cards show no arrows and no locks.
+  bool get _movable => widget.groups.length > 2;
+
   int get _pageCount => widget.groups.fold(0, (n, g) => n + g.pages.length);
 
   @override
@@ -156,11 +160,12 @@ class _JourneyFilmstripState extends State<JourneyFilmstrip> {
               scanned: scannedPageAt(widget.scanned, page.url),
               here: n == total ? widget.here : null,
               compact: widget.compact,
-              lock: p > 0 ? why : null,
-              moves: first ? _arrows(context, g, group, n) : null,
+              lock: p > 0 && _movable ? why : null,
+              moves: first && _movable ? _arrows(context, g, group, n) : null,
+              grab: first && _movable && widget.onMoveGroup != null,
             );
         final key = ValueKey('journey-page-$n');
-        if (first && widget.onMoveGroup != null) {
+        if (first && _movable && widget.onMoveGroup != null) {
           children.add(Draggable<int>(
             key: ObjectKey(page.arrival),
             data: g,
@@ -276,8 +281,19 @@ class _JourneyFilmstripState extends State<JourneyFilmstrip> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          arrow('move-earlier', Icons.chevron_left, 'Move $what earlier', earlier, later, g > 1 ? g - 1 : null),
-          arrow('move-later', Icons.chevron_right, 'Move $what later', later, earlier,
+          arrow(
+              'move-earlier',
+              Icons.chevron_left,
+              g > 1 ? 'Move $what earlier' : 'Can\'t go earlier: the start stays first',
+              earlier,
+              later,
+              g > 1 ? g - 1 : null),
+          arrow(
+              'move-later',
+              Icons.chevron_right,
+              g < widget.groups.length - 1 ? 'Move $what later' : 'Already at the end',
+              later,
+              earlier,
               g < widget.groups.length - 1 ? g + 1 : null),
         ],
       ),
@@ -297,6 +313,7 @@ class _PageCard extends StatelessWidget {
     required this.compact,
     this.lock,
     this.moves,
+    this.grab = false,
   });
 
   final JourneyPage page;
@@ -312,6 +329,9 @@ class _PageCard extends StatelessWidget {
 
   /// The arrows that move the group this page starts.
   final Widget? moves;
+
+  /// Whether the card can be dragged now.
+  final bool grab;
 
   static const _width = 172.0;
   static const _picture = (_width - 2) * 9 / 16;
@@ -358,6 +378,7 @@ class _PageCard extends StatelessWidget {
           ),
           child: InkWell(
             onTap: onTap,
+            mouseCursor: grab ? SystemMouseCursors.grab : null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -382,6 +403,24 @@ class _PageCard extends StatelessWidget {
                               radius: 0,
                               framed: false,
                             ),
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.topLeft,
+                        child: Container(
+                          key: ValueKey('page-number-$number'),
+                          margin: const EdgeInsets.all(6),
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: c.surface2.withValues(alpha: 0.92),
+                            borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
+                            border: Border.all(color: c.border, width: 0.5),
+                          ),
+                          child: ExcludeSemantics(
+                            child: Text('$number',
+                                style: FuzzText.caption
+                                    .copyWith(color: c.textPrimary, fontWeight: FontWeight.w500)),
                           ),
                         ),
                       ),

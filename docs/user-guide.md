@@ -184,7 +184,7 @@ The test builder makes a test for one page's form: the values to fill, the varia
 
 ![The test builder with a drafted test for the contact form](images/guide/test-builder.png)
 
-The pages from the scan are on the left, each with its picture, its path, and how many buttons and links it has. Rest the pointer on a picture to see it larger. Pick a page to read its fields, buttons, and links. Each page keeps its own work: pick another page, or leave the builder, and what you did stays as a draft, marked **Draft** in the list. Come back and it carries on where you left off; **Start over** clears it. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
+The pages from the scan are on the left, each with its picture, its path, and how many form fields it has. Rest the pointer on a picture to see it larger. Pick a page to read its fields, buttons, and links. Each page keeps its own work: pick another page, or leave the builder, and what you did stays as a draft, marked **Draft** in the list. Come back and it carries on where you left off; **Start over** clears it. When you came from **Test this form** or Next up's **Test it**, the page is picked and a test is drafted: every field has a value it should accept, the form's submit button is ticked, and a variant is added for each suggestion that comes with an expected outcome. A note at the top says so. Check the values before the first run, because every run really submits the form.
 
 When a page has more than one form, **Which form?** asks which one to test.
 
@@ -193,6 +193,8 @@ When a page has more than one form, **Which form?** asks which one to test.
 Each field under **FIELDS** has its label, its kind, its selector, and a box for its value. The values here are the control: what a real person would type, which the form should accept. A checkbox can be left, checked, or unchecked, a radio button selected, and a dropdown set to one of its options. Tests don't set file inputs.
 
 **New each run**, on text fields and text areas, adds a short code to the value (` fz-` and 8 digits), new on every run. Some sites refuse text they have already seen, as WordPress does with a repeated comment; the code makes each run's text new. Captures cover the code, and results show the value without it.
+
+**Wait after filling**, below the fields, adds a pause before the clicks, for forms with a time-based spam check, such as Drupal's Honeypot (5 seconds).
 
 ### Suggestion chips
 
@@ -204,19 +206,19 @@ Under each field are suggestion chips: values worth trying in that kind of field
 - **Grey**: empty values and choices.
 - **Navy, with a shield**: security values (see [Security checks](#security-checks)).
 
-Hover over a chip to see its value and what the site is expected to do with it. Click a chip to add it as a variant. **Add all with an expectation** adds every chip that has one.
+Hover over a chip to see its value and what the site is expected to do with it. Click a chip to add it as a variant: it gets a tick, and clicking it again takes the variant out. **Add all with an expectation** adds every chip that has one.
 
 A chip that tries an option a dropdown doesn't offer stays off until you turn on **Bypass browser validation** at the bottom, because a browser can only choose the options a list offers.
 
 ### Variants
 
-Each variant runs the test again with one field changed, so a refusal can only be blamed on that field. **VARIANTS** lists them: the field, the variant's name, its value, which you can edit, and what the site should do with it: **accepted**, **rejected**, or **no expectation**. The cross removes a variant.
+Each variant runs the test again with one field changed, so a refusal can only be blamed on that field. **VARIANTS** lists them: the field, the variant's name, its value, which you can edit, and what the site should do with it: **accepted**, **rejected**, or **not set**. Changing a value clears what the site should do with it, since that was said of the old value. The cross removes a variant.
 
 ![Variants: each row changes one field, with the value to try and what the site should do with it](images/guide/test-builder-variants.png)
 
 > **Tip:** Every variant submits the form once more. The run button at the bottom shows how many submits a run makes.
 
-Without variants, a field's **Expected outcome** can say whether the site should accept or reject its value. Only one field at a time can have one.
+Without variants, a field's **Expected outcome** can say whether the site should accept or reject its value. Only one field at a time can have one. It waits while there are variants, which each have their own, and is back once they are gone.
 
 ### Buttons and links
 
@@ -236,17 +238,19 @@ You never have to save before leaving. A test you haven't saved is kept as a dra
 
 **Bypass browser validation** turns off the browser's own form checks, so a value reaches the server and the server's checks are tested too.
 
-**Save test** asks for a **Test name** and a **Capture name**, the name of the screenshot taken after the submit. Two tests in a project can't share a capture name. **Wait after filling** adds a pause before the submit, for forms with a time-based spam check, such as Drupal's Honeypot (5 seconds).
+When something keeps the test from being saved, such as variants without a submit button or an empty check, a line above the buttons says so as soon as it happens. **Show** goes to it, and so do the save buttons. Rest the pointer on a button that is switched off to see why.
+
+**Save test** asks for a **Test name** and a **Capture name**, the name of the screenshot taken after the submit. Two tests in a project can't share either, and the dialog says when a name is taken.
 
 ![Save test](images/guide/save-test.png)
 
-After saving, **Run now** runs the test. **Run: N submits** at the bottom asks for the same names, then saves and runs the test in one go.
+After saving, **Run now** runs the test. **Save and run** at the bottom asks for the same names, then saves and runs the test in one go. It says how many times that submits the form.
 
 ### Changing a saved test
 
 The pencil beside a test in any list, or **Edit** on its results, opens it in the test builder with everything it holds. Change what you like, then press **Save changes**. The test is saved over itself and asks nothing: it keeps its name and its captures' names, so its baselines still match. **Undo** in the message that follows puts the test back as it was. **Save and run** saves and runs it in one go.
 
-**Also in this test**, at the bottom, has the wait after filling and any steps the builder has no field or button for, such as a second screenshot or a field the page only shows later. Saving keeps them as they are, and the cross removes one. A variant that changes several fields at once is kept as it is too.
+**Also in this test**, at the bottom, lists any steps the builder has no field or button for, such as a second screenshot or a field the page only shows later. Saving keeps them as they are, and the cross removes one. A variant that changes several fields at once is kept as it is too.
 
 You can leave without saving here as well: **Edit** or **Continue** brings your changes back, and **Start over** drops them. If the test's file was changed somewhere else in the meantime, for example by Claude, Fuzzmark asks before it replaces that version.
 
@@ -258,11 +262,11 @@ A journey is a test that goes through the site the way a visitor does: open a li
 
 ![The journey builder: the pages of the journey in a row, and the selected page below them](images/guide/journey-builder.png)
 
-**New journey** on the overview or under **Journeys** starts at the site's address; **Start a journey here** on a page starts there; a journey idea opens with its steps already walked. Give the journey a name at the top left: it names the test and its captures.
+**New journey** on the overview or under **Journeys** starts at the site's address; **Start a journey here** on a page starts there; a journey idea opens with its steps already walked. Give the journey a name at the top left: it names the test and its captures. The box says when another test has that name.
 
 ### Walking the site
 
-The row across the top is the journey: a card for each page it goes through, with the page's picture, how the journey got there (**Start**, the link it clicked, or **Go to**), and what it does on the page. **You are here** marks the last one, where the journey goes on.
+The row across the top is the journey: a numbered card for each page it goes through, with the page's picture, how the journey got there (**Start**, the link it clicked, or **Go to**), and what it does on the page. **You are here** marks the last one, where the journey goes on.
 
 Below the row is the page you selected, with an outline around everything you can click or fill. Beside it are **LINKS AND BUTTONS** and **FIELDS**, with a **Filter** box. A link shows a small picture of the page it leads to when the scan has one. Click an outline or a row to take that step. A link that opens a new page adds a card, and a capture of the page.
 
@@ -277,6 +281,8 @@ The buttons above the page add more to it:
 - **Test this form** fills the page's form with values it should accept, submits it, and adds a variant for each value worth trying, as the test builder's draft does.
 - **Record in a browser**: see below.
 
+A button that is switched off says why when you rest the pointer on it: the page may have no form, for example.
+
 **Go to an address…**, after the last card, goes to a page of the site by its address or its path, for a page no link here reaches, such as an email landing page. It takes a capture there, and the journey carries on from that page. An address on another site, a login page, or a page scans never visit, such as a logout link, is refused for the same reasons as in **Add a page**, and the journey stays where it was. Going to an address doesn't add the page to the project; to have scans visit it too, use **Add a page**.
 
 Fields are filled with values a form should accept; variants try the others. A journey never fills a password field, because the project's login handles that, and can't upload files.
@@ -289,11 +295,11 @@ Links and buttons, **Test this form**, and **Record in a browser** go on from th
 
 ### Moving pages and steps
 
-A page you went to with **Go to an address…** starts a group: that page and the pages you clicked on to from it. A group moves as one. Drag its first card to a gap between two groups, or use the arrows at the top of that card, which the Tab key also reaches. The start page and the pages clicked from it stay first. A page reached by a click shows a lock, because it stays right after the page it was clicked from. Dragging a card that can't move says why.
+A page you went to with **Go to an address…** starts a group: that page and the pages you clicked on to from it. A group moves as one. Drag its first card to a gap between two groups, or use the arrows at the top of that card, which the Tab key also reaches. The start page and the pages clicked from it stay first, so the arrows show once there are two groups after them. A page reached by a click then shows a lock, because it stays right after the page it was clicked from. Dragging a card that can't move says why.
 
-Under **Show steps** the steps are listed page by page. Drag a step by its handle to put it somewhere else on its page. The step that goes on to the next page stays last, and **Start at** or **Go to** stays first, so those show a lock instead of a handle.
+Under **Show steps** the steps are listed page by page. Drag a step by its handle to put it somewhere else on its page, or reach the handle with the Tab key and press ⌥↑ or ⌥↓. The step that goes on to the next page stays last, and **Start at** or **Go to** stays first, so those show a lock instead of a handle.
 
-After a move the journey replays, as it does after an edit, and a step that no longer works is marked. **Undo** puts the order back. A capture keeps its name wherever it moves.
+After a move the journey replays, as it does after an edit, and a step that no longer works is marked. Make several moves, or press **Undo** several times, and it replays once, when you pause: a replay submits any form in the journey again. **Undo** puts the order back. A capture keeps its name wherever it moves.
 
 ### Recording in a browser
 

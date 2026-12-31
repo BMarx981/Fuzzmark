@@ -13,6 +13,7 @@ import '../api/errors.dart';
 import '../state/drafts.dart';
 import '../state/journey.dart';
 import '../state/providers.dart';
+import '../state/test_names.dart';
 import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'add_page_dialog.dart';
@@ -109,9 +110,18 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   late final Journey _journey = switch ((_left, widget.edit, widget.idea)) {
     (final draft?, _, _) => Journey.fromDraft(draft.data),
     (_, final edit?, _) => Journey.fromTest(edit.test),
-    (_, _, final idea?) => Journey.fromIdea(idea),
-    _ => Journey(name: defaultJourneyName(widget.startUrl)),
+    (_, _, final idea?) => Journey.fromIdea(idea)..name = _free(idea.name),
+    _ => Journey(name: _free(defaultJourneyName(widget.startUrl))),
   };
+
+  String _free(String name) => freeTestName(name, widget.project.tests);
+
+  /// Files the engine said are there already, which the project doesn't list.
+  final _found = <String>{};
+
+  /// Whether the project has another test with this journey's name.
+  bool get _nameTaken =>
+      !_editing && testNameTaken(_journey.name, [...widget.project.tests, ..._found]);
 
   /// What was left unsaved: a new journey, or changes to the saved one.
   late final Draft? _left = switch (widget.edit) {
@@ -163,11 +173,26 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
 
   /// Whether a step that goes on to another page can be added: only where
   /// the journey ends.
-  bool get _canGoOn => _canAdd && _viewed!.last;
+  bool get _canGoOn => _whyNoGoOn == null;
 
   /// What the walk is doing, while it does it.
   String? _busy;
   String? _error;
+
+  /// Whether [_error] is about a change that Undo takes back.
+  bool _undoFixes = false;
+
+  /// Runs out once the user stops moving steps or pressing Undo: the journey
+  /// replays then, once for all of it. Null when no replay is due.
+  Timer? _due;
+
+  /// The journey, and the steps the browser runs, as they were before the
+  /// changes the due replay is for.
+  JourneyMark? _dueMark;
+  List<(JourneyStep, String)> _dueWalked = const [];
+
+  /// How long after a change a replay waits for another.
+  static const _pause = Duration(milliseconds: 600);
   bool _saving = false;
   bool _saved = false;
 
@@ -226,13 +251,39 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     }
     final id = _walkId;
     if (id != null) _api.closeWalk(id).then((_) {}, onError: (_) {});
+    _due?.cancel();
     _name.dispose();
     _filter.dispose();
     super.dispose();
   }
 
-  bool get _canAdd =>
-      _busy == null && !_saving && !_isRecording && _page != null && _journey.failedAt == null;
+  /// Why nothing can be done with the walk now; null when something can.
+  String? get _whyBusy => switch (_busy) {
+        final busy? => '$busy. This takes a moment.',
+        _ when _saving => 'Saving the journey.',
+        _ when _recording?.phase == _RecordPhase.opening => 'The recording window is opening.',
+        _ when _isRecording => 'Stop the recording first.',
+        _ when _page == null => 'The page hasn\'t opened.',
+        _ when _due != null => 'The journey is about to replay.',
+        _ => null,
+      };
+
+  /// Why a step can't be added now; null when it can.
+  String? get _whyNoAdd =>
+      _whyBusy ??
+      (_journey.failedAt == null
+          ? null
+          : 'A step no longer works. Edit or remove it, or undo, first.');
+
+  /// Why a step that goes on to another page can't be added; null when it
+  /// can.
+  String? get _whyNoGoOn =>
+      _whyNoAdd ??
+      (_viewed!.last
+          ? null
+          : 'The journey already goes on from this page. This works on its last page.');
+
+  bool get _canAdd => _whyNoAdd == null;
 
   /// Whether pages and steps can be moved: not while the walk is busy, a
   /// recording is open, or the journey saves.
@@ -243,9 +294,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   bool get _canAddHere => _canAdd || _recording?.phase == _RecordPhase.recording;
 
   Future<void> _run(String what, Future<void> Function() work) async {
+    _due?.cancel();
     setState(() {
+      _due = null;
+      _dueMark = null;
       _busy = what;
       _error = null;
+      _undoFixes = false;
     });
     try {
       await work();
@@ -358,7 +413,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   /// Adds [step] to [page], an earlier page of the journey, and replays the
   /// journey with it. A step that doesn't run there is taken out again.
   Future<void> _insertWalkStep(JourneyPage page, Map<String, dynamic> step, {String? target}) async {
-    await _run('Replaying the journey', () async {
+    await _run('Adding the step and replaying the journey', () async {
       final action = _journey.newAction();
       final added = _journey.add(step, action, target: target, at: _journey.endOf(page));
       final stepsOpen = _stepsOpen;
@@ -473,9 +528,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     switch (event) {
       case RecordStarted(:final url, :final failedAt):
         if (failedAt != null) {
+          final step = _journey.steps.elementAtOrNull(failedAt);
+          final which = step == null
+              ? ''
+              : ' It stopped at "${describeStep(step, start: failedAt == 0)}".';
           _discard(recording);
           setState(() => _error = 'The journey so far did not replay in the recording window, '
-              'so nothing was recorded. Try again, or check its steps.');
+              'so nothing was recorded.$which Try again, or check its steps.');
           return;
         }
         setState(() {
@@ -591,7 +650,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       if (notice != null) _snack(notice);
       return;
     }
-    unawaited(_run('Replaying the journey', () async {
+    unawaited(_run(_replaying, () async {
       await _rebuild();
       if (failure != null) {
         _error = 'The recording stopped. ${plainError(failure)} The steps recorded before it are kept.';
@@ -600,70 +659,59 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
     if (notice != null) _snack(notice);
   }
 
+  String get _replaying {
+    final n = _journey.steps.where((s) => s.runsInWalk).length;
+    return 'Replaying the journey, $n ${n == 1 ? 'step' : 'steps'}';
+  }
+
   /// Replays the journey after a change, unless the steps the browser runs
   /// are as they were [before] it.
   Future<void> _replayFrom(List<(JourneyStep, String)> before) async {
     if (!listEquals(before, _journey.walked) || _journey.failedAt != null) {
-      await _run('Replaying the journey', _rebuild);
+      await _run(_replaying, _rebuild);
     } else {
       setState(() {});
     }
   }
 
-  /// Whether the journey can be changed: not while the walk is busy, a
-  /// recording is open, or it saves.
-  bool get _canChange => _busy == null && !_saving && !_isRecording;
-
-  @override
-  VoidCallback? get onUndo =>
-      _canChange && _journey.undoes != null ? () => unawaited(_undo()) : null;
-
-  @override
-  VoidCallback? get onRedo =>
-      _canChange && _journey.redoes != null ? () => unawaited(_redo()) : null;
-
-  Future<void> _undo() async {
-    final before = _journey.walked;
-    if (_journey.undo()) await _replayFrom(before);
+  /// Makes [change], one of those people make several of in a row, and
+  /// replays the journey once they pause: each replay runs every step and
+  /// submits its forms again. Without a change to what the browser runs,
+  /// nothing replays.
+  void _changeQuickly(bool Function() change) {
+    final mark = _dueMark ?? _journey.mark();
+    final walked = _dueMark == null ? _journey.walked : _dueWalked;
+    if (!change()) return;
+    _due?.cancel();
+    setState(() {
+      _error = null;
+      _undoFixes = false;
+      if (listEquals(walked, _journey.walked) && _journey.failedAt == null) {
+        _due = null;
+        _dueMark = null;
+        return;
+      }
+      _dueMark = mark;
+      _dueWalked = walked;
+      _due = Timer(_pause, _replayDue);
+    });
   }
 
-  Future<void> _redo() async {
-    final before = _journey.walked;
-    if (_journey.redo()) await _replayFrom(before);
-  }
-
-  /// Moves the group of pages at [from] so it becomes the group at [to], and
-  /// keeps its first page selected.
-  Future<void> _moveGroup(int from, int to) async {
-    if (!_canMove) return;
-    final before = _journey.walked;
-    final first = _journey.groups[from].pages.first.arrival;
-    if (!_journey.moveGroup(from, to)) return;
-    _selected = identical(first, _journey.pages.last.arrival) ? null : first;
-    await _afterMove(before);
-  }
-
-  /// Moves [step] to place [to] among the steps of its page that can move.
-  Future<void> _moveStep(JourneyStep step, int to) async {
-    if (!_canMove) return;
-    final before = _journey.walked;
-    if (!_journey.moveStep(step, to)) return;
-    await _afterMove(before);
-  }
-
-  /// Replays the journey after a move, as after an edit, unless only steps
-  /// the browser doesn't run changed places. A step that no longer replays
-  /// is marked, and Undo puts the order back.
-  Future<void> _afterMove(List<(JourneyStep, String)> before) async {
-    if (listEquals(before, _journey.walked) && _journey.failedAt == null) {
-      setState(() {});
-      return;
-    }
-    await _run('Replaying the journey', () async {
+  /// Replays the journey after quick changes. When the engine can't, the
+  /// journey goes back to how it was before them; a step that no longer
+  /// works is marked, and Undo takes the last change back.
+  Future<void> _replayDue() async {
+    final mark = _dueMark;
+    _due = null;
+    _dueMark = null;
+    // While the screen is on its way out nothing would show the replay.
+    if (!mounted || mark == null || ModalRoute.of(context)?.isActive == false) return;
+    await _run(_replaying, () async {
+      final failed = _journey.failedAt;
       try {
         await _rebuild();
       } on EngineApiException {
-        _journey.revert();
+        _journey.backTo(mark);
         try {
           await _rebuild();
         } on EngineApiException {
@@ -671,10 +719,51 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
         }
         rethrow;
       }
-      if (_journey.failedAt != null) {
-        _error = 'After the move a step no longer works. Undo puts the order back.';
+      if (failed == null && _journey.failedAt != null && _journey.undoes != null) {
+        _error = 'After the change a step no longer works. Undo puts it back.';
+        _undoFixes = true;
       }
     });
+  }
+
+  /// Whether the journey can be changed: not while the walk is busy, a
+  /// recording is open, or it saves.
+  bool get _canChange => _busy == null && !_saving && !_isRecording;
+
+  /// Whether a step can be edited or removed: as [_canChange], and not while
+  /// a replay is due. The walk needn't stand anywhere, so a journey whose
+  /// start no longer opens can still be put right.
+  bool get _canEdit => _canChange && _due == null;
+
+  @override
+  VoidCallback? get onUndo =>
+      _canChange && _journey.undoes != null ? () => _changeQuickly(_journey.undo) : null;
+
+  @override
+  VoidCallback? get onRedo =>
+      _canChange && _journey.redoes != null ? () => _changeQuickly(_journey.redo) : null;
+
+  /// Moves the group of pages at [from] so it becomes the group at [to], and
+  /// keeps its first page selected.
+  void _moveGroup(int from, int to) {
+    if (!_canMove) return;
+    final first = _journey.groups[from].pages.first.arrival;
+    _changeQuickly(() {
+      if (!_journey.moveGroup(from, to)) return false;
+      _selected = identical(first, _journey.pages.last.arrival) ? null : first;
+      return true;
+    });
+  }
+
+  /// Moves [step] to place [to] among the steps of its page that can move.
+  void _moveStep(JourneyStep step, int to) {
+    if (_canMove) _changeQuickly(() => _journey.moveStep(step, to));
+  }
+
+  /// Moves [step] one place up or down among its page's steps.
+  void _nudgeStep(JourneyStep step, int by) {
+    final page = _journey.pageOf(step);
+    if (page != null) _moveStep(step, page.movable.indexOf(step) + by);
   }
 
   /// The steps panel's rows: each page's heading, then its steps.
@@ -721,7 +810,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       return;
     }
     final order = [for (final r in moved) if (movable.contains(r.step)) r.step!];
-    unawaited(_moveStep(step, order.indexOf(step)));
+    _moveStep(step, order.indexOf(step));
   }
 
   Future<void> _clickCta(ExtractedCta cta) async {
@@ -891,7 +980,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   }
 
   Future<void> _editStep(JourneyStep s) async {
-    if (_busy != null || _saving || _isRecording) return;
+    if (!_canEdit) return;
     final edit = await showDialog<_StepEdit>(
       context: context,
       builder: (_) => _StepEditDialog(
@@ -913,7 +1002,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   }
 
   void _removeCapture(JourneyStep capture) {
-    if (_busy != null || _saving || _isRecording) return;
+    if (!_canEdit) return;
     setState(() => _journey
       ..record()
       ..steps.remove(capture));
@@ -974,7 +1063,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
 
   Future<void> _save() async {
     _journey.name = _name.text.trim();
-    final problem = _journey.saveProblem();
+    final problem = _nameTaken
+        ? '$nameTaken Give the journey another.'
+        : _journey.saveProblem();
     if (problem != null) {
       setState(() => _error = problem);
       return;
@@ -1003,7 +1094,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       widget.onClose();
       if (runNow == true) widget.onRunTest?.call(saved.testPath);
     } on EngineApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!mounted) return;
+      setState(() {
+        if (e.message.contains('refusing to overwrite existing file')) {
+          _found.add(testFileOf(_journey.name));
+        }
+        _error = e.message;
+      });
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1025,7 +1122,9 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final idle = _busy == null && !_saving && !_isRecording && _page != null;
+    final whyBusy = _whyBusy;
+    final whyNoSave =
+        whyBusy ?? (_editing && !_changed ? 'Nothing has changed since the journey was saved.' : null);
     return LeaveGuard(
       reason: _saving ? 'Saving the journey. This takes a moment.' : null,
       child: Scaffold(
@@ -1042,22 +1141,28 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                 },
                 actions: [
                   if (_editing) ...[
-                    OutlinedButton.icon(
-                      key: const Key('save-and-run'),
-                      onPressed: idle ? () => _saveEdit(run: true) : null,
-                      icon: const Icon(Icons.play_arrow, size: 18),
-                      label: Text(_changed ? 'Save and run' : 'Run'),
+                    WhyOff(
+                      whyBusy,
+                      child: OutlinedButton.icon(
+                        key: const Key('save-and-run'),
+                        onPressed: whyBusy == null ? () => _saveEdit(run: true) : null,
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: Text(_changed ? 'Save and run' : 'Run'),
+                      ),
                     ),
                     const SizedBox(width: FuzzSpace.sm),
                   ],
-                  FilledButton.icon(
-                    onPressed: !idle || (_editing && !_changed)
-                        ? null
-                        : _editing
-                            ? _saveEdit
-                            : _save,
-                    icon: const Icon(Icons.save_outlined, size: 18),
-                    label: Text(_editing ? 'Save changes' : 'Save'),
+                  WhyOff(
+                    whyNoSave,
+                    child: FilledButton.icon(
+                      onPressed: whyNoSave != null
+                          ? null
+                          : _editing
+                              ? _saveEdit
+                              : _save,
+                      icon: const Icon(Icons.save_outlined, size: 18),
+                      label: Text(_editing ? 'Save changes' : 'Save'),
+                    ),
                   ),
                 ],
               ),
@@ -1071,6 +1176,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 child: FuzzErrorBanner(
                   message: error,
+                  action: _undoFixes && onUndo != null
+                      ? TextButton(
+                          key: const Key('undo-the-change'),
+                          onPressed: onUndo,
+                          child: const Text('Undo'),
+                        )
+                      : null,
                   onDismiss: () => setState(() => _error = null),
                 ),
               ),
@@ -1116,6 +1228,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
             decoration: InputDecoration(
               labelText: 'Journey name',
               helperText: _editing ? 'Kept, as its baselines go by it' : 'Names its captures too',
+              errorText: _nameTaken ? 'Another test has this name' : null,
               isDense: true,
             ),
             inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
@@ -1151,16 +1264,19 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       compact: compact,
       here: phase != null
           ? (phase == _RecordPhase.opening ? 'Opening the window' : 'Recording')
-          : _busy == null && _page != null && _journey.failedAt == null
+          : _whyNoAdd == null
               ? 'You are here'
               : null,
       trailing: Padding(
         padding: const EdgeInsets.only(right: FuzzSpace.lg),
-        child: OutlinedButton.icon(
-          key: const Key('add-Go to an address'),
-          onPressed: _canAdd ? _goTo : null,
-          icon: const Icon(Icons.link, size: 16),
-          label: const Text('Go to an address…'),
+        child: WhyOff(
+          _whyNoAdd,
+          child: OutlinedButton.icon(
+            key: const Key('add-Go to an address'),
+            onPressed: _canAdd ? _goTo : null,
+            icon: const Icon(Icons.link, size: 16),
+            label: const Text('Go to an address…'),
+          ),
         ),
       ),
     );
@@ -1169,16 +1285,22 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
   /// What can be added to the selected page, and what the journey says of it.
   Widget _addBar(BuildContext context) {
     final c = context.fuzz;
-    Widget add(Key key, String label, IconData icon, VoidCallback? onPressed) => OutlinedButton.icon(
-          key: key,
-          style: OutlinedButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+    Widget add(Key key, String label, IconData icon, String? whyOff, VoidCallback onPressed) => WhyOff(
+          whyOff,
+          child: OutlinedButton.icon(
+            key: key,
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: whyOff == null ? onPressed : null,
+            icon: Icon(icon, size: 16),
+            label: Text(label),
           ),
-          onPressed: onPressed,
-          icon: Icon(icon, size: 16),
-          label: Text(label),
         );
+    final whyNoAdd = _whyNoAdd;
+    final whyNotHere = _canAddHere ? null : whyNoAdd;
+    final whyNoGoOn = _whyNoGoOn;
     final viewed = _viewed;
     final page = _isRecording ? null : viewed?.page;
     return Padding(
@@ -1201,8 +1323,6 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                       style: FuzzText.body.copyWith(color: c.textSecondary),
                     ),
                   ),
-                  if (_busy case final busy?)
-                    Text(busy, style: FuzzText.caption.copyWith(color: c.textMuted)),
                 ],
               ),
             ),
@@ -1211,18 +1331,29 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
             runSpacing: 8,
             children: [
               add(const Key('add-Capture'), 'Capture', Icons.photo_camera_outlined,
-                  _canAddHere ? () => _addLocal(null) : null),
+                  whyNotHere, () => _addLocal(null)),
               add(const Key('add-Check text'), 'Check text', Icons.text_fields,
-                  _canAddHere ? _addCheckText : null),
+                  whyNotHere, _addCheckText),
               add(const Key('add-Scroll'), 'Scroll', Icons.vertical_align_bottom,
-                  _canAdd ? () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'}) : null),
-              add(const Key('add-Wait'), 'Wait', Icons.hourglass_empty, _canAddHere ? _addWait : null),
+                  whyNoAdd, () => _addWalkStep({'kind': 'scroll', 'to': 'bottom'})),
+              add(const Key('add-Wait'), 'Wait', Icons.hourglass_empty, whyNotHere, _addWait),
               add(const Key('add-Test this form'), 'Test this form', Icons.edit_note,
-                  _canGoOn && _page!.fields.isNotEmpty ? _testForm : null),
+                  whyNoGoOn ?? (_page!.fields.isEmpty ? 'This page has no form fields.' : null), _testForm),
               add(const Key('record'), 'Record in a browser', Icons.fiber_manual_record_outlined,
-                  _canGoOn ? _startRecording : null),
+                  whyNoGoOn, _startRecording),
             ],
           ),
+          if (!_editing && !_isRecording && !_journey.begun)
+            Padding(
+              key: const Key('how-to-begin'),
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Click a link, a button, or a field on the picture below, or in the list beside it. '
+                'Each click becomes a step, and each new page gets a capture. Save when the '
+                'journey goes where you want.',
+                style: FuzzText.body.copyWith(color: c.textSecondary),
+              ),
+            ),
           if (_resumed && _changed)
             Row(
               key: const Key('resumed-note'),
@@ -1283,7 +1414,17 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                 SizedBox(width: 320, child: _stepsPanel(context)),
                 divider,
               ],
-              Expanded(child: KeyedSubtree(key: perPage, child: _pagePanel(context))),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    KeyedSubtree(key: perPage, child: _pagePanel(context)),
+                    if (_page != null && !_isRecording)
+                      if (_busy ?? (_due == null ? null : 'Replaying once you pause') case final busy?)
+                        Align(alignment: Alignment.topCenter, child: _busyPill(context, busy)),
+                  ],
+                ),
+              ),
               if (page != null && !_isRecording && (!_stepsOpen || width >= 1080)) ...[
                 divider,
                 SizedBox(
@@ -1295,6 +1436,36 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
           ),
         ),
       ],
+    );
+  }
+
+  /// What the walk is doing, over the page it is doing it on.
+  Widget _busyPill(BuildContext context, String busy) {
+    final c = context.fuzz;
+    return IgnorePointer(
+      child: Container(
+        key: const Key('busy'),
+        margin: const EdgeInsets.all(FuzzSpace.md),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: c.surface2,
+          borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
+          border: Border.all(color: c.borderStrong, width: 0.5),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sync, size: 16, color: c.accentText),
+            const SizedBox(width: FuzzSpace.sm),
+            Flexible(
+              child: Text(busy,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: FuzzText.body.copyWith(color: c.textPrimary)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1361,14 +1532,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
             : ReorderableDragStartListener(
                 index: i,
                 enabled: canMove,
-                child: Tooltip(
-                  message: 'Drag to move it among this page\'s steps',
-                  child: MouseRegion(
-                    cursor: canMove ? SystemMouseCursors.grab : SystemMouseCursors.basic,
-                    child: Icon(Icons.drag_indicator,
-                        key: const Key('step-drag'), size: 16, color: canMove ? c.textSecondary : c.textMuted),
-                  ),
-                ),
+                child: _StepHandle(canMove: canMove, onNudge: (by) => _nudgeStep(s, by)),
               );
         final Widget row = s.isCapture
             ? _captureRow(context, s, handle)
@@ -1437,6 +1601,13 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
                 if (s.status == JourneyStepStatus.notRun)
                   Text('not run', style: FuzzText.caption.copyWith(color: c.textMuted)),
                 const SizedBox(width: 6),
+                if (editable) ...[
+                  Tooltip(
+                    message: 'Click to change or remove this step',
+                    child: Icon(Icons.edit_outlined, size: 14, color: c.textMuted),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 handle,
               ],
             ),
@@ -1586,7 +1757,7 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
             tooltip: 'Remove capture $name',
             visualDensity: VisualDensity.compact,
             icon: Icon(Icons.close, size: 14, color: c.textMuted),
-            onPressed: _busy == null && !_saving ? () => _removeCapture(s) : null,
+            onPressed: _canEdit ? () => _removeCapture(s) : null,
           ),
           Padding(padding: const EdgeInsets.only(right: 4), child: handle),
         ],
@@ -1606,8 +1777,10 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
           child: _busy != null
               ? FuzzStateCard(
                   kind: FuzzStateKind.loading,
-                  title: 'Opening the page…',
-                  message: widget.startUrl,
+                  title: _journey.steps.length > 1 ? 'Walking the journey…' : 'Opening the page…',
+                  message: _journey.steps.length > 1
+                      ? '${_journey.steps.where((s) => s.runsInWalk).length} steps from ${widget.startUrl}'
+                      : widget.startUrl,
                 )
               : FuzzStateCard(
                   kind: FuzzStateKind.error,
@@ -1738,8 +1911,8 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
       children: [
         if (!last) ...[
           Text(
-            'The journey already goes on from this page. Links and buttons add to its last page; '
-            'fields and the buttons above add to this one.',
+            'The journey already goes on from this page, so its links and buttons are off. '
+            'Fields, captures, checks, scrolls, and waits can still be added here.',
             style: FuzzText.caption.copyWith(color: c.textSecondary),
           ),
           Align(
@@ -1806,6 +1979,53 @@ class _JourneyBuilderScreenState extends ConsumerState<JourneyBuilderScreen>
             onTap: () => _useField(field),
           ),
       ],
+    );
+  }
+}
+
+/// A step's handle: dragged, or with the keyboard on it moved by ⌥↑ and ⌥↓.
+class _StepHandle extends StatefulWidget {
+  const _StepHandle({required this.canMove, required this.onNudge});
+
+  final bool canMove;
+
+  /// Moves the step one place: -1 up, 1 down.
+  final ValueChanged<int> onNudge;
+
+  @override
+  State<_StepHandle> createState() => _StepHandleState();
+}
+
+class _StepHandleState extends State<_StepHandle> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => widget.onNudge(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => widget.onNudge(1),
+      },
+      child: Focus(
+        onFocusChange: (on) => setState(() => _focused = on),
+        child: Tooltip(
+          message: 'Drag to move it among this page\'s steps, or press ⌥↑ or ⌥↓ here',
+          child: MouseRegion(
+            cursor: widget.canMove ? SystemMouseCursors.grab : SystemMouseCursors.basic,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
+                border: Border.all(color: _focused ? c.accentFill : Colors.transparent),
+              ),
+              child: Icon(Icons.drag_indicator,
+                  key: const Key('step-drag'),
+                  size: 16,
+                  color: widget.canMove ? c.textSecondary : c.textMuted),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

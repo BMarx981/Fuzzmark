@@ -222,7 +222,7 @@ void main() {
     expect(find.textContaining('Fill #gone'), findsOneWidget);
     expect(find.textContaining('not on the page as it opens'), findsOneWidget);
     expect(find.textContaining('Capture: contact-after-submit'), findsOneWidget);
-    expect(tester.widget<TextField>(find.byKey(const Key('edit-wait'))).controller!.text, '5');
+    expect(tester.widget<TextField>(find.byKey(const Key('wait-after-filling'))).controller!.text, '5');
     expect(_enabled(tester, 'Save changes'), isFalse, reason: 'nothing has changed yet');
     expect(find.text('Run: 3 submits'), findsOneWidget);
 
@@ -255,7 +255,7 @@ void main() {
     final engine = await _open(tester);
     await _edit(tester);
     await _type(tester, '#email', 'grace@example.com');
-    await tester.enterText(find.byKey(const Key('edit-wait')), '8');
+    await tester.enterText(find.byKey(const Key('wait-after-filling')), '8');
     await _settle(tester);
     await _tap(tester, find.descendant(
         of: find.byKey(const ValueKey('kept-3')), matching: find.byTooltip('Remove this step')));

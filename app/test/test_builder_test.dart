@@ -186,6 +186,7 @@ Future<_Engine> _open(
   String? startForm,
   bool message = false,
   Draft? draft,
+  List<String> tests = const [],
 }) async {
   tester.view.physicalSize = const Size(1600, 2400);
   tester.view.devicePixelRatio = 1.0;
@@ -201,7 +202,7 @@ Future<_Engine> _open(
             child: FilledButton(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => TestBuilderScreen(
-                  project: FuzzmarkProject.fromJson(_projectJson),
+                  project: FuzzmarkProject.fromJson({..._projectJson, 'tests': tests}),
                   initialPageUrl: fromForm ? _pageUrl : null,
                   startFromForm: fromForm,
                   startForm: startForm,
@@ -452,7 +453,8 @@ void main() {
     expect(find.text('BUTTONS AND LINKS'), findsOneWidget);
     expect(find.text('CTAS'), findsNothing);
     expect(find.text('d0'), findsNothing);
-    expect(find.byTooltip(RegExp('clickable')), findsWidgets);
+    expect(find.byTooltip(RegExp(r'^\d+ buttons and links$')), findsWidgets,
+        reason: 'this scan did not count form fields');
     expect(find.text('email field'), findsOneWidget);
     expect(find.text('text field'), findsWidgets);
     expect(find.text('input/email'), findsNothing);
@@ -472,6 +474,7 @@ void main() {
     await _type(tester, '#email', 'not-an-email');
     await _expect(tester, '#email', 'rejected');
     await _type(tester, '#email', 'other@example.com');
+    expect(find.byKey(const ValueKey('expect-cleared-#email')), findsOneWidget);
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(_step(engine.saved!, '#email').containsKey('expect'), isFalse);
@@ -555,6 +558,8 @@ void main() {
         of: _card('#email'), matching: find.text('Add all with an expectation'));
     await tester.tap(addAll);
     await tester.pump();
+    expect(find.byKey(const ValueKey('is-variant-#email-no at sign')), findsOneWidget);
+    expect(find.byKey(const ValueKey('is-variant-#name-blank')), findsNothing);
     await tester.tap(addAll);
     await tester.pump();
     expect(find.text('VARIANTS (2)'), findsOneWidget);
@@ -562,11 +567,112 @@ void main() {
         findsOneWidget);
     await tester.tap(find.text('no at sign'));
     await tester.pump();
-    expect(find.text('Already a variant: email-no-at-sign'), findsOneWidget);
+    expect(find.text('VARIANTS (1)'), findsOneWidget, reason: 'pressing a variant\'s chip takes it out');
+    expect(find.byKey(const ValueKey('is-variant-#email-no at sign')), findsNothing);
+    await tester.tap(addAll);
+    await tester.pump();
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect((engine.saved!['variants'] as List).map((v) => (v as Map)['id']),
-        ['email-no-at-sign', 'email-plain']);
+        ['email-plain', 'email-no-at-sign']);
+  });
+
+  testWidgets('a chip says its value, and one that is a variant how to take it out', (tester) async {
+    await _open(tester);
+    String tip(String selector, String label) =>
+        tester.widget<ActionChip>(find.byKey(ValueKey('chip-$selector-$label'))).tooltip!;
+    expect(tip('#email', 'no at sign').split('\n'), contains('not-an-email'));
+    expect(tip('#name', 'blank').split('\n'), contains('(empty)'));
+    await _tap(tester, find.text('no at sign'));
+    expect(tip('#email', 'no at sign'), contains('A variant already: email-no-at-sign.'));
+    await tester.enterText(_variantInput('email-no-at-sign'), 'other');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('is-variant-#email-no at sign')), findsNothing,
+        reason: 'the variant tries another value now');
+    expect(find.byKey(const ValueKey('cleared-email-no-at-sign')), findsOneWidget);
+  });
+
+  test('a value reads as it would be typed', () {
+    expect(shownValue(''), '(empty)');
+    expect(shownValue(' '), '1 space');
+    expect(shownValue('   '), '3 spaces');
+    expect(shownValue(' \n'), 'only spaces and line breaks');
+    expect(shownValue(' a '), ' a ');
+    expect(shownValue('x' * 300), '${'x' * 200}… (300 characters)');
+  });
+
+  testWidgets('a problem shows over the buttons as it arises, and goes once put right', (tester) async {
+    final engine = await _open(tester);
+    expect(find.byKey(const Key('problems')), findsNothing);
+    await _type(tester, '#email', 'ada@example.org');
+    await _tap(tester, find.text('no at sign'));
+    expect(find.descendant(of: find.byKey(const Key('problems')), matching: find.textContaining('judged after a submit')),
+        findsOneWidget);
+    await _tap(tester, find.text('Add check'));
+    expect(find.text('and 1 more'), findsOneWidget);
+    await _tap(tester, find.text('Send'));
+    expect(find.text('Fill in the empty check, or remove it'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('wait-after-filling')), '-1');
+    await tester.pump();
+    expect(find.text('Enter a wait above 0, or leave it empty'), findsOneWidget);
+    await tester.tap(find.text('Save test'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.enterText(find.byKey(const Key('wait-after-filling')), '2.5');
+    await tester.enterText(find.widgetWithText(TextField, 'Text that should be visible'), 'Thanks');
+    await tester.pump();
+    expect(find.byKey(const Key('problems')), findsNothing);
+    await _save(tester);
+    expect(engine.saved!['flow'], contains(equals({'kind': 'wait', 'seconds': 2.5})));
+  });
+
+  testWidgets('Show goes to the problem, wherever it is in a long page', (tester) async {
+    await _open(tester);
+    await _type(tester, '#email', 'ada@example.org');
+    await _tap(tester, find.text('Send'));
+    await _tap(tester, find.text('no at sign'));
+    await _tap(tester, find.text('Add check'));
+    tester.view.physicalSize = const Size(1600, 560);
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(TextField, 'Text that should be visible');
+    expect(empty.hitTestable(), findsNothing);
+    await tester.tap(find.byKey(const Key('show-problem')));
+    await tester.pumpAndSettle();
+    expect(empty.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('switched-off buttons say why', (tester) async {
+    await _open(tester);
+    String why() => tester
+        .widget<Tooltip>(find
+            .ancestor(of: find.byKey(const Key('save-test')), matching: find.byType(Tooltip))
+            .first)
+        .message!;
+    expect(why(), 'Fill a field, or tick a button or link, first.');
+    await _type(tester, '#name', 'Ada');
+    expect(why(), '');
+  });
+
+  testWidgets('a required field left empty beside its variants says the control needs a value',
+      (tester) async {
+    await _open(tester);
+    await _tap(tester, find.text('blank'));
+    expect(find.byKey(const ValueKey('control-empty-#name')), findsOneWidget);
+    await _type(tester, '#name', 'Ada');
+    expect(find.byKey(const ValueKey('control-empty-#name')), findsNothing);
+  });
+
+  testWidgets('an expected outcome waits while there are variants, and is back after them', (tester) async {
+    final engine = await _open(tester);
+    await _type(tester, '#email', 'not-an-email');
+    await _expect(tester, '#email', 'rejected');
+    await _tap(tester, find.text('blank'));
+    expect(find.byKey(const Key('expect-waits')), findsOneWidget);
+    await _tap(tester, find.byTooltip('Remove variant'));
+    await _tap(tester, find.text('Send'));
+    await _save(tester);
+    expect(_step(engine.saved!, '#email')['expect'], 'rejected');
   });
 
   testWidgets('a variant keeps its expectation only for its own value', (tester) async {
@@ -614,7 +720,7 @@ void main() {
 
   testWidgets('checkboxes and radios are checked, not filled, in field order', (tester) async {
     final engine = await _open(tester);
-    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.byType(TextField), findsNWidgets(3), reason: 'two fields and the wait');
     expect(find.text("Tests don't set file inputs."), findsOneWidget);
     expect(find.text('uncheck'), findsOneWidget);
 
@@ -658,14 +764,56 @@ void main() {
     expect(_captureName(engine.saved!), 'thanks');
   });
 
-  testWidgets('a capture name another test uses shows the engine refusal', (tester) async {
+  testWidgets('a name another test has is caught in the save dialog, which offers a free one',
+      (tester) async {
+    final engine = await _open(tester, tests: ['tests/contact-smoke.json', 'tests/Mine.json']);
+    await _type(tester, '#name', 'Ada');
+    await tester.tap(find.text('Save test'));
+    await tester.pumpAndSettle();
+    final name = find.widgetWithText(TextFormField, 'Test name');
+    expect(find.descendant(of: name, matching: find.text('contact-smoke-2')), findsOneWidget);
+    await tester.enterText(name, 'mine');
+    await tester.pump();
+    expect(find.text('The project already has a test with this name.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(engine.saved, isNull);
+    await tester.enterText(name, 'mine too');
+    await tester.pump();
+    expect(find.text('The project already has a test with this name.'), findsNothing);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(engine.saved!['name'], 'mine too');
+  });
+
+  testWidgets('a file the project doesn\'t list is caught when the engine refuses it', (tester) async {
+    final engine = await _open(tester)
+      ..saveRefusal = 'refusing to overwrite existing file: /tmp/site/tests/contact-smoke.json';
+    await _type(tester, '#name', 'Ada');
+    await _save(tester);
+    expect(engine.saved, isNull);
+    expect(find.text('The project already has a test with this name.'), findsOneWidget);
+    engine.saveRefusal = null;
+    await tester.enterText(find.widgetWithText(TextFormField, 'Test name'), 'other');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(engine.saved!['name'], 'other');
+  });
+
+  testWidgets('a capture name another test uses is said beside it, and the dialog stays', (tester) async {
     final engine = await _open(tester)
       ..saveRefusal = "test 'contact-smoke' would share baselines with another test";
     await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await _save(tester);
     expect(engine.saved, isNull);
-    expect(find.textContaining('would share baselines'), findsOneWidget);
+    expect(find.text('Another test in the project has a capture with this name.'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
   });
 
   testWidgets('Test this form asks which form, then opens its starter test as a draft',
@@ -688,14 +836,14 @@ void main() {
     expect(_text(tester, '#email'), 'ada@example.com');
     expect(find.text('VARIANTS (2)'), findsOneWidget);
     expect(find.byKey(const ValueKey('variant-email-no-at-sign')), findsOneWidget);
-    expect(find.text('Run: 3 submits'), findsOneWidget);
+    expect(find.text('Save and run: 3 submits'), findsOneWidget);
     expect(engine.saved, isNull, reason: 'a draft saves nothing on its own');
 
     await tester.tap(find.byKey(const Key('save-and-run')));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextFormField, 'contact-form'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'contact-form-after-submit'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Save and run'));
     await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
@@ -806,14 +954,14 @@ void main() {
 
   testWidgets('the run button counts a submit for the control and each variant', (tester) async {
     await _open(tester);
-    expect(find.byKey(const Key('save-and-run')), findsNothing, reason: 'nothing submits yet');
+    expect(find.text('Save and run'), findsOneWidget, reason: 'nothing submits yet');
     await _type(tester, '#name', 'Ada');
     await tester.tap(find.text('Send'));
     await tester.pump();
-    expect(find.text('Run: 1 submit'), findsOneWidget);
+    expect(find.text('Save and run: 1 submit'), findsOneWidget);
     await tester.tap(find.text('no at sign'));
     await tester.pump();
-    expect(find.text('Run: 2 submits'), findsOneWidget);
+    expect(find.text('Save and run: 2 submits'), findsOneWidget);
   });
 
   testWidgets('after saving, Run now closes the builder and runs the saved test',
