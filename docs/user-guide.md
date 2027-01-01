@@ -352,7 +352,7 @@ A test has one results screen. It shows a run as it goes, and once the run ends,
 ### Running a test
 
 - **Run test** (or **Run again**) starts a run. Pressed while the last results are still being read, it starts once they are in.
-- **Cancel** stops a run, once the step it is on is done. Until then the screen says **Cancelling**.
+- **Cancel** stops a run, once the step it is on is done. Until then the screen says **Cancelling**. A run that is cancelled or fails leaves the results of the last finished run as they were, and **Latest results** brings them back.
 - **Watch run** opens a browser window so you can follow along, with clicks slowed a little. Turn it off for faster runs out of sight. Fuzzmark remembers the choice.
 - While it runs, the bar and "Step 3/5 · variants 2/12" show how far it has got, the clock on the right how long it has taken, and what it finds shows as it is found.
 

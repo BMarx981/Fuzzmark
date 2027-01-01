@@ -490,6 +490,26 @@ void main() {
     expect(find.byKey(const Key('elapsed')), findsNothing);
   });
 
+  for (final (how, event) in [
+    ('cancelled', {'event': 'cancelled'}),
+    ('failed', {'event': 'error', 'message': 'the browser stopped'}),
+  ]) {
+    testWidgets('a $how run offers the last results, which it left as they were', (tester) async {
+      final engine = _Engine()..ran = true;
+      await _open(tester, engine, start: ResultsStart.run);
+      await _pumpFor(tester);
+      expect(find.text('Latest results'), findsNothing);
+      engine.push(event);
+      await _pumpFor(tester);
+      await tester.tap(find.text('Latest results'));
+      await _pumpFor(tester);
+      expect(engine.calls, contains('/api/projects/tests/last-run'));
+      expect(_onTop('Needs attention:'), findsOneWidget);
+      expect(find.textContaining('the browser stopped'), findsNothing);
+      expect(find.text('Latest results'), findsNothing);
+    });
+  }
+
   testWidgets('a cancel that does not get through says so and can be pressed again', (tester) async {
     final engine = _Engine()..cancelFails = true;
     await _open(tester, engine, start: ResultsStart.run);

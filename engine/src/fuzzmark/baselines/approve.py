@@ -27,6 +27,7 @@ from .models import (
     NEW,
     NO_CAPTURES,
     NOT_SELECTED,
+    SOURCE_NOT_FOUND,
     UNKNOWN,
     UNKNOWN_VARIANT,
     UPDATED,
@@ -98,7 +99,7 @@ def plan_approval(
             skip("missing-source")
             continue
         if not Path(src).is_file():
-            skip("source-not-found")
+            skip(SOURCE_NOT_FOUND)
             continue
 
         viewport = capture.get("viewport") or None

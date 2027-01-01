@@ -890,7 +890,7 @@ class TestTestsRunRoute:
         assert captured["slow_mo_ms"] == 0
         assert captured["on_event_is_callable"] is True
         assert captured["cancel_supplied"] is True
-        assert run_dir_capture["dir"] == tmp_path / "runs" / "smoke"
+        assert run_dir_capture["dir"].parent == tmp_path / "runs" / "smoke"
         assert result["result"]["test_name"] == "smoke"
         assert result["result"]["captures"][0]["name"] == "home"
         assert result["run_dir"] == str((tmp_path / "runs" / "smoke").resolve())

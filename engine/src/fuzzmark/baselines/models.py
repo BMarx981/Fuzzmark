@@ -14,6 +14,7 @@ UPDATED = "updated"
 ACTIONS = (NEW, UPDATED)
 
 NOT_SELECTED = "not-selected"
+SOURCE_NOT_FOUND = "source-not-found"
 UNKNOWN = "unknown"
 UNKNOWN_VARIANT = "unknown-variant"
 NO_CAPTURES = "no-captures"

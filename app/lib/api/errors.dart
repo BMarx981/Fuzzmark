@@ -189,6 +189,11 @@ final List<(RegExp, String Function(RegExpMatch))> _known = [
     (_) => 'This test has no results yet. Run it first.',
   ),
   (
+    RegExp(r'^the pictures of this run are gone'),
+    (_) => 'The pictures of these results are gone: a newer run replaced them, or they were '
+        'deleted. Open the test again for its latest results, or run it again.',
+  ),
+  (
     RegExp(r'saved run is (unreadable|not a JSON)'),
     (_) => 'The last results can\'t be read. Run the test again.',
   ),

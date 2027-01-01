@@ -14,6 +14,7 @@ from .conflicts import (
 from .models import (
     ACTIONS,
     NEW,
+    SOURCE_NOT_FOUND,
     UPDATED,
     ApprovalItem,
     ApprovalPlan,
@@ -32,6 +33,7 @@ __all__ = [
     "SkippedApproval",
     "ACTIONS",
     "NEW",
+    "SOURCE_NOT_FOUND",
     "UPDATED",
     "ReplacedBaselines",
     "baseline_path",

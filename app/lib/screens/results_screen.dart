@@ -567,7 +567,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
     final run = _approving || _runNext ? null : _run;
     const icon = Icon(Icons.play_arrow, size: 18);
     const gap = SizedBox(width: 8);
-    final latest = !ran &&
+    final unfinished =
+        data == null && (state.phase == RunPhase.cancelled || state.phase == RunPhase.error);
+    final latest = (!ran || unfinished) &&
         idle &&
         (ref.watch(nextUpProvider(widget.project.path)).valueOrNull?.tests ?? const [])
             .any((t) => t.path == widget.testPath && t.ranAt != null);

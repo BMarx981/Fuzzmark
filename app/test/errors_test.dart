@@ -48,6 +48,9 @@ final _errors = <(Object, String)>[
   (EngineApiException(400, 'refusing to overwrite existing file: /p/tests/home-smoke.json'),
       'There is already a test in home-smoke.json.'),
   (EngineApiException(400, 'project file not found: /p/project.json'), 'The project isn\'t at /p/project.json any more.'),
+  (EngineApiException(409, 'the pictures of this run are gone: a newer run of the test replaced them, '
+      "or they were deleted. Use the test's latest run, or run it again."),
+      'The pictures of these results are gone: a newer run replaced them,'),
   (EngineApiException(404, 'walk w1 is closed or unknown; rebuild it from its steps'), 'The browser closed before this finished.'),
   (EngineApiException(500, 'internal error: KeyError'), 'Something went wrong inside Fuzzmark.'),
   (EngineApiException(403, _refusal),

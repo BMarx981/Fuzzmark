@@ -104,7 +104,7 @@ def read_discovery(path: Optional[Path] = None) -> Optional[EngineInfo]:
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if not _pid_alive(info.pid):
+    if not pid_alive(info.pid):
         return None
     return info
 
@@ -124,7 +124,8 @@ def remove_discovery(path: Path, token: str) -> bool:
     return True
 
 
-def _pid_alive(pid: int) -> bool:
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this id is running."""
     if pid <= 0:
         return False
     try:

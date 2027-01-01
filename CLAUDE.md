@@ -224,6 +224,10 @@ playwright install chromium
 - Out of scope: time-based and blind SQL injection, callbacks to an outside
   host, an in-app chat panel, replaying flows to land on a screen, and
   variants that click a different button.
+- A run through the engine writes to its own folder under `runs/<test>/`, and
+  only a finished one replaces `result.json` (`server/run_files.py`): never
+  write a picture to a path a saved result names. Comparing or approving a
+  result whose pictures are gone answers 409.
 - `file://` targets count as `local`; fixtures and the smoke test use them.
 - Diff definition of done still holds: zero false positives across 20
   identical captures of an unchanged page, and 100% catch on the breakage

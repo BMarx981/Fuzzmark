@@ -14,7 +14,7 @@ visits, where the links it clicks lead by the scan, and where its latest run
 says its captures were, which wins.
 
 A test's latest run is `runs/<test-stem>/result.json`, where the run job
-saves it. A capture needs review when its verdict against the project's
+saves it when it finishes. A capture needs review when its verdict against the project's
 baselines is anything but `pass`, a missing baseline included; a project
 with no `baselines` path is read against `baselines/` beside it, where
 approving puts them. Verdicts come from the project's verdict cache, and

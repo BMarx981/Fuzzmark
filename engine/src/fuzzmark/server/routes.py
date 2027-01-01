@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..baselines import (
+    SOURCE_NOT_FOUND,
     ReplacedBaselines,
     ApprovalResult,
     approval_keys,
@@ -78,7 +79,7 @@ from ..project.start import normalize_start_url, saved_scan_at, start_project, s
 from ..suggestions.starter import StarterError, starter_test
 from ..project.update import SETTINGS
 from ..next_up import LIMIT as NEXT_UP_LIMIT
-from ..next_up import RUN_RESULT_FILENAME, RUNS_DIR, is_journey, last_run_path, next_up
+from ..next_up import is_journey, last_run_path, next_up
 from ..report import Report, render_report
 from ..verdicts import private_dir, remember_report
 from ..scanner import (
@@ -111,12 +112,12 @@ from ..suggestions import (
     suggest_all,
 )
 from . import review_state
+from .run_files import begin_run, end_run, save_result
 
 
 API_VERSION = "0.1.0"
 
 DEFAULT_SCAN_FILENAME = "scan.json"
-DEFAULT_RUNS_DIR = RUNS_DIR
 DEFAULT_REPORTS_DIR = "reports"
 
 
@@ -1257,9 +1258,10 @@ def _projects_tests_save(payload: dict) -> dict:
 def _jobs_run_start(payload: dict) -> dict:
     """Validate a test-run request, spawn a background run job, return its id.
 
-    Screenshots and a `result.json` are written to `<source_dir>/runs/
-    <test-stem>/`, overwritten on each run. The injection seam for the
-    flow itself stays `_run_flow`; tests stub it to skip Playwright.
+    The run's `result.json` is saved in `<source_dir>/runs/<test-stem>/` when
+    it finishes, in place of the last one, and its screenshots in a folder of
+    its own there; see `run_files.py`. The injection seam for the flow itself
+    stays `_run_flow`; tests stub it to skip Playwright.
 
     The environment guard checks the flow first and answers 403 with its
     message when the test would submit or send security payloads to a
@@ -1298,7 +1300,7 @@ def _jobs_run_start(payload: dict) -> dict:
     if project.baselines_resolved is not None:
         _refuse_shared_baselines(project, baseline_keys(test), test.name, exclude_path=test_path)
 
-    run_dir = project.source_dir / DEFAULT_RUNS_DIR / safe_name(test_path.stem)
+    run_dir = last_run_path(project, test_path).parent
     run_dir.mkdir(parents=True, exist_ok=True)
 
     session = _session_arg(project)
@@ -1344,10 +1346,11 @@ def _run_worker(
     guard: Guard,
     outcome_config: Optional[OutcomeConfig] = None,
 ) -> dict:
+    folder = begin_run(run_dir, job.id)
     try:
         result = _run_flow(
             test,
-            run_dir,
+            folder,
             viewport=viewport,
             headless=not headed,
             slow_mo_ms=slow_mo_ms,
@@ -1357,16 +1360,10 @@ def _run_worker(
             guard=guard,
             outcome_config=outcome_config,
         )
-    except Exception:
-        # Re-raise as-is so JobCancelled stays JobCancelled.
-        raise
-
-    result_dict = result.to_dict()
-    result_path = run_dir / RUN_RESULT_FILENAME
-    result_path.write_text(
-        json.dumps(result_dict, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+        result_dict = result.to_dict()
+        result_path = save_result(run_dir, folder, result_dict)
+    finally:
+        end_run(folder)
     return {
         "result": result_dict,
         "run_dir": str(run_dir.resolve()),
@@ -1382,7 +1379,8 @@ def _projects_tests_report(payload: dict) -> dict:
     run at `<source_dir>/runs/<test-stem>/result.json`. The HTML index + copied
     images land at `<source_dir>/reports/<test-stem>/`, overwritten on each
     call. `baselines_dir` defaults to the project's `baselines_resolved` so
-    per-step diffs surface as soon as baselines exist.
+    per-step diffs surface as soon as baselines exist. A run whose pictures a
+    newer run has replaced answers 409.
     """
     path = _require_str(payload, "path")
     project = _load_project(path)
@@ -1394,6 +1392,10 @@ def _projects_tests_report(payload: dict) -> dict:
 
     threshold = _opt_threshold(payload.get("threshold"))
     masks = _parse_named_masks(payload.get("masks"))
+    for capture in run_result.get("captures") or []:
+        shot = capture.get("screenshot_path")
+        if shot and not Path(shot).is_file():
+            raise RouteError(409, _PICTURES_GONE)
 
     test_name = (run_result.get("test_name") or "report").strip() or "report"
     out_dir = project.source_dir / DEFAULT_REPORTS_DIR / safe_name(test_name)
@@ -1459,6 +1461,12 @@ def _projects_next(payload: dict) -> dict:
     return next_up(project, path, limit=limit)
 
 
+_PICTURES_GONE = (
+    "the pictures of this run are gone: a newer run of the test replaced them, or they were "
+    "deleted. Use the test's latest run, or run it again."
+)
+
+
 def _last_run_result(project: Project, test_rel: str) -> dict:
     test_path = _resolve_project_relative(project, test_rel, "test")
     result_path = last_run_path(project, test_path)
@@ -1483,9 +1491,10 @@ def _projects_baselines_approve(payload: dict) -> dict:
     `dry_run` flag, mirroring the CLI. `origin` (`app` | `agent`, default
     `app`) is recorded with the approval for the review state.
 
-    Captures that would overwrite another test's baseline answer 409. The
-    run's own test is `test` when given, else the project's test of the
-    run's name.
+    A run whose pictures a newer run has replaced answers 409, so what is
+    approved is always what the result showed. So do captures that would
+    overwrite another test's baseline. The run's own test is `test` when
+    given, else the project's test of the run's name.
 
     A project with no `baselines` path gets `baselines` (a folder beside the
     project file) before the captures are written, as the agent's approval
@@ -1513,6 +1522,8 @@ def _projects_baselines_approve(payload: dict) -> dict:
         baselines = (project.source_dir / DEFAULT_BASELINES_DIR).resolve()
 
     plan = plan_approval(run_result, baselines, capture_names=capture_names, variants=variants)
+    if any(s.reason == SOURCE_NOT_FOUND for s in plan.skipped):
+        raise RouteError(409, _PICTURES_GONE)
     test_rel = payload.get("test")
     _refuse_shared_baselines(
         project,
