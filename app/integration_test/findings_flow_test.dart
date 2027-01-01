@@ -237,6 +237,7 @@ void main() {
     await tester.pump();
     await _tap(tester, find.text('Send message'));
     await _tap(tester, find.text('Add check'));
+    await _settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Text that should be visible'), _successText);
     await tester.pump();
     await _tap(tester, find.text('Bypass browser validation'));

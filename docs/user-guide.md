@@ -313,6 +313,8 @@ A page you went to with **Go to an address…** starts a group: that page and th
 
 Under **Show steps** the steps are listed page by page. Drag a step by its handle to put it somewhere else on its page, or reach the handle with the Tab key and press ⌥↑ or ⌥↓. The step that goes on to the next page stays last, and **Start at** or **Go to** stays first, so those show a lock instead of a handle.
 
+![Two pages the journey went to by address: their arrows move them, and the clicked pages before them show a lock](images/guide/journey-groups.png)
+
 After a move the journey replays, as it does after an edit, and a step that no longer works is marked. Make several moves, or press **Undo** several times, and it replays once, when you pause: a replay submits any form in the journey again. **Undo** puts the order back. A capture keeps its name wherever it moves.
 
 ### Recording in a browser
@@ -345,7 +347,7 @@ The pencil beside a journey, or **Edit** on its results, opens it in the journey
 
 A test has one results screen. It shows a run as it goes, and once the run ends, how its captures compare with their baselines. Click a test in any list to open its latest results. **Run…** beside a test, the play buttons in the page tree, and Next up's **Run…** open the screen to run the test, with the last results still on view; **Run now** after saving starts the run.
 
-![The results of a run after the site changed: two security findings, three invalid values accepted, and a visual change on every capture](images/guide/results.png)
+![The results of a run after the site changed: a security finding, three invalid values accepted, and a visual change on every capture](images/guide/results.png)
 
 ### Running a test
 

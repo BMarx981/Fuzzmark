@@ -638,10 +638,33 @@ void main() {
     tester.view.physicalSize = const Size(1600, 560);
     await tester.pumpAndSettle();
     final empty = find.widgetWithText(TextField, 'Text that should be visible');
+    tester
+        .state<ScrollableState>(
+            find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first)
+        .position
+        .jumpTo(0);
+    await tester.pumpAndSettle();
     expect(empty.hitTestable(), findsNothing);
     await tester.tap(find.byKey(const Key('show-problem')));
     await tester.pumpAndSettle();
     expect(empty.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('an added check comes into view, above the bar that asks to fill it in',
+      (tester) async {
+    await _open(tester);
+    await _tap(tester, find.text('Send'));
+    tester.view.physicalSize = const Size(1600, 560);
+    await tester.pumpAndSettle();
+    final list = find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('Add check'), 100, scrollable: list.first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add check'));
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(TextField, 'Text that should be visible').hitTestable();
+    expect(empty, findsOneWidget);
+    expect(tester.getBottomLeft(empty).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('problems'))).dy));
   });
 
   testWidgets('switched-off buttons say why', (tester) async {

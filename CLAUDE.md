@@ -93,13 +93,12 @@ playwright install chromium
   and `capture` should depend on the browser; `suggestions`, `compare`,
   `baselines`, `report`, `project`, and `agent` should not.
 
-## Scope guardrails — items 25 and 26 are under way (spec §11)
+## Scope guardrails — nothing under way; items up to 26 are done (spec §11)
 
-- Under way: smooth and safe, the spec's §11, item 26, from the findings in
-  `docs/ux-review.md`. Steps 1 to 7 are done, and of step 8 (acceptance) the
-  review's findings and the engine's suites; the app integration tests and
-  the guide's screenshots are left. Ask the user as little as possible: a change happens at once and can be undone,
-  and a dialog asks only before what can't be. Both builders keep a draft
+- Done: smooth and safe, the spec's §11, item 26 (all 8 steps, acceptance
+  included), from the findings in `docs/ux-review.md`. Ask the user as
+  little as possible: a change happens at once and can be undone, and a
+  dialog asks only before what can't be. Both builders keep a draft
   (`state/drafts.dart`) at every change, so neither needs a prompt to leave;
   a password field's value is never written to disk. Every change in a
   builder goes through its undo history: `Journey.record` before it, or
@@ -121,9 +120,8 @@ playwright install chromium
   succession in a journey replay it once (`_changeQuickly`). A screen's ⌘
   keys go through `ScreenKeys`. A dialog's Enter goes through `EnterSubmits`,
   which a dialog that asks before what can't be undone leaves out.
-- Under way: journeys as a filmstrip, the spec's §11, item 25, which saves
-  only ordinary steps. Steps 1 to 3 are done; step 4 is acceptance, which
-  waits for its app integration tests and the guide's screenshots. A
+- Done: journeys as a filmstrip, the spec's §11, item 25 (all 4 steps,
+  acceptance included), which saves only ordinary steps. A
   group is the start or a Go to's page with the pages clicked from it,
   and moves as one; a page's steps move only before the one that leaves
   it. From the first move on a capture keeps its number, so its name and

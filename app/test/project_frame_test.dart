@@ -622,6 +622,9 @@ void main() {
           find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.text('1 to check')),
           findsOneWidget);
 
+      double right(FrameSection s) =>
+          tester.getTopRight(find.byKey(Key('count-${s.name}'))).dx;
+      expect(right(FrameSection.runs), right(FrameSection.tests), reason: 'the counts line up');
       Color? ink() => tester
           .widget<Text>(
               find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.byType(Text)))

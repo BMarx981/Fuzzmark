@@ -416,7 +416,7 @@ void main() {
     await _settle(tester);
     await _shot(tester, 'project');
     await openSection(tester, 'pages');
-    await _tap(tester, find.text('Grid'));
+    await tester.tap(find.text('Grid'));
     await _settle(tester);
     await _shot(tester, 'pages-grid');
     await _tap(tester, find.text('Tree'));

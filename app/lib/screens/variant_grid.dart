@@ -228,6 +228,11 @@ class VariantGrid extends StatelessWidget {
   static const _minWidth = 824.0;
 
   static const _pictureColumn = SmallPicture.width + 12;
+  static const _variantColumn = 176.0;
+  static const _expectedColumn = 72.0;
+
+  /// Wide enough for the longest verdict on one line.
+  static const _visualColumn = 142.0;
 
   /// A run still going: rows not yet started read "waiting".
   final bool live;
@@ -300,11 +305,11 @@ class VariantGrid extends StatelessWidget {
         children: [
           if (selectable) SizedBox(width: 40, child: Text('Only', style: style)),
           SizedBox(width: _pictureColumn, child: Text('Capture', style: style)),
-          SizedBox(width: 180, child: Text('Variant', style: style)),
+          SizedBox(width: _variantColumn, child: Text('Variant', style: style)),
           Expanded(flex: 3, child: Text('Field and value', style: style)),
-          SizedBox(width: 90, child: Text('Expected', style: style)),
+          SizedBox(width: _expectedColumn, child: Text('Expected', style: style)),
           Expanded(flex: 3, child: Text('Outcome', style: style)),
-          SizedBox(width: 120, child: Text('Visual', style: style)),
+          SizedBox(width: _visualColumn, child: Text('Visual', style: style)),
           SizedBox(width: 50, child: Text('Errors', style: style)),
           Expanded(flex: 2, child: Text('Run', style: style)),
         ],
@@ -350,7 +355,7 @@ class VariantGrid extends StatelessWidget {
             child: Align(alignment: Alignment.topLeft, child: _picture(context, r)),
           ),
           SizedBox(
-            width: 180,
+            width: _variantColumn,
             child: Text(r.control ? 'control' : r.id,
                 style: FuzzText.mono.copyWith(
                     color: c.textPrimary,
@@ -374,7 +379,7 @@ class VariantGrid extends StatelessWidget {
                     ],
                   ),
           ),
-          SizedBox(width: 90, child: Text(r.expected ?? '–', style: caption)),
+          SizedBox(width: _expectedColumn, child: Text(r.expected ?? '–', style: caption)),
           Expanded(
             flex: 3,
             child: Column(
@@ -405,7 +410,7 @@ class VariantGrid extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 120,
+            width: _visualColumn,
             child: r.visual == null
                 ? Text('–', style: FuzzText.caption.copyWith(color: c.textMuted))
                 : Column(

@@ -1115,8 +1115,20 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
   /// the window, so this goes through it, down and then from the top, until
   /// the place is there.
   Future<void> _show(_Problem problem) async {
-    final at = problem.at;
-    if (at == null) return;
+    if (problem.at case final at?) await _scrollTo(at);
+  }
+
+  /// Adds a check and brings it into view: below the last one, it would
+  /// often be out of sight.
+  Future<void> _addCheck() async {
+    setState(() => _checks.add(_CheckDraft()));
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await _scrollTo('check-${_checks.length - 1}', onlyIfBelow: true);
+  }
+
+  /// Scrolls to what is at [at], built or not; with [onlyIfBelow], no
+  /// further than it takes to show all of it.
+  Future<void> _scrollTo(String at, {bool onlyIfBelow = false}) async {
     BuildContext? place() => _places[at]?.currentContext;
     for (final fromTop in [false, true]) {
       if (place() != null || !mounted || !_fieldsScroll.hasClients) break;
@@ -1134,7 +1146,12 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
     final found = place();
     if (found == null || !found.mounted) return;
     await Scrollable.ensureVisible(found,
-        alignment: 0.3, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+        alignment: onlyIfBelow ? 1 : 0.3,
+        alignmentPolicy: onlyIfBelow
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.explicit,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut);
   }
 
   /// The step each field the test sets gets, by selector.
@@ -1654,9 +1671,7 @@ class _TestBuilderScreenState extends ConsumerState<TestBuilderScreen>
         _sectionHeader(context, 'Checks after the clicks'),
         const Spacer(),
         TextButton.icon(
-          onPressed: _saving
-              ? null
-              : () => setState(() => _checks.add(_CheckDraft())),
+          onPressed: _saving ? null : _addCheck,
           icon: const Icon(Icons.add, size: 16),
           label: const Text('Add check'),
         ),

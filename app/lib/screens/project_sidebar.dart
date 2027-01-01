@@ -176,8 +176,8 @@ class _SectionRow extends StatelessWidget {
                     ),
                   ),
                   if (attention > 0)
-                    Flexible(
-                      flex: 3,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
                       child: Container(
                         key: const Key('runs-badge'),
                         margin: const EdgeInsets.only(right: FuzzSpace.sm),
