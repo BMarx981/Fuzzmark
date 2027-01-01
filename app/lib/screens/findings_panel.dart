@@ -6,27 +6,41 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_verdicts.dart';
 import 'file_picture.dart';
 
-/// Expected outcomes and expect-step results for one run.
-class FindingsPanel extends StatelessWidget {
+/// Expected outcomes and expect-step results for one run. With [fold], the
+/// outcomes that went as expected wait behind a button: the grid above has
+/// a row for each already.
+class FindingsPanel extends StatefulWidget {
   const FindingsPanel({
     super.key,
     required this.outcomes,
     required this.assertions,
     this.novalidate = false,
     this.choices = const {},
+    this.fold = false,
   });
 
   final List<RunOutcome> outcomes;
   final List<RunAssertion> assertions;
   final bool novalidate;
+  final bool fold;
 
   /// Each variant's interact overrides by its id, so an outcome on a select,
   /// checkbox, or radio says what the variant chose.
   final Map<String, Map<String, ChoiceOverride>> choices;
 
   @override
+  State<FindingsPanel> createState() => _FindingsPanelState();
+}
+
+class _FindingsPanelState extends State<FindingsPanel> {
+  bool _all = false;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
+    final FindingsPanel(:outcomes, :assertions, :novalidate, :choices, :fold) = widget;
+    final passed = outcomes.where((o) => o.verdict == 'pass').length;
+    final folds = fold && passed > 0;
     final noSignal = outcomes.any((o) => o.reason == 'no-signal');
     final vendorBlocked = outcomes.any((o) => o.reason == 'vendor-blocked');
     return Container(
@@ -58,11 +72,31 @@ class FindingsPanel extends StatelessWidget {
             ),
             const SizedBox(height: FuzzSpace.sm),
             for (final o in outcomes)
-              _OutcomeRow(
-                outcome: o,
-                change: choiceFor(o.selector, choices[o.variant ?? controlVariant] ?? const {})
-                    ?.change,
-              ),
+              if (!folds || _all || o.verdict != 'pass')
+                _OutcomeRow(
+                  outcome: o,
+                  change: choiceFor(o.selector, choices[o.variant ?? controlVariant] ?? const {})
+                      ?.change,
+                ),
+            if (folds)
+              Row(children: [
+                Flexible(
+                  child: Text(
+                    passed == outcomes.length
+                        ? passed == 1
+                            ? 'The one value judged went as expected.'
+                            : 'All $passed went as expected.'
+                        : '$passed went as expected.',
+                    style: FuzzText.caption.copyWith(color: c.textSecondary),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('outcomes-as-expected'),
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () => setState(() => _all = !_all),
+                  child: Text(_all ? 'Hide' : 'Show'),
+                ),
+              ]),
             if (noSignal)
               Padding(
                 padding: const EdgeInsets.only(top: 6),

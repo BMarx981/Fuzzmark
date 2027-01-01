@@ -25,8 +25,83 @@ String likeness(double score, [double? threshold]) {
 /// What stands in for a picture whose file is gone.
 const missingPicture = 'This picture\'s file is gone';
 
-/// One capture of a run: its picture alone until it has been compared, then
-/// its verdict beside its baseline and what differs.
+/// Where a capture was taken and, once compared, how like its baseline it is.
+String _about(ResultCapture capture) => [
+      whereLabel(capture.stepIndex, capture.viewport, capture.variant),
+      if (capture.score case final score?)
+        likeness(score, capture.verdict == 'pass' ? null : capture.threshold),
+    ].join(' · ');
+
+/// The captures that match their baselines, a line each: there is nothing to
+/// look at, so each opens in the viewer instead of showing in full.
+class PassedCaptures extends StatelessWidget {
+  const PassedCaptures({super.key, required this.captures, required this.onOpen});
+
+  final List<ResultCapture> captures;
+  final ValueChanged<ResultCapture> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fuzz;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(FuzzSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface2,
+        borderRadius: const BorderRadius.all(FuzzSpace.cardRadius),
+        border: Border.all(color: c.border, width: 0.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            captures.length == 1
+                ? '1 capture matches its baseline'
+                : '${captures.length} captures match their baselines',
+            style: FuzzText.heading.copyWith(color: c.textPrimary),
+          ),
+          const SizedBox(height: FuzzSpace.sm),
+          for (final capture in captures)
+            InkWell(
+              key: Key('passed-${capture.key.variant}-${capture.name}-${capture.viewport ?? ''}'),
+              borderRadius: const BorderRadius.all(FuzzSpace.badgeRadius),
+              onTap: () => onOpen(capture),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  SmallPicture(
+                    path: capture.path,
+                    label: capture.name,
+                    outline: null,
+                    onTap: () => onOpen(capture),
+                  ),
+                  const SizedBox(width: FuzzSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(capture.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: FuzzText.label.copyWith(color: c.textPrimary)),
+                        Text(_about(capture),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: FuzzText.caption.copyWith(color: c.textMuted)),
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One capture of a run that isn't a pass: its picture alone until it has
+/// been compared, then its verdict beside its baseline and what differs.
 class CaptureCard extends StatelessWidget {
   const CaptureCard({
     super.key,
@@ -49,8 +124,6 @@ class CaptureCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.fuzz;
-    final score = capture.score;
-    final threshold = capture.threshold;
     final compared = capture.verdict != null;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -78,8 +151,7 @@ class CaptureCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: FuzzText.heading.copyWith(color: c.textPrimary)),
                     Text(
-                      '${whereLabel(capture.stepIndex, capture.viewport, capture.variant)}'
-                      '${score == null ? '' : ' · ${likeness(score, capture.verdict == 'pass' ? null : threshold)}'}',
+                      _about(capture),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: FuzzText.caption.copyWith(color: c.textMuted),
@@ -110,7 +182,7 @@ class CaptureCard extends StatelessWidget {
   Widget _pictures(BuildContext context) {
     final c = context.fuzz;
     if (capture.verdict == null) {
-      return _picture(context, capture.path, DiffViewerMode.sideBySide);
+      return _alone(_picture(context, capture.path, DiffViewerMode.sideBySide));
     }
     if (capture.baselinePath == null) {
       return Column(
@@ -131,7 +203,7 @@ class CaptureCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          _panel(context, 'Capture', capture.path, DiffViewerMode.sideBySide),
+          _alone(_panel(context, 'Capture', capture.path, DiffViewerMode.sideBySide)),
         ],
       );
     }
@@ -151,6 +223,17 @@ class CaptureCard extends StatelessWidget {
       ],
     );
   }
+
+  /// A picture with nothing beside it, as wide as one of three: a whole
+  /// page across the whole card would fill several screens.
+  Widget _alone(Widget picture) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: picture),
+          const SizedBox(width: 16),
+          const Spacer(flex: 2),
+        ],
+      );
 
   Widget _panel(BuildContext context, String label, String path, DiffViewerMode mode) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,

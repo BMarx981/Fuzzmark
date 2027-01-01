@@ -48,8 +48,9 @@ playwright install chromium
   - The full browser suite (`-n auto --run-browser`): after a change to a
     shared module (`driver/runner.py`, `extractor`, `guard`, `server`), and
     at acceptance.
-  - The gate (`--run-gate`): at acceptance, and after a change to the
-    oracles, the security payloads, walks, or journey runs.
+  - The gate (`--run-browser --run-gate`; `--run-gate` alone skips it): at
+    acceptance, and after a change to the oracles, the security payloads,
+    walks, or journey runs.
 - Run the smoke test after any change to `extractor` or `cli`.
 - App end to end (macOS, the `fuzzmark-drupal` DDEV site running), from `app/`:
   `flutter test integration_test/findings_flow_test.dart -d macos --dart-define=FUZZMARK_BIN=$PWD/../engine/.venv/bin/fuzzmark`.
@@ -95,8 +96,9 @@ playwright install chromium
 ## Scope guardrails — items 25 and 26 are under way (spec §11)
 
 - Under way: smooth and safe, the spec's §11, item 26, from the findings in
-  `docs/ux-review.md`. Steps 1 to 7 are done; step 8 (acceptance) is next. Ask
-  the user as little as possible: a change happens at once and can be undone,
+  `docs/ux-review.md`. Steps 1 to 7 are done, and of step 8 (acceptance) the
+  review's findings and the engine's suites; the app integration tests and
+  the guide's screenshots are left. Ask the user as little as possible: a change happens at once and can be undone,
   and a dialog asks only before what can't be. Both builders keep a draft
   (`state/drafts.dart`) at every change, so neither needs a prompt to leave;
   a password field's value is never written to disk. Every change in a

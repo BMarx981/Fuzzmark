@@ -38,6 +38,21 @@ List<Widget> resultBadges(BuildContext context, TestRunSummary r) {
   return badges.isEmpty ? [VerdictBadge.visual(context, 'pass', text: 'All pass')] : badges;
 }
 
+/// How a test's latest run went, or why there is nothing to say; empty until
+/// the engine's answer is [known]. With [worstOnly], the first badge alone.
+Widget latestResult(BuildContext context, ProjectTestFacts? test,
+    {required bool known, bool worstOnly = false}) {
+  final c = context.fuzz;
+  Widget note(String text) => Text(text, style: FuzzText.label.copyWith(color: c.textMuted));
+  if (test == null) return known ? note('Its file can\'t be read') : const SizedBox.shrink();
+  if (test.ranAt == null) return note('Never run');
+  return switch (test.result) {
+    final r? when worstOnly => resultBadges(context, r).first,
+    final r? => Wrap(spacing: 6, runSpacing: 4, children: resultBadges(context, r)),
+    null => const SizedBox.shrink(),
+  };
+}
+
 /// Tests with their kind, latest result, and when they ran. Overview, Tests,
 /// Journeys, Runs, and a page's screen all list theirs this way.
 class TestTable extends StatelessWidget {
@@ -133,7 +148,7 @@ class TestTable extends StatelessWidget {
                 _name(context, path, byPath[path], wide ? null : now,
                     column ? null : trail(byPath[path])),
                 trail(byPath[path]),
-                _result(context, byPath[path]),
+                latestResult(context, byPath[path], known: facts != null),
                 Text(
                   switch (byPath[path]?.ranAt) { final at? => agoLabel(at, now), null => '' },
                   style: FuzzText.label.copyWith(color: c.textSecondary),
@@ -210,14 +225,4 @@ class TestTable extends StatelessWidget {
     );
   }
 
-  Widget _result(BuildContext context, ProjectTestFacts? test) {
-    final c = context.fuzz;
-    Widget note(String text) => Text(text, style: FuzzText.label.copyWith(color: c.textMuted));
-    if (test == null) return facts == null ? const SizedBox.shrink() : note('Its file can\'t be read');
-    if (test.ranAt == null) return note('Never run');
-    return switch (test.result) {
-      final r? => Wrap(spacing: 6, runSpacing: 4, children: resultBadges(context, r)),
-      null => const SizedBox.shrink(),
-    };
-  }
 }

@@ -1087,6 +1087,9 @@ class TestRunSummary {
   /// Runs of the flow that never started.
   final int skipped;
 
+  /// Whether the run went wrong, apart from how its captures compare.
+  bool get wentWrong => security + findings + failedChecks + stopped > 0;
+
   factory TestRunSummary.fromJson(Map<String, dynamic> json) {
     int n(String key) => (json[key] as num?)?.toInt() ?? 0;
     return TestRunSummary(

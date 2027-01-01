@@ -441,6 +441,9 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
           onNewTest: () => _openTestBuilder(page: page),
           onRunTest: _openResults,
           onOpenTest: _openLatest,
+          hasLogin: () => _project.hasLogin,
+          onLogIn: _logIn,
+          onRescan: () => _startScan(_nextScan),
           onEditTest: _editAndRun,
           onStartJourney: () => _openJourneyBuilder(page: page),
           onTestForm: () => _openTestBuilder(page: page, fromForm: true),
@@ -775,6 +778,7 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
         FrameSection.runs: facts.where((t) => t.ranAt != null).length,
       },
       attention: facts.where((t) => t.attention).length,
+      wentWrong: facts.any((t) => t.attention && (t.result?.wentWrong ?? false)),
       onProjects: widget.onClose,
       onBack: widget.onBack ?? widget.onClose,
       onJump: _jump,
@@ -1152,8 +1156,11 @@ class ProjectScreenState extends ConsumerState<ProjectScreen> {
                 )
               else
                 PagesSection(
+                  key: const Key('pages-section'),
                   pages: saved.pages,
                   onOpenPage: _openPage,
+                  facts: _allFacts(ref),
+                  onOpenTest: _openLatest,
                   onRunTest: _openResults,
                   onRemovePage: _removePage,
                   removedPages: saved.removedPages,

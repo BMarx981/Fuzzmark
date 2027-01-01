@@ -808,6 +808,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
             assertions: assertions,
             novalidate: data.novalidate,
             choices: data.choices,
+            fold: data.hasVariants,
           ),
         if (spam.isNotEmpty || skipped.isNotEmpty)
           SpamChecksPanel(checks: spam, skipped: skipped),
@@ -823,7 +824,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
             ),
           ),
         for (final capture in shown.captures)
-          CaptureCard(
+          if (capture.verdict != 'pass')
+            CaptureCard(
             capture: capture,
             onOpen: (mode) => _view(capture, mode),
             selected: _selected.contains(capture.key),
@@ -832,6 +834,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen>
                 : (v) => _change(() =>
                     v ? _selected.add(capture.key) : _selected.remove(capture.key)),
           ),
+        if (shown.captures.where((c) => c.verdict == 'pass').toList() case final passed
+            when passed.isNotEmpty)
+          PassedCaptures(captures: passed, onOpen: _view),
         LoggedErrorsPanel(data: data, has: shown.has),
       ],
     );

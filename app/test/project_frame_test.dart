@@ -26,6 +26,7 @@ import 'package:fuzzmark_app/state/drafts.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/state/sidebar.dart';
 import 'package:fuzzmark_app/theme.dart';
+import 'package:fuzzmark_app/theme/fuzzmark_tokens.dart';
 import 'package:fuzzmark_app/theme/fuzzmark_widgets.dart';
 
 import 'frame_helpers.dart';
@@ -41,6 +42,7 @@ double _ago(Duration d) => DateTime.now().subtract(d).millisecondsSinceEpoch / 1
 class _Engine {
   bool scanned = true;
   bool attention = true;
+  Map<String, int> result = {'security': 2, 'findings': 1, 'review': 3};
 
   /// A test of the project whose file the engine can't read.
   String? unreadable;
@@ -89,7 +91,7 @@ class _Engine {
             'captures': 1,
             'ran_at': _ago(const Duration(minutes: 14)),
             'attention': attention,
-            'result': {'security': 2, 'findings': 1, 'review': 3},
+            'result': result,
           },
           {
             'path': _journey,
@@ -619,6 +621,16 @@ void main() {
       expect(
           find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.text('1 to check')),
           findsOneWidget);
+
+      Color? ink() => tester
+          .widget<Text>(
+              find.descendant(of: find.byKey(const Key('runs-badge')), matching: find.byType(Text)))
+          .style
+          ?.color;
+      final colors = buildLightTheme().extension<FuzzColors>()!;
+      expect(ink(), colors.dangerText);
+      await _pump(tester, _Engine()..result = {'review': 3});
+      expect(ink(), colors.warningText, reason: 'red means a bug, never a visual change');
 
       await _pump(tester, _Engine()..attention = false);
       expect(find.byKey(const Key('runs-badge')), findsNothing);

@@ -11,7 +11,9 @@ import '../theme/fuzzmark_tokens.dart';
 import '../theme/fuzzmark_widgets.dart';
 import 'enter_submits.dart';
 import 'page_thumb.dart';
+import 'paths.dart';
 import 'project_frame.dart';
+import 'test_table.dart';
 
 /// Past this depth pages stop indenting, so their titles keep their room.
 const _maxIndentLevel = 6;
@@ -22,13 +24,16 @@ const _indent = 20.0;
 /// it. Clicking a page opens it; its menu removes it from the tree. A page
 /// no link led to is tagged with how it was found: "added" or "sitemap".
 /// The same pages also show as a grid of pictures, without their tests; the
-/// user's choice of the two is remembered.
-class PagesSection extends ConsumerWidget {
+/// user's choice of the two is remembered. A site with many pages can be
+/// searched, and narrowed to the pages with form fields.
+class PagesSection extends ConsumerStatefulWidget {
   const PagesSection({
     super.key,
     required this.pages,
     required this.onOpenPage,
+    required this.onOpenTest,
     required this.onRunTest,
+    this.facts,
     this.onRemovePage,
     this.removedPages = const [],
     this.onRestorePages,
@@ -44,6 +49,14 @@ class PagesSection extends ConsumerWidget {
   /// What to do next on each page, by URL, as `/api/projects/next` marks it.
   final Map<String, List<String>> marks;
   final ValueChanged<ScannedPage> onOpenPage;
+
+  /// What the engine says of each test; null until it has answered.
+  final List<ProjectTestFacts>? facts;
+
+  /// Opens a test's results: its latest run, when it has one.
+  final ValueChanged<String> onOpenTest;
+
+  /// Opens a test's results ready to run.
   final ValueChanged<String> onRunTest;
   final ValueChanged<ScannedPage>? onRemovePage;
 
@@ -51,7 +64,46 @@ class PagesSection extends ConsumerWidget {
   final List<String> removedPages;
   final VoidCallback? onRestorePages;
 
-  String _summary() {
+  /// From this many pages on there is a search: fewer are seen at a glance.
+  static const searchFrom = 8;
+
+  @override
+  ConsumerState<PagesSection> createState() => _PagesSectionState();
+}
+
+class _PagesSectionState extends ConsumerState<PagesSection> {
+  final _query = TextEditingController();
+  bool _formsOnly = false;
+
+  List<ScannedPage> get pages => widget.pages;
+
+  bool get _narrowed => _formsOnly || _query.text.trim().isNotEmpty;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _showAll() => setState(() {
+        _query.clear();
+        _formsOnly = false;
+      });
+
+  /// The pages the search and the filter leave, in the scan's order.
+  List<ScannedPage> get _shown {
+    final query = _query.text.trim().toLowerCase();
+    return [
+      for (final p in pages)
+        if ((!_formsOnly || (p.fieldCount ?? 0) > 0) &&
+            (p.label.toLowerCase().contains(query) || p.url.toLowerCase().contains(query)))
+          p,
+    ];
+  }
+
+  String _summary(int shown) {
+    if (pages.isEmpty) return 'No pages';
+    if (_narrowed) return '$shown of ${pages.length} pages';
     final total = pages.length == 1 ? '1 page' : '${pages.length} pages';
     final failed = pages.where((p) => p.failed).length;
     final errors = failed == 0 ? '' : ' · $failed with an error';
@@ -63,26 +115,37 @@ class PagesSection extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = context.fuzz;
     final view = ref.watch(pagesViewProvider);
+    final removedPages = widget.removedPages;
+    final onRestorePages = widget.onRestorePages;
+    final shown = _shown;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ScreenHeader(title: 'Pages', actions: [
-          FilledButton.icon(
-            key: const Key('add-page'),
-            onPressed: onAddPage,
-            icon: const Icon(Icons.add_link, size: 18),
-            label: const Text('Add a page'),
-          ),
+          if (pages.isEmpty)
+            OutlinedButton.icon(
+              key: const Key('add-page'),
+              onPressed: widget.onAddPage,
+              icon: const Icon(Icons.add_link, size: 18),
+              label: const Text('Add a page'),
+            )
+          else
+            FilledButton.icon(
+              key: const Key('add-page'),
+              onPressed: widget.onAddPage,
+              icon: const Icon(Icons.add_link, size: 18),
+              label: const Text('Add a page'),
+            ),
         ]),
         const SizedBox(height: FuzzSpace.sm),
         Row(children: [
           Expanded(
             child: Row(children: [
               Flexible(
-                child: Text(_summary(), style: FuzzText.caption.copyWith(color: c.textMuted)),
+                child: Text(_summary(shown.length), style: FuzzText.caption.copyWith(color: c.textMuted)),
               ),
               if (removedPages.isNotEmpty) ...[
                 Text(
@@ -118,29 +181,97 @@ class PagesSection extends ConsumerWidget {
           ),
         ]),
         const SizedBox(height: FuzzSpace.sm),
-        if (pages.isNotEmpty && view == PagesView.grid)
-          _grid()
-        else if (pages.isNotEmpty)
+        if (pages.length >= PagesSection.searchFrom || _narrowed) ...[
+          _search(c),
+          const SizedBox(height: FuzzSpace.sm),
+        ],
+        if (pages.isEmpty)
+          FuzzStateCard(
+            kind: FuzzStateKind.empty,
+            title: 'Every page is removed',
+            message: 'Scans skip removed pages. Restore the ones you want to test.',
+            actionLabel: 'Restore…',
+            onAction: onRestorePages,
+          )
+        else if (shown.isEmpty)
+          Row(key: const Key('no-page-matches'), children: [
+            Flexible(
+              child: Text(
+                _query.text.trim().isEmpty
+                    ? 'The scan found no form fields on these pages.'
+                    : _formsOnly
+                        ? 'No page with form fields matches "${_query.text.trim()}".'
+                        : 'No page matches "${_query.text.trim()}".',
+                style: FuzzText.body.copyWith(color: c.textSecondary),
+              ),
+            ),
+            TextButton(onPressed: _showAll, child: const Text('Show all pages')),
+          ])
+        else if (view == PagesView.grid)
+          _grid(shown)
+        else
           FuzzListCard(children: [
-            for (final (:page, :level) in buildPageTree(pages))
+            for (final (:page, :level) in buildPageTree(shown))
               _PageRow(
                 page: page,
                 level: level,
-                marks: marks[page.url] ?? const [],
-                onOpen: () => onOpenPage(page),
-                onRunTest: onRunTest,
-                onRemove: onRemovePage == null ? null : () => onRemovePage!(page),
+                marks: widget.marks[page.url] ?? const [],
+                facts: widget.facts,
+                onOpen: () => widget.onOpenPage(page),
+                onOpenTest: widget.onOpenTest,
+                onRunTest: widget.onRunTest,
+                onRemove: _removeOf(page),
               ),
           ]),
       ],
     );
   }
 
+  VoidCallback? _removeOf(ScannedPage page) {
+    final remove = widget.onRemovePage;
+    return remove == null ? null : () => remove(page);
+  }
+
+  Widget _search(FuzzColors c) => Row(children: [
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: TextField(
+              key: const Key('pages-query'),
+              controller: _query,
+              autocorrect: false,
+              style: FuzzText.body.copyWith(color: c.textPrimary),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Find a page by its title or address',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                suffixIcon: _query.text.isEmpty
+                    ? null
+                    : IconButton(
+                        key: const Key('pages-query-clear'),
+                        tooltip: 'Clear',
+                        icon: const Icon(Icons.close, size: 16),
+                        onPressed: () => setState(_query.clear),
+                      ),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+        ),
+        const SizedBox(width: FuzzSpace.md),
+        FilterChip(
+          key: const Key('pages-forms-only'),
+          label: const Text('With form fields'),
+          selected: _formsOnly,
+          onSelected: (v) => setState(() => _formsOnly = v),
+        ),
+      ]);
+
   /// The narrowest a card gets before the grid takes one column fewer.
   static const _cardWidth = 220.0;
 
   /// The pages in the tree's order, up to four to a row.
-  Widget _grid() => LayoutBuilder(builder: (context, box) {
+  Widget _grid(List<ScannedPage> shown) => LayoutBuilder(builder: (context, box) {
         const gap = FuzzSpace.lg;
         final columns = ((box.maxWidth + gap) / (_cardWidth + gap)).floor().clamp(1, 4);
         final width = ((box.maxWidth - gap * (columns - 1)) / columns).floorToDouble();
@@ -149,14 +280,14 @@ class PagesSection extends ConsumerWidget {
           spacing: gap,
           runSpacing: gap,
           children: [
-            for (final (:page, level: _) in buildPageTree(pages))
+            for (final (:page, level: _) in buildPageTree(shown))
               SizedBox(
                 width: width,
                 child: _PageCard(
                   page: page,
-                  marks: marks[page.url] ?? const [],
-                  onOpen: () => onOpenPage(page),
-                  onRemove: onRemovePage == null ? null : () => onRemovePage!(page),
+                  marks: widget.marks[page.url] ?? const [],
+                  onOpen: () => widget.onOpenPage(page),
+                  onRemove: _removeOf(page),
                 ),
               ),
           ],
@@ -242,7 +373,9 @@ class _PageRow extends StatelessWidget {
     required this.page,
     required this.level,
     required this.onOpen,
+    required this.onOpenTest,
     required this.onRunTest,
+    this.facts,
     this.onRemove,
     this.marks = const [],
   });
@@ -251,6 +384,8 @@ class _PageRow extends StatelessWidget {
   final int level;
   final List<String> marks;
   final VoidCallback onOpen;
+  final List<ProjectTestFacts>? facts;
+  final ValueChanged<String> onOpenTest;
   final ValueChanged<String> onRunTest;
   final VoidCallback? onRemove;
 
@@ -335,7 +470,13 @@ class _PageRow extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(left, 0, FuzzSpace.md, 6),
             child: Column(children: [
               for (final t in page.tests)
-                _TestRow(test: t, onRun: () => onRunTest(t)),
+                _TestRow(
+                  path: t,
+                  test: facts?.where((f) => f.path == t).firstOrNull,
+                  known: facts != null,
+                  onOpen: () => onOpenTest(t),
+                  onRun: () => onRunTest(t),
+                ),
             ]),
           ),
       ],
@@ -374,7 +515,7 @@ Widget? _markIcon(BuildContext context, ScannedPage page, String mark) {
   final (icon, color, tip) = switch (mark) {
     'finding' => (Icons.bug_report_outlined, c.dangerText, 'A test on this page has findings'),
     'review' => (Icons.compare_outlined, c.warningText, 'A test on this page has captures to review'),
-    'untested-form' => (Icons.error_outline, c.warningText, 'A form here that no test submits'),
+    'untested-form' => (Icons.edit_note, c.textSecondary, 'A form here that no test submits yet'),
     'login' => (Icons.lock_outline, c.textSecondary, 'Needs a login'),
     _ => (null, null, null),
   };
@@ -527,10 +668,22 @@ class _PageCard extends StatelessWidget {
   }
 }
 
+/// A test under the page it visits: its name and its latest result.
 class _TestRow extends StatelessWidget {
-  const _TestRow({required this.test, required this.onRun});
+  const _TestRow({
+    required this.path,
+    required this.test,
+    required this.known,
+    required this.onOpen,
+    required this.onRun,
+  });
 
-  final String test;
+  final String path;
+
+  /// What the engine says of the test, once it is [known].
+  final ProjectTestFacts? test;
+  final bool known;
+  final VoidCallback onOpen;
   final VoidCallback onRun;
 
   @override
@@ -540,7 +693,8 @@ class _TestRow extends StatelessWidget {
       children: [
         Expanded(
           child: InkWell(
-            onTap: onRun,
+            key: Key('page-test-$path'),
+            onTap: onOpen,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -549,20 +703,27 @@ class _TestRow extends StatelessWidget {
                       size: 16, color: c.textSecondary),
                   const SizedBox(width: FuzzSpace.sm),
                   Expanded(
-                    child: Text(
-                      test,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: FuzzText.mono.copyWith(color: c.textPrimary),
+                    child: Tooltip(
+                      message: path,
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: Text(
+                        test?.name ?? testNameOf(path),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FuzzText.label.copyWith(color: c.textPrimary),
+                      ),
                     ),
                   ),
+                  const SizedBox(width: FuzzSpace.sm),
+                  latestResult(context, test, known: known, worstOnly: true),
                 ],
               ),
             ),
           ),
         ),
         IconButton(
-          tooltip: 'Run test',
+          key: Key('page-run-$path'),
+          tooltip: 'Run…',
           visualDensity: VisualDensity.compact,
           icon: Icon(Icons.play_arrow, color: c.accentText),
           onPressed: onRun,

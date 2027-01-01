@@ -126,7 +126,9 @@ The settings are saved with the project when the scan starts, so the next one st
 
 ![The page tree, with a page from the sitemap and one added by hand](images/guide/pages.png)
 
-**Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". A page that didn't load says "didn't open", or the error the site answered with, such as "error 404"; rest the pointer on it to see why. Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet, or that it needs a login. Click a page to open it: see [A page](#a-page).
+**Pages** lists what the scan found, each page under the page it was found on. A page shows how many form fields it has, or "no fields", "needs a login", or "access denied". A page that didn't load says "didn't open", or the error the site answered with, such as "error 404"; rest the pointer on it to see why. Marks beside a page say a test on it has findings or captures to review, that it has a form no test submits yet (a pencil), or that it needs a login. Click a page to open it: see [A page](#a-page).
+
+A site with 8 pages or more has a search above the tree: type part of a page's title or address. **With form fields** leaves only the pages that have some. Both work in the grid too.
 
 Each page has a small picture from the last scan. Rest the pointer on it to see it larger.
 
@@ -134,7 +136,7 @@ Each page has a small picture from the last scan. Rest the pointer on it to see 
 
 ![The same pages as a grid of cards](images/guide/pages-grid.png)
 
-In the tree, the tests that visit a page are listed under it, each with a play button that opens it ready to run. A test that visits no page in the scan is still under **Tests** or **Journeys**.
+In the tree, the tests that visit a page are listed under it, each with how its latest run went, the worst first. Click one to open its latest results, or press its play button to open it ready to run. A test that visits no page in the scan is still under **Tests** or **Journeys**.
 
 To leave a page out, use the **⋮** menu beside it and **Remove from the tree**. Later scans skip it and the links on it. **Restore…** at the top brings removed pages back.
 
@@ -186,8 +188,9 @@ Clicking a page in the tree or the grid opens it: its picture from the last scan
 
 - **Open in browser** opens the page in your own browser.
 - **Start a journey here** opens the journey builder on this page.
-- **Test this form** opens the test builder with a test drafted for the page's form. It is there when the page has form fields.
+- **Test this form** opens the test builder with a test drafted for the page's form: values, variants, and the submit button. It is there when the page has form fields.
 - **New test** opens the test builder on this page with nothing filled in.
+- **Log in…** is there when the scan met a login instead of the page. Once the login is saved, **Re-scan** takes its place.
 
 ## The test builder
 
@@ -361,7 +364,7 @@ The line at the top says what to look at: security findings, invalid values the 
 
 The chips below narrow the results to one kind, such as **Accepted invalid input 3** or **Visual change 15**; **All** shows everything again. In a test with variants the numbers count rows of the grid, and otherwise captures. **Review** and **Approve** act only on what is shown.
 
-Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, spam protection it met, requests to form services it blocked, a card for each capture with the ones that changed first, and the errors the page logged.
+Below come any security findings, the pages the run visited, the variants grid, expected outcomes and checks, spam protection it met, requests to form services it blocked, a card for each capture to review with the ones that changed first, the captures that match their baselines in a short list, and the errors the page logged. Click a capture to see it in full.
 
 ### The variants grid
 
@@ -426,7 +429,7 @@ Baselines are kept in the `baselines` folder beside the project, so they can go 
 
 ### Findings
 
-Findings are counted at the top of the results and in the page tree. **Expected outcomes** lists each value with what was expected and what happened; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". What the site did, **accepted** or **rejected**, is gray; the colored badge after it says whether that was right. **screenshot** shows the page after the submit.
+Findings are counted at the top of the results and in the page tree. **Expected outcomes** lists each value with what was expected and what happened. In a test with variants it shows the ones that didn't go as expected, and **Show** lists the rest, which the grid has too; the line under each says which sign Fuzzmark went by, such as "the page moved on" or "an error message appeared by the field". What the site did, **accepted** or **rejected**, is gray; the colored badge after it says whether that was right. **screenshot** shows the page after the submit.
 
 ### Security checks
 

@@ -227,7 +227,7 @@ class VariantGrid extends StatelessWidget {
   /// Below this the grid scrolls sideways.
   static const _minWidth = 824.0;
 
-  static const _pictureColumn = _GridPicture.width + 12;
+  static const _pictureColumn = SmallPicture.width + 12;
 
   /// A run still going: rows not yet started read "waiting".
   final bool live;
@@ -477,7 +477,7 @@ class VariantGrid extends StatelessWidget {
 
   Widget _picture(BuildContext context, GridRowView r) {
     if (r.stopScreenshot case final shot?) {
-      return _GridPicture(
+      return SmallPicture(
         key: ValueKey('picture-${r.id}'),
         path: shot,
         label: 'Page it stopped on',
@@ -490,7 +490,7 @@ class VariantGrid extends StatelessWidget {
       return Text('–', style: FuzzText.caption.copyWith(color: context.fuzz.textMuted));
     }
     final open = onOpenCapture;
-    return _GridPicture(
+    return SmallPicture(
       key: ValueKey('picture-${r.id}'),
       path: capture.path,
       label: capture.name,
@@ -510,71 +510,4 @@ class VariantGrid extends StatelessWidget {
         'skipped' => 'skipped: ${skipReasonLabel(r.statusReason ?? '')}',
         _ => 'waiting',
       };
-}
-
-
-/// The top of a capture, small, with an [outline] when it isn't a pass. It
-/// is decoded at [_sharpness] times the size it shows: small, since a grid
-/// can have many, but not so small that the decoder leaves it jagged.
-class _GridPicture extends StatelessWidget {
-  const _GridPicture({
-    super.key,
-    required this.path,
-    required this.label,
-    required this.outline,
-    required this.onTap,
-  });
-
-  static const width = 56.0;
-  static const _height = 36.0;
-  static const _sharpness = 3;
-
-  final String path;
-  final String label;
-  final Color? outline;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fuzz;
-    const radius = BorderRadius.all(FuzzSpace.badgeRadius);
-    return Tooltip(
-      message: label,
-      child: Semantics(
-        button: true,
-        child: Stack(children: [
-          Container(
-            width: width,
-            height: _height,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(color: c.surface1, borderRadius: radius),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: radius,
-              border: Border.all(color: outline ?? c.border, width: outline == null ? 0.5 : 2),
-            ),
-            child: Image(
-              image: ResizeImage(
-                TimedFileImage.now(path),
-                width: (width * _sharpness * MediaQuery.devicePixelRatioOf(context)).round(),
-                policy: ResizeImagePolicy.fit,
-              ),
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) =>
-                  Icon(Icons.image_not_supported_outlined, size: 16, color: c.textMuted),
-            ),
-          ),
-          Positioned.fill(
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(borderRadius: radius, onTap: onTap),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
 }

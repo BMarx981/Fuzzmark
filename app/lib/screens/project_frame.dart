@@ -170,6 +170,7 @@ class ProjectFrame extends ConsumerStatefulWidget {
     required this.sectionRoute,
     required this.counts,
     required this.attention,
+    required this.wentWrong,
     required this.scanBox,
     required this.onProjects,
     required this.onBack,
@@ -183,6 +184,7 @@ class ProjectFrame extends ConsumerStatefulWidget {
   final FrameRoute Function(FrameSection) sectionRoute;
   final Map<FrameSection, int> counts;
   final int attention;
+  final bool wentWrong;
   final Widget Function(bool shrunk) scanBox;
 
   /// Goes to the projects screen.
@@ -349,6 +351,7 @@ class ProjectFrameState extends ConsumerState<ProjectFrame> {
                   current: trail.isEmpty ? root ?? widget.home : trail.last.section,
                   counts: widget.counts,
                   attention: widget.attention,
+                  wentWrong: widget.wentWrong,
                   onSelect: goTo,
                   onToggle: () =>
                       ref.read(sidebarProvider.notifier).set(!shrunk, working: working),

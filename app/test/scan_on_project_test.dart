@@ -13,6 +13,7 @@ import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/state/providers.dart';
 import 'package:fuzzmark_app/theme.dart';
+import 'package:fuzzmark_app/theme/fuzzmark_widgets.dart';
 
 import 'frame_helpers.dart';
 
@@ -476,6 +477,18 @@ void main() {
     await _pumpFor(tester);
     expect(engine.body('/api/projects/pages/restore'), {'path': _path, 'urls': ['${_base}about']});
     expect(find.text('/about'), findsOneWidget);
+  });
+
+  testWidgets('with every page removed, Pages says so and offers them back', (tester) async {
+    final engine = _Engine(scan: 'scan.json', pages: [_page('')])..removed.add(_base);
+    await _pump(tester, engine, section: 'pages');
+    expect(find.text('Every page is removed'), findsOneWidget);
+    expect(onScreen(find.textContaining('0 pages')), findsNothing);
+    expect(onScreen(find.byType(FilledButton)), findsNothing, reason: 'the card has the filled one');
+    await tester.tap(
+        find.descendant(of: find.byType(FuzzStateCard), matching: find.text('Restore…')));
+    await _pumpFor(tester);
+    expect(find.byType(RemovedPagesDialog), findsOneWidget);
   });
 
   testWidgets('Add a page scans that page alone, and the tree tags it', (tester) async {

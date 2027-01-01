@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/login_panel.dart';
 import 'package:fuzzmark_app/screens/page_screen.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/results_screen.dart';
@@ -218,12 +219,14 @@ void main() {
     ]);
     await _openPage(tester, engine, 'Home');
     expect(find.text('Test this form'), findsNothing, reason: 'Home has no fields');
+    expect(find.byKey(const Key('new-or-form')), findsNothing);
     expect(find.widgetWithText(FilledButton, 'New test'), findsOneWidget);
     await _back(tester);
     await tester.tap(find.text('Contact'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, 'New test'), findsOneWidget);
     expect(onScreen(find.byType(FilledButton)), findsOneWidget, reason: 'one filled button');
+    expect(find.byKey(const Key('new-or-form')), findsOneWidget, reason: 'it says how they differ');
     await tester.tap(find.text('Test this form'));
     await tester.pump();
     for (var i = 0; i < 10; i++) {
@@ -279,7 +282,7 @@ void main() {
 
     await _back(tester);
     expect(find.byType(PageScreen), findsNothing);
-    expect(find.text('tests/contact-smoke.json'), findsOneWidget);
+    expect(find.byKey(const Key('page-test-tests/contact-smoke.json')), findsOneWidget);
   });
 
   testWidgets('Run now after saving starts the saved test and comes back to the page',
@@ -358,6 +361,43 @@ void main() {
       'Members',
     );
     expect(find.textContaining('saw a login instead of this page'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'New test'), findsOneWidget);
+    expect(onScreen(find.byType(FilledButton)), findsOneWidget, reason: 'one filled button');
+    await tester.tap(find.widgetWithText(FilledButton, 'Log in…'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, 'Log in…'), findsOneWidget);
+  });
+
+  testWidgets('a page behind a login offers a re-scan once the login is saved', (tester) async {
+    var saved = false, rescans = 0;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiProvider.overrideWithValue(_Engine([]).api())],
+      child: MaterialApp(
+        theme: buildLightTheme(),
+        home: Scaffold(
+          body: PageScreen(
+            projectPath: '/work/site/project.json',
+            page: ScannedPage.fromJson(_page('members', title: 'Members', access: 'login-required')),
+            onNewTest: () {},
+            onRunTest: (_) {},
+            onOpenTest: (_) {},
+            hasLogin: () => saved,
+            onLogIn: () async => saved = true,
+            onRescan: () => rescans++,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('page-rescan')), findsNothing);
+    await tester.tap(find.byKey(const Key('page-log-in')));
+    await tester.pumpAndSettle();
+    expect(find.text('Log in again…'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Re-scan'));
+    expect(rescans, 1);
   });
 
   for (final n in [1, 40, 80]) {

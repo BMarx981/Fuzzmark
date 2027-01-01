@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fuzzmark_app/api/client.dart';
+import 'package:fuzzmark_app/screens/pages_section.dart';
 import 'package:fuzzmark_app/screens/project_screen.dart';
 import 'package:fuzzmark_app/screens/results_screen.dart';
 import 'package:fuzzmark_app/state/page_tree.dart';
@@ -142,10 +143,12 @@ void main() {
     expect(find.text('/contact'), findsOneWidget);
     expect(find.text('/search?q=1'), findsOneWidget);
 
-    expect(find.text('tests/contact.json'), findsOneWidget);
-    expect(find.text('tests/old.json'), findsNothing);
+    expect(find.byKey(const Key('page-test-tests/contact.json')), findsOneWidget);
+    expect(find.text('tests/contact.json'), findsNothing, reason: 'its name, not its path');
+    expect(find.byKey(const Key('page-test-tests/old.json')), findsNothing);
+    expect(find.byKey(const Key('pages-query')), findsNothing, reason: 'four need no search');
 
-    await tester.tap(find.byTooltip('Run test').first);
+    await tester.tap(find.byKey(const Key('page-run-tests/contact.json')));
     await tester.pumpAndSettle();
     expect(tester.widget<ResultsScreen>(find.byType(ResultsScreen)).testPath,
         'tests/contact.json');
@@ -182,7 +185,87 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('There is no saved scan to read. Scan the site again.'), findsNothing);
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('tests/a.json'), findsOneWidget);
+    expect(find.byKey(const Key('page-test-tests/a.json')), findsOneWidget);
+  });
+
+  testWidgets('a test in the tree shows its latest result and opens it', (tester) async {
+    final opened = <String>[], run = <String>[];
+    Map<String, dynamic> facts(String name, {int? ranAt, Map<String, int>? result}) => {
+          'path': 'tests/$name.json',
+          'name': name,
+          'ran_at': ?ranAt,
+          'result': ?result,
+        };
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: buildLightTheme(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: PagesSection(
+              pages: [
+                ScannedPage.fromJson(
+                    _page('', tests: ['tests/bad.json', 'tests/new.json', 'tests/gone.json'])),
+              ],
+              facts: [
+                ProjectTestFacts.fromJson(
+                    facts('bad', ranAt: 1700000000, result: {'findings': 2, 'review': 3})),
+                ProjectTestFacts.fromJson(facts('new')),
+              ],
+              onOpenPage: (_) {},
+              onOpenTest: opened.add,
+              onRunTest: run.add,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    Finder inRow(String name, String text) => find.descendant(
+        of: find.byKey(Key('page-test-tests/$name.json')), matching: find.text(text));
+    expect(inRow('bad', '2 values mishandled'), findsOneWidget, reason: 'the worst alone');
+    expect(inRow('bad', '3 to review'), findsNothing);
+    expect(inRow('new', 'Never run'), findsOneWidget);
+    expect(inRow('gone', 'Its file can\'t be read'), findsOneWidget);
+    await tester.tap(inRow('bad', 'bad'));
+    await tester.tap(find.byKey(const Key('page-run-tests/new.json')));
+    expect(opened, ['tests/bad.json']);
+    expect(run, ['tests/new.json']);
+  });
+
+  testWidgets('many pages can be searched and narrowed to those with fields', (tester) async {
+    await _pump(
+      tester,
+      () => [
+        _page('', title: 'Home', fields: 0),
+        for (var i = 1; i < 9; i++) _page('p$i', parent: '', title: 'Page $i', fields: i == 3 ? 2 : 0),
+        _page('p3/more', parent: 'p3', title: 'Deep', fields: 1),
+      ],
+    );
+    await openSection(tester, 'pages');
+    final query = find.byKey(const Key('pages-query'));
+    await tester.enterText(query, 'P3');
+    await tester.pumpAndSettle();
+    expect(find.text('2 of 10 pages'), findsOneWidget);
+    expect(find.text('Page 3'), findsOneWidget);
+    expect(find.text('Deep'), findsOneWidget);
+    expect(find.text('Home'), findsNothing);
+
+    await tester.enterText(query, 'page');
+    await tester.tap(find.byKey(const Key('pages-forms-only')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 10 pages'), findsOneWidget);
+    await tester.tap(find.text('Grid'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('page-card-${_base}p3')), findsOneWidget);
+    expect(find.byKey(const Key('page-card-$_base')), findsNothing);
+
+    await tester.enterText(query, 'nowhere');
+    await tester.pumpAndSettle();
+    expect(find.text('No page with form fields matches "nowhere".'), findsOneWidget);
+    await tester.tap(find.text('Show all pages'));
+    await tester.pumpAndSettle();
+    expect(find.text('10 pages · 2 with form fields'), findsOneWidget);
+    expect(tester.widget<TextField>(query).controller!.text, isEmpty);
   });
 
   testWidgets('without a scan there is nothing to load, and tests still list',

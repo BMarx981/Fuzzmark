@@ -380,7 +380,29 @@ void main() {
     for (final e in reason.evaluate()) {
       expect((e.widget as Text).maxLines, 1);
     }
-    expect(find.byTooltip('the page moved on: $_why\nSignal: url-changed'), findsNWidgets(3));
+    expect(find.byTooltip('the page moved on: $_why\nSignal: url-changed'), findsNWidgets(2));
+  });
+
+  testWidgets('what went as expected and the captures that match stay folded', (tester) async {
+    await _open(tester, _Engine());
+    final outcomes = find.byType(FindingsPanel);
+    Finder row(String text) => find.descendant(of: outcomes, matching: find.textContaining(text));
+    expect(row('accepted invalid input'), findsOneWidget);
+    expect(row('undetermined'), findsWidgets);
+    expect(row('as expected'), findsOneWidget, reason: 'the count alone');
+    expect(find.text('1 went as expected.'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('outcomes-as-expected')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('outcomes-as-expected')));
+    await tester.pump();
+    expect(row('as expected'), findsNWidgets(2));
+    expect(find.text('Hide'), findsOneWidget);
+
+    expect(find.byType(CaptureCard), findsNWidgets(3));
+    expect(find.text('1 capture matches its baseline'), findsOneWidget);
+    expect(find.text('Include in approval'), findsNWidgets(3), reason: 'a pass is never approved');
+    await _filter(tester, ResultFilter.changed);
+    expect(find.byType(PassedCaptures), findsNothing);
   });
 
   testWidgets('one filled button at most, before, during, and after a run', (tester) async {
@@ -812,7 +834,7 @@ void main() {
       expect(find.text('2 of 3'), findsOneWidget);
       await _press(tester, LogicalKeyboardKey.escape);
       await _pumpFor(tester);
-      await tester.tap(find.byTooltip('Open viewer').last);
+      await tester.tap(find.byKey(const Key('passed-name-script-contact-')));
       await _pumpFor(tester);
       expect(_shownInViewer(tester), 'step 4 · name-script');
       expect(find.byKey(const Key('viewer-approve')), findsNothing);

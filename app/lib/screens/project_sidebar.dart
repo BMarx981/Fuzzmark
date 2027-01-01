@@ -41,6 +41,7 @@ class ProjectSidebar extends StatelessWidget {
     required this.current,
     required this.counts,
     required this.attention,
+    required this.wentWrong,
     required this.onSelect,
     required this.onToggle,
     required this.scanBox,
@@ -57,6 +58,10 @@ class ProjectSidebar extends StatelessWidget {
 
   /// How many tests' latest runs have something to look at.
   final int attention;
+
+  /// Whether any of those went wrong: the mark is red then, and amber when
+  /// there are only captures to review.
+  final bool wentWrong;
   final ValueChanged<FrameSection> onSelect;
   final VoidCallback onToggle;
   final Widget scanBox;
@@ -96,6 +101,7 @@ class ProjectSidebar extends StatelessWidget {
                   selected: s == current,
                   count: counts[s],
                   attention: s == FrameSection.runs ? attention : 0,
+                  wentWrong: wentWrong,
                   onTap: () => onSelect(s),
                 ),
               const Spacer(),
@@ -115,6 +121,7 @@ class _SectionRow extends StatelessWidget {
     required this.selected,
     required this.count,
     required this.attention,
+    required this.wentWrong,
     required this.onTap,
   });
 
@@ -123,6 +130,7 @@ class _SectionRow extends StatelessWidget {
   final bool selected;
   final int? count;
   final int attention;
+  final bool wentWrong;
   final VoidCallback onTap;
 
   String get _tooltip => [
@@ -152,7 +160,7 @@ class _SectionRow extends StatelessWidget {
                   key: attention > 0 ? const Key('runs-badge') : null,
                   isLabelVisible: attention > 0,
                   smallSize: 8,
-                  backgroundColor: c.dangerFill,
+                  backgroundColor: wentWrong ? c.dangerFill : c.warningText,
                   child: icon,
                 ),
               )
@@ -175,7 +183,7 @@ class _SectionRow extends StatelessWidget {
                         margin: const EdgeInsets.only(right: FuzzSpace.sm),
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
                         decoration: BoxDecoration(
-                          color: c.dangerBg,
+                          color: wentWrong ? c.dangerBg : c.warningBg,
                           borderRadius: const BorderRadius.all(FuzzSpace.pillRadius),
                         ),
                         child: Text(
@@ -183,7 +191,9 @@ class _SectionRow extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: FuzzText.caption
-                              .copyWith(color: c.dangerText, fontWeight: FontWeight.w600),
+                              .copyWith(
+                                  color: wentWrong ? c.dangerText : c.warningText,
+                                  fontWeight: FontWeight.w600),
                         ),
                       ),
                     ),
